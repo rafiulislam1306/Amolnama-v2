@@ -1,12 +1,115 @@
 // src/features/desk.js
-import { collection, doc, setDoc, getDoc, getDocs, updateDoc, query, where, orderBy, limit, serverTimestamp } from "firebase/firestore";
+import { collection, doc, setDoc, getDoc, getDocs, updateDoc, query, where, orderBy, limit, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
-import { getStrictDate, escapeHtml, escapeJsSingleQuote } from '../utils/helpers.js';
+import { getStrictDate, formatLocalISODate, escapeHtml, escapeJsSingleQuote } from '../utils/helpers.js';
+import { isSessionForDate, txBelongsToDeskOnDate, findOrphanedDeskTransactions } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal } from '../utils/ui-helpers.js';
 import { getInventoryChange, getPhysicalItems, getNormalizedTrackAs } from './inventory.js';
 import { canUserPerformCashActions, openManagerCashModal } from './transfers.js';
 import { priorityInventorySortOrder } from '../core/constants.js';
+
+let refreshingSessionPromise = null;
+const healedOrphanTxIds = new Set();
+
+async function fetchDeskTransactionsForRollover(deskId, sessionId, dateStr) {
+    const uniqueDocs = new Map();
+    if (sessionId) {
+        const bySession = await getDocs(query(collection(db, 'transactions'), where('sessionId', '==', sessionId), where('isDeleted', '==', false)));
+        bySession.forEach(d => uniqueDocs.set(d.id, d.data()));
+    }
+    if (deskId && dateStr) {
+        const byDeskDate = await getDocs(query(collection(db, 'transactions'), where('deskId', '==', deskId), where('dateStr', '==', dateStr), where('isDeleted', '==', false)));
+        byDeskDate.forEach(d => uniqueDocs.set(d.id, d.data()));
+    }
+    return Array.from(uniqueDocs.values());
+}
+
+/**
+ * Ensures the active desk session belongs to today's date (DD/MM/YYYY).
+ * Prevents overnight / long-open tabs from stamping today's transactions with yesterday's sessionId.
+ */
+export async function ensureFreshTodaySession({ silent = true } = {}) {
+    if (!AppState.currentUser || !AppState.currentDeskId) return false;
+    const todayStr = getStrictDate();
+    if (AppState.currentSessionId && isSessionForDate(AppState.currentSessionId, AppState.currentSessionDate, todayStr)) {
+        return true;
+    }
+
+    if (refreshingSessionPromise) {
+        return refreshingSessionPromise;
+    }
+
+    refreshingSessionPromise = (async () => {
+        try {
+            const deskId = AppState.currentDeskId;
+            const deskName = AppState.currentDeskName || (deskId.startsWith('personal_')
+                ? `${AppState.userNickname || (AppState.userDisplayName ? AppState.userDisplayName.split(' ')[0] : 'Agent')}'s Drawer`
+                : 'Floor Desk');
+
+            // Sync date picker to today if it was stuck on a previous day from an overnight tab
+            if (typeof document !== 'undefined') {
+                const picker = document.getElementById('report-date-picker');
+                if (picker && picker.value !== formatLocalISODate(new Date())) {
+                    picker.value = formatLocalISODate(new Date());
+                }
+            }
+
+            try {
+                await performLazyAutoClose();
+            } catch (rollErr) {
+                console.warn("Rollover check during session refresh skipped:", rollErr);
+            }
+
+            await executeHandleDeskSelect(deskId, deskName, 'closed', null, { silent });
+            return true;
+        } catch (err) {
+            console.warn("Failed to refresh stale session:", err);
+            return false;
+        } finally {
+            refreshingSessionPromise = null;
+        }
+    })();
+
+    return refreshingSessionPromise;
+}
+
+/**
+ * Silently re-links today's orphaned transactions (matching deskId + dateStr but stale sessionId)
+ * to the desk's active sessionId in Firestore so drawer math and future rollovers stay exact.
+ */
+export async function autoHealDeskOrphanedTransactions(deskId, activeSessionId, dateStr) {
+    if (!AppState.currentUser || !deskId || !activeSessionId || !dateStr) return 0;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return 0;
+
+    const orphans = findOrphanedDeskTransactions(AppState.transactions, { deskId, activeSessionId, dateStr });
+    if (orphans.length === 0) return 0;
+
+    const isPrivileged = ['admin', 'owner', 'manager', 'center_manager'].includes(AppState.currentUserRole);
+    const healable = orphans.filter(tx => (
+        tx.docId &&
+        !tx.isPending &&
+        !tx.isOffline &&
+        !healedOrphanTxIds.has(tx.docId) &&
+        (isPrivileged || tx.agentId === AppState.currentUser.uid)
+    ));
+    if (healable.length === 0) return 0;
+
+    healable.forEach(tx => healedOrphanTxIds.add(tx.docId));
+    try {
+        const batch = writeBatch(db);
+        healable.forEach(tx => {
+            batch.update(doc(db, 'transactions', tx.docId), { sessionId: activeSessionId });
+            tx.sessionId = activeSessionId;
+        });
+        await batch.commit();
+        return healable.length;
+    } catch (err) {
+        healable.forEach(tx => healedOrphanTxIds.delete(tx.docId));
+        console.warn("Auto-heal orphaned desk transactions skipped:", err);
+        return 0;
+    }
+}
 
 // ==========================================
 //   THE SEAMLESS DAILY ROLLOVER
@@ -89,10 +192,9 @@ export async function performLazyAutoClose() {
                     }
                     if (lastSession.status === 'open') carryOverCash = parseFloat(lastSession.openingBalances?.cash) || 0;
 
-                    // Fetch ALL transactions for that session (including Saturday's stuck sales)
-                    const txSnap = await getDocs(query(collection(db, 'transactions'), where('sessionId', '==', lastSessionId), where('isDeleted', '==', false)));
-                    txSnap.forEach(tDoc => {
-                        let tx = tDoc.data();
+                    // Fetch ALL transactions for that session OR matching deskId + lastSession.dateStr
+                    const rolloverTxs = await fetchDeskTransactionsForRollover(deskId, lastSessionId, lastSession.dateStr);
+                    rolloverTxs.forEach(tx => {
                         let change = getInventoryChange(tx);
                         let normTrackAs = getNormalizedTrackAs(tx.trackAs);
                         if (change !== 0 && normTrackAs) carryOverInv[normTrackAs] = (carryOverInv[normTrackAs] || 0) + change;
@@ -275,28 +377,31 @@ export function handleDeskSelect(deskId, deskName, status, sessionId) {
     }, "Confirm");
 }
 
-export async function executeHandleDeskSelect(deskId, deskName, status, sessionId) {
+export async function executeHandleDeskSelect(deskId, deskName, status, sessionId, options = {}) {
+    const silent = Boolean(options && options.silent);
     let activeSessionId = (sessionId === 'null' || sessionId === 'undefined' || !sessionId) ? null : sessionId;
+    const todayStr = getStrictDate();
 
     try {
-        if (status !== 'open' && activeSessionId) {
-            const todayStr = getStrictDate();
+        // ALWAYS verify an existing sessionId actually belongs to today before reusing it (even if status === 'open')
+        if (activeSessionId) {
             const sessSnap = await getDoc(doc(db, 'sessions', activeSessionId));
-            if (sessSnap.exists() && sessSnap.data().dateStr === todayStr) {
-                await updateDoc(doc(db, 'sessions', activeSessionId), {
-                    status: 'open',
-                    openedBy: AppState.userNickname || AppState.userDisplayName,
-                    openedByUid: AppState.currentUser.uid,
-                    deskName: deskName 
-                });
-                await setDoc(doc(db, 'desks', deskId), { status: 'open', name: deskName }, { merge: true });
+            if (sessSnap.exists() && isSessionForDate(activeSessionId, sessSnap.data().dateStr, todayStr)) {
+                if (status !== 'open' || sessSnap.data().status !== 'open') {
+                    await updateDoc(doc(db, 'sessions', activeSessionId), {
+                        status: 'open',
+                        openedBy: AppState.userNickname || AppState.userDisplayName,
+                        openedByUid: AppState.currentUser.uid,
+                        deskName: deskName
+                    });
+                    await setDoc(doc(db, 'desks', deskId), { status: 'open', name: deskName, currentSessionId: activeSessionId }, { merge: true });
+                }
             } else {
                 activeSessionId = null;
             }
         }
 
         if (!activeSessionId) {
-            const todayStr = getStrictDate();
             const deterministicId = `sess_${deskId}_${todayStr.replace(/\//g, '_')}`;
             const sessionDocRef = doc(db, 'sessions', deterministicId);
             const sessionSnap = await getDoc(sessionDocRef);
@@ -350,9 +455,8 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
                             carryOverInv[normKey] = (carryOverInv[normKey] || 0) + v;
                         });
                     }
-                    const txSnap = await getDocs(query(collection(db, 'transactions'), where('sessionId', '==', lastSessionId), where('isDeleted', '==', false)));
-                    txSnap.forEach(tDoc => {
-                        let tx = tDoc.data();
+                    const rolloverTxs = await fetchDeskTransactionsForRollover(deskId, lastSessionId, lastSession.dateStr);
+                    rolloverTxs.forEach(tx => {
                         let change = getInventoryChange(tx);
                         let normTrackAs = getNormalizedTrackAs(tx.trackAs);
                         if (change !== 0 && normTrackAs) carryOverInv[normTrackAs] = (carryOverInv[normTrackAs] || 0) + change;
@@ -375,16 +479,22 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
             }
         }
 
-        const todayStr = getStrictDate();
         await setDoc(doc(db, 'users', AppState.currentUser.uid), { assignedDeskId: deskId, assignedDate: todayStr }, { merge: true });
 
         // Update local state ONLY after main network requests succeed
         AppState.currentDeskId = deskId;
         AppState.currentDeskName = deskName;
         AppState.currentSessionId = activeSessionId;
+        AppState.currentSessionDate = todayStr;
+        if (!silent || !AppState.viewingDeskId) {
+            AppState.viewingDeskId = deskId;
+        }
 
-        document.getElementById('modal-desk-select').classList.remove('active');
-        document.getElementById('header-title').innerText = `${deskName}`;
+        document.getElementById('modal-desk-select')?.classList.remove('active');
+        if (!silent) {
+            const hdrTitle = document.getElementById('header-title');
+            if (hdrTitle) hdrTitle.innerText = `${deskName}`;
+        }
         
         const sessionSnap = await getDoc(doc(db, 'sessions', activeSessionId));
         if (sessionSnap.exists() && sessionSnap.data().openingBalances) {
@@ -397,30 +507,40 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
             AppState.currentOpeningInv = sessionSnap.data().openingBalances.inventory || {}; 
         }
 
-        if(window.fetchTransactionsForDate) await window.fetchTransactionsForDate();
-        showFlashMessage(`Joined ${deskName}!`);
-        
-        if (window.switchTab) window.switchTab('desk', deskName);
-        if (window.renderDeskDashboard) window.renderDeskDashboard(deskId);
+        if (window.fetchTransactionsForDate) await window.fetchTransactionsForDate();
+        if (!silent) {
+            showFlashMessage(`Joined ${deskName}!`);
+            if (window.switchTab) window.switchTab('desk', deskName);
+            if (window.renderDeskDashboard) window.renderDeskDashboard(deskId);
+        } else {
+            if (typeof window.renderAppUI === 'function') window.renderAppUI();
+            if (typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(AppState.viewingDeskId || deskId);
+            if (typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
+        }
 
     } catch(e) { 
         console.error("Network/Permission error joining desk, entering Offline Mode fallback:", e); 
         AppState.lastError = "Desk Join: " + (e.message || String(e));
-        showAppAlert("Offline Fallback", "Could not connect workspace to the database. Switched to Offline Mode. Error: " + (e.message || e), false, null, "OK");
+        if (!silent) {
+            showAppAlert("Offline Fallback", "Could not connect workspace to the database. Switched to Offline Mode. Error: " + (e.message || e), false, null, "OK");
+        }
         
         // 1. Generate a deterministic offline session ID matching the online scheme
-        const todayStr = getStrictDate();
         let offlineSessionId = `sess_${deskId}_${todayStr.replace(/\//g, '_')}`;
 
         AppState.currentDeskId = deskId;
         AppState.currentDeskName = deskName;
         AppState.currentSessionId = offlineSessionId;
+        AppState.currentSessionDate = todayStr;
+        if (!silent || !AppState.viewingDeskId) {
+            AppState.viewingDeskId = deskId;
+        }
         AppState.currentOpeningCash = 0;
         AppState.currentOpeningInv = {};
 
         const sessionPayload = {
             deskId: deskId, 
-            dateStr: getStrictDate(), 
+            dateStr: todayStr, 
             openedBy: AppState.userNickname || AppState.userDisplayName, 
             openedByUid: AppState.currentUser.uid, 
             status: 'open', 
@@ -440,17 +560,21 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
         offlineSessions.push({ id: offlineSessionId, data: sessionPayload });
         localStorage.setItem('amolnama_offline_sessions', JSON.stringify(offlineSessions));
 
-        document.getElementById('modal-desk-select').classList.remove('active');
-        document.getElementById('header-title').innerText = `${deskName}`;
-        
-        if(window.fetchTransactionsForDate) await window.fetchTransactionsForDate();
-        
-        if (typeof window.showAppAlert === 'function') {
-            window.showAppAlert("Offline Workspace", "You have joined this workspace offline. Sales will be saved to your device and can be synced later.");
+        document.getElementById('modal-desk-select')?.classList.remove('active');
+        if (!silent) {
+            const hdrTitle = document.getElementById('header-title');
+            if (hdrTitle) hdrTitle.innerText = `${deskName}`;
         }
         
-        if (window.switchTab) window.switchTab('desk', deskName);
-        if (window.renderDeskDashboard) window.renderDeskDashboard(deskId);
+        if (window.fetchTransactionsForDate) await window.fetchTransactionsForDate();
+        
+        if (!silent) {
+            if (typeof window.showAppAlert === 'function') {
+                window.showAppAlert("Offline Workspace", "You have joined this workspace offline. Sales will be saved to your device and can be synced later.");
+            }
+            if (window.switchTab) window.switchTab('desk', deskName);
+            if (window.renderDeskDashboard) window.renderDeskDashboard(deskId);
+        }
     }
 }
 
@@ -577,8 +701,12 @@ export async function renderLiveFloorTab() {
             const isPersonalDrawer = Boolean(session.deskId && session.deskId.startsWith('personal_'));
             const isMyDesk = (sid === AppState.currentSessionId) || Boolean(session.deskId && AppState.currentDeskId && session.deskId === AppState.currentDeskId);
             
-            // 3. ZERO READ COST: Filter transactions for this desk from local memory array
-            const sessionTxs = AppState.transactions.filter(tx => tx.sessionId === sid && !tx.isDeleted);
+            // 3. ZERO READ COST: Match by sessionId OR deskId+todayStr so stale-session txs still count on Floor Map
+            const sessionTxs = AppState.transactions.filter(tx => txBelongsToDeskOnDate(tx, {
+                deskId: session.deskId,
+                sessionId: sid,
+                dateStr: todayStr
+            }));
 
             let liveCash = parseFloat(session.openingBalances.cash) || 0;
             let liveInv = {};
@@ -736,6 +864,7 @@ export async function renderLiveFloorTab() {
 }
 
 export function openMyDeskDashboard() {
+    AppState.viewingDeskId = AppState.currentDeskId;
     const peekHeader = document.getElementById('desk-peek-header');
     if (peekHeader) peekHeader.style.display = 'none';
     
@@ -753,6 +882,7 @@ export function peekAtDesk(targetDeskId, targetDeskName) {
     if (targetDeskId === AppState.currentDeskId) {
         openMyDeskDashboard(); 
     } else {
+        AppState.viewingDeskId = targetDeskId;
         const actionBtns = document.getElementById('desk-action-buttons');
         if (actionBtns) actionBtns.style.display = 'none';
         
@@ -806,10 +936,13 @@ export async function initiateCloseDesk() {
             });
         }
 
-        const txSnap = await getDocs(query(collection(db, 'transactions'), where('sessionId', '==', AppState.currentSessionId), where('isDeleted', '==', false)));
+        const closeTxs = await fetchDeskTransactionsForRollover(
+            AppState.currentDeskId,
+            AppState.currentSessionId,
+            sessionData.dateStr || getStrictDate()
+        );
 
-        txSnap.forEach(docSnap => {
-            let tx = docSnap.data();
+        closeTxs.forEach(tx => {
             let safeCashAmt = tx.cashAmt !== undefined ? tx.cashAmt : (tx.payment === 'Cash' ? tx.amount : 0);
             expectedCash += safeCashAmt; 
             expectedMfs += (tx.mfsAmt !== undefined ? tx.mfsAmt : (tx.payment === 'MFS' ? tx.amount : 0));
@@ -924,6 +1057,8 @@ export async function submitClosingReport() {
         
         AppState.currentDeskId = null;
         AppState.currentSessionId = null;
+        AppState.currentSessionDate = '';
+        AppState.viewingDeskId = null;
         document.getElementById('header-title').innerText = 'Floor Map';
         
         if(window.fetchTransactionsForDate) window.fetchTransactionsForDate();

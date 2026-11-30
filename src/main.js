@@ -8,7 +8,7 @@ import { initAuth, signInWithGoogle, logout, openProfileHub, copyActiveSessionId
 import { AppState } from './core/state.js';
 import { ersKeyPress, ersBackspace, ersClear, ersAddPreset, saveErs, selectItem, stepQty, onQtySliderChange, onQtyInputChange, saveQuantity, openEditTx, saveTxEdit, setEditPaymentMethod, toggleEditSplitFields, updateSplitTotal, cancelTxEdit, autoCalcEditTotal, deleteTransaction, openTrash, restoreTx, permanentlyDeleteTx, emptyTrash, showAuditTrail, promptSimOnboarding, confirmSimOnboarding, cancelSimOnboarding, toggleOnboardingRow, syncOnboardingCheck } from './features/transactions.js';
 import { getPhysicalItems, getInventoryChange, passStockFirewall, switchStoreCategory } from './features/inventory.js';
-import { loadFloorMap, handleDeskSelect, executeHandleDeskSelect, renderLiveFloorTab, openMyDeskDashboard, peekAtDesk, handleMyDrawerNav, initiateCloseDesk, submitClosingReport } from './features/desk.js';
+import { loadFloorMap, handleDeskSelect, executeHandleDeskSelect, ensureFreshTodaySession, renderLiveFloorTab, openMyDeskDashboard, peekAtDesk, handleMyDrawerNav, initiateCloseDesk, submitClosingReport } from './features/desk.js';
 import { canUserPerformCashActions, openManagerCashModal, saveManagerCash, openMainStockModal, saveMainStock, openReturnStockModal, saveReturnStock, openDeskTransfer, executeDeskTransfer, openTransferModal, executeTransfer, toggleMgrCashPaymentFields, validateMgrCashSplit } from './features/transfers.js';
 import { filterAdminCatalog, filterAdminCatalogByCategory, resetAdminCatalogFilters, clearAdminSearch, toggleAddForm, addInventoryGroup, removeInventoryGroup, openSettings, removeRow, addNewItem, saveSettings, openNicknameManager, filterUsersList, clearUsersSearch, filterUsersByRole, resetUsersFilters, saveAdminNickname, saveUserConfig, kickAgent, nukeAgent, resetMyDeskLock, forceCloseAllDesks, nukeTodaysLedger, fixPastManagerDrops, openAuditModal, fetchAuditLogs, healTodaysOpeningStock, runLedgerDiagnostic, healDeskTransfers, executeAdminDrawerTransfer, deleteAgentDateData, healDuplicateSessions } from './features/admin.js';
 import { renderAppUI, filterStoreCatalog, clearStoreSearch, toggleStoreInStockFilter, resetStoreFilters } from './features/catalog.js';
@@ -28,6 +28,8 @@ Object.defineProperties(window, {
     canPerformCashActions: { get: () => AppState.canPerformCashActions, set: (v) => AppState.canPerformCashActions = v },
     currentDeskId: { get: () => AppState.currentDeskId, set: (v) => AppState.currentDeskId = v },
     currentSessionId: { get: () => AppState.currentSessionId, set: (v) => AppState.currentSessionId = v },
+    currentSessionDate: { get: () => AppState.currentSessionDate, set: (v) => AppState.currentSessionDate = v },
+    viewingDeskId: { get: () => AppState.viewingDeskId, set: (v) => AppState.viewingDeskId = v },
     currentDeskName: { get: () => AppState.currentDeskName, set: (v) => AppState.currentDeskName = v },
     currentOpeningCash: { get: () => AppState.currentOpeningCash, set: (v) => AppState.currentOpeningCash = v },
     currentOpeningInv: { get: () => AppState.currentOpeningInv, set: (v) => AppState.currentOpeningInv = v },
@@ -51,7 +53,7 @@ window.Amolnama = {
     handleMyDrawerNav, ersKeyPress, ersBackspace, ersClear, ersAddPreset, saveErs, selectItem,
     stepQty, onQtySliderChange, onQtyInputChange, saveQuantity, toggleMFS, getPhysicalItems,
     getInventoryChange, passStockFirewall, switchStoreCategory, loadFloorMap,
-    handleDeskSelect, executeHandleDeskSelect, renderPersonalReport,
+    handleDeskSelect, executeHandleDeskSelect, ensureFreshTodaySession, renderPersonalReport,
     renderDeskDashboard, applyDeskFilter, resetDeskFilter, applyPersonalFilter, resetPersonalFilter, syncHistoricalDateBanner, returnToToday,
     setLedgerSearch, clearLedgerSearch, toggleLedgerFilters, setLedgerPaymentFilter, setLedgerStatusFilter, setLedgerAgentFilter, setLedgerSortFilter, clearLedgerFacet,
     canUserPerformCashActions, openManagerCashModal, saveManagerCash, openMainStockModal, toggleMgrCashPaymentFields, validateMgrCashSplit,
@@ -322,7 +324,11 @@ document.addEventListener('keydown', (event) => {
         if (activeModals.length > 0) {
             const topModal = activeModals[activeModals.length - 1];
             if (!['splash-screen', 'modal-auth', 'modal-desk-select'].includes(topModal.id)) {
-                if (typeof closeModal === 'function') {
+                if (topModal.id === 'modal-sim-onboarding') {
+                    cancelSimOnboarding();
+                } else if (topModal.id === 'modal-edit-tx') {
+                    cancelTxEdit();
+                } else if (typeof closeModal === 'function') {
                     closeModal(topModal.id);
                 } else if (typeof window.closeModal === 'function') {
                     window.closeModal(topModal.id);
@@ -334,9 +340,10 @@ document.addEventListener('keydown', (event) => {
         }
     }
     
-    // 2. '/' or 'Ctrl+F' key: Focus global product search (if no inputs are focused)
+    // 2. '/' or 'Ctrl+F' key: Focus global product search (if no inputs are focused & user can access Store)
     if ((event.key === '/' || (event.ctrlKey && event.key === 'f')) && 
-        !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+        !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) &&
+        !['manager', 'owner'].includes(AppState.currentUserRole)) {
         const searchInput = document.getElementById('store-search');
         if (searchInput) {
             // Switch to storefront tab if not active
@@ -397,5 +404,15 @@ if (typeof document !== 'undefined') {
         setupBottomSheetDrag();
         initCustomDropdowns();
     });
+
+    const handleSessionFreshnessCheck = () => {
+        if (document.visibilityState === 'hidden') return;
+        if (AppState.currentUser && AppState.currentDeskId) {
+            ensureFreshTodaySession({ silent: true }).catch(() => {});
+        }
+    };
+
+    document.addEventListener('visibilitychange', handleSessionFreshnessCheck);
+    window.addEventListener('focus', handleSessionFreshnessCheck);
 }
 initNetworkStatus();

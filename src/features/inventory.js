@@ -1,5 +1,7 @@
 // src/features/inventory.js
 import { AppState } from '../core/state.js';
+import { getStrictDate } from '../utils/helpers.js';
+import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
 import { showAppAlert, scrollPillIntoView } from '../utils/ui-helpers.js';
 
 export function isTrackingGroup(groupName) {
@@ -50,9 +52,13 @@ export function getAvailableStock(itemName) {
         stock += AppState.currentOpeningInv[itemName];
     }
 
+    const todayStr = getStrictDate();
     AppState.transactions.forEach(tx => {
-        // FIX: Use sessionId to perfectly match the current active shift's dashboard!
-        if (tx.sessionId === AppState.currentSessionId && !tx.isDeleted) {
+        if (txBelongsToDeskOnDate(tx, {
+            deskId: AppState.currentDeskId,
+            sessionId: AppState.currentSessionId,
+            dateStr: todayStr
+        })) {
             let txNorm = getNormalizedTrackAs(tx.trackAs);
             if (txNorm === trackAs) {
                 stock += getInventoryChange(tx); 
@@ -60,6 +66,70 @@ export function getAvailableStock(itemName) {
         }
     });
     return stock;
+}
+
+/**
+ * Computes available stock for all tracked inventory groups in a single O(C + T) pass.
+ * Used by renderAppUI() to avoid scanning all transactions repeatedly per catalog item.
+ */
+export function buildAvailableStockMap() {
+    const groupsSet = new Set(AppState.globalInventoryGroups || []);
+    const normMap = new Map();
+    const catalogValues = Object.values(AppState.globalCatalog || {});
+
+    for (let i = 0; i < catalogValues.length; i++) {
+        const c = catalogValues[i];
+        if (!c) continue;
+        const resolved = c.trackAs === '' ? '' : (c.trackAs || c.name);
+        if (c.name && !normMap.has(c.name)) normMap.set(c.name, resolved);
+        if (c.display && !normMap.has(c.display)) normMap.set(c.display, resolved);
+    }
+
+    const resolveNorm = (name) => {
+        if (!name) return '';
+        return normMap.has(name) ? normMap.get(name) : name;
+    };
+
+    const deltaByTrackAs = new Map();
+    const todayStr = getStrictDate();
+    const deskId = AppState.currentDeskId;
+    const sessionId = AppState.currentSessionId;
+    const txs = AppState.transactions || [];
+
+    for (let i = 0; i < txs.length; i++) {
+        const tx = txs[i];
+        if (!txBelongsToDeskOnDate(tx, { deskId, sessionId, dateStr: todayStr })) continue;
+        if (tx.name === 'Physical Cash' || tx.name === 'ERS Flexiload') continue;
+
+        const txTrackNorm = resolveNorm(tx.trackAs);
+        const txInvNorm = resolveNorm(tx.trackAs || tx.name);
+        if (!txInvNorm || !groupsSet.has(txInvNorm)) continue;
+        if (txTrackNorm !== txInvNorm) continue;
+
+        let delta = 0;
+        const q = Math.abs(parseInt(tx.qty) || 0);
+        if (tx.type === 'transfer_in') delta = q;
+        else if (tx.type === 'transfer_out') delta = -q;
+        else if (tx.type === 'adjustment') delta = parseInt(tx.qty) || 0;
+        else delta = -q;
+
+        if (delta !== 0) {
+            deltaByTrackAs.set(txInvNorm, (deltaByTrackAs.get(txInvNorm) || 0) + delta);
+        }
+    }
+
+    const openingInv = AppState.currentOpeningInv || {};
+    return {
+        get(itemName) {
+            const trackAs = resolveNorm(itemName);
+            if (!groupsSet.has(trackAs)) return Infinity;
+            let stock = openingInv[trackAs] || 0;
+            if (itemName !== trackAs && openingInv[itemName]) {
+                stock += openingInv[itemName];
+            }
+            return stock + (deltaByTrackAs.get(trackAs) || 0);
+        }
+    };
 }
 
 export function passStockFirewall(itemName, requestedQty) {

@@ -5,7 +5,9 @@ import { AppState } from '../core/state.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, refreshCustomDropdowns, setButtonLoading, markInputError, clearInputError, scrollPillIntoView } from '../utils/ui-helpers.js';
 import { addTransactionToCloud } from './transactions.js';
 import { getStrictDate, generateReceiptNo, formatToGBDate, formatLocalISODate, escapeHtml, escapeJsSingleQuote } from '../utils/helpers.js';
+import { getDeterministicSessionId, isSessionForDate } from '../utils/session-guard.js';
 import { passStockFirewall } from './inventory.js';
+import { ensureFreshTodaySession } from './desk.js';
 
 let recycleSimsList = [];
 let activeFilterStatus = 'all';
@@ -1109,6 +1111,13 @@ function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, paymen
     let trackAs = catItem ? (catItem.trackAs === '' ? '' : (catItem.trackAs || name)) : name; 
     let cat = catItem ? catItem.cat : 'unknown';
 
+    const todayStr = getStrictDate();
+    let effectiveSessionId = AppState.currentSessionId;
+    if (AppState.currentDeskId && !isSessionForDate(effectiveSessionId, AppState.currentSessionDate, todayStr)) {
+        effectiveSessionId = getDeterministicSessionId(AppState.currentDeskId, todayStr);
+        ensureFreshTodaySession({ silent: true }).catch(() => {});
+    }
+
     const tx = {
         id: Date.now(), 
         receiptNo: generateReceiptNo(), 
@@ -1123,9 +1132,9 @@ function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, paymen
         mfsAmt: mfsAmt, 
         isDeleted: false,
         time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
-        dateStr: getStrictDate(),
+        dateStr: todayStr,
         deskId: AppState.currentDeskId, 
-        sessionId: AppState.currentSessionId, 
+        sessionId: effectiveSessionId, 
         agentId: AppState.currentUser.uid, 
         agentName: AppState.userNickname || AppState.userDisplayName,
         notes: notesStr, // Save the recycle number inside the transaction notes!

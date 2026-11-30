@@ -2,9 +2,11 @@
 import { collection, addDoc, getDocs, query, where, doc, getDoc, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
-import { generateReceiptNo, getStrictDate, isViewingHistoricalDate } from '../utils/helpers.js';
+import { generateReceiptNo, getStrictDate, isViewingHistoricalDate, escapeHtml } from '../utils/helpers.js';
+import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, setButtonLoading, refreshCustomDropdowns, markInputError, clearInputError } from '../utils/ui-helpers.js';
 import { passStockFirewall, getPhysicalItems, getInventoryChange, getNormalizedTrackAs, getAvailableStock } from './inventory.js';
+import { ensureFreshTodaySession } from './desk.js';
 
 let isSaving = false;
 
@@ -104,6 +106,9 @@ export async function saveManagerCash() {
     }
     if (isSaving) return;
     isSaving = true;
+    if (AppState.currentDeskId) {
+        await ensureFreshTodaySession({ silent: true });
+    }
 
     const amtInput = document.getElementById('mgr-cash-amount');
     clearInputError(amtInput);
@@ -254,6 +259,9 @@ export async function saveMainStock() {
     }
     if (isSaving) return;
     isSaving = true;
+    if (AppState.currentDeskId) {
+        await ensureFreshTodaySession({ silent: true });
+    }
 
     const qtyEl = document.getElementById('main-stock-qty');
     const itemEl = document.getElementById('main-stock-item');
@@ -324,6 +332,9 @@ export async function saveReturnStock() {
     }
     if (isSaving) return;
     isSaving = true;
+    if (AppState.currentDeskId) {
+        await ensureFreshTodaySession({ silent: true });
+    }
 
     const qtyEl = document.getElementById('return-stock-qty');
     const itemEl = document.getElementById('return-stock-item');
@@ -447,9 +458,14 @@ export async function openDeskTransfer() {
             let sid = docSnap.id;
 
             // Filter out old sessions from past dates that were left open and not yet rolled over
-            if (deskData.dateStr !== getStrictDate()) continue;
+            const todayStr = getStrictDate();
+            if (deskData.dateStr !== todayStr) continue;
 
-            const sessionTxs = AppState.transactions.filter(tx => tx.sessionId === sid && !tx.isDeleted);
+            const sessionTxs = AppState.transactions.filter(tx => txBelongsToDeskOnDate(tx, {
+                deskId: deskData.deskId,
+                sessionId: sid,
+                dateStr: todayStr
+            }));
             let liveCash = parseFloat(deskData.openingBalances?.cash) || 0;
             let liveInv = {};
             let grossInv = {};
@@ -512,7 +528,7 @@ export async function openDeskTransfer() {
                     } catch(e) { console.error(e); }
                 }
                 
-                optionsHTML += `<option value="${deskData.deskId}|${docSnap.id}|${deskData.openedByUid || ''}|${(deskData.openedBy || '').replace(/\|/g, '')}">${displayName}</option>`;
+                optionsHTML += `<option value="${escapeHtml(deskData.deskId)}|${escapeHtml(docSnap.id)}|${escapeHtml(deskData.openedByUid || '')}|${escapeHtml((deskData.openedBy || '').replace(/\|/g, ''))}">${escapeHtml(displayName)}</option>`;
             }
         }
         
@@ -535,6 +551,9 @@ export async function executeDeskTransfer() {
 
     if (isSaving) return;
     isSaving = true;
+    if (AppState.currentDeskId) {
+        await ensureFreshTodaySession({ silent: true });
+    }
 
     const qtyEl = document.getElementById('desk-transfer-qty');
     const itemEl = document.getElementById('desk-transfer-item');

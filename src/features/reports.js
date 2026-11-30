@@ -1,8 +1,9 @@
 import { collection, query, where, getDocs, onSnapshot, doc, getDoc } from "firebase/firestore";
-import { renderLiveFloorTab } from './desk.js';
+import { renderLiveFloorTab, autoHealDeskOrphanedTransactions, ensureFreshTodaySession } from './desk.js';
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { getStrictDate, formatToGBDate, formatLocalISODate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote } from '../utils/helpers.js';
+import { isSessionForDate, txBelongsToDeskOnDate, isDesklessTransaction } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal } from '../utils/ui-helpers.js';
 import { getPhysicalItems, getNormalizedTrackAs } from './inventory.js';
 import { priorityItemSortOrder, priorityInventorySortOrder } from '../core/constants.js';
@@ -25,8 +26,7 @@ function getOnboardingBadge(tx) {
     if (!tx.onboarding) return '';
     
     const fc = tx.onboarding.firstCall ? '✓ FC' : '✕ FC';
-    const listB = ['Skitto', 'eSIM Skitto'];
-    const isSkitto = listB.includes(tx.name);
+    const isSkitto = (tx.name || '').toLowerCase().includes('skitto');
     const appLabel = isSkitto ? 'Skitto' : 'MyGP';
     const app = tx.onboarding.appReg ? `✓ ${appLabel}` : `✕ ${appLabel}`;
     
@@ -260,38 +260,51 @@ export async function renderPersonalReport() {
         floorInvStats[item] = { open: 0, inOut: 0, sold: 0, rem: 0 };
     });
 
-    try {
-        const sessSnap = await getDocs(query(collection(db, 'sessions'), where('dateStr', '==', targetDateStr)));
-        
-        let deskFirstSessions = {};
-
-        for (const docSnap of sessSnap.docs) {
-            let s = docSnap.data();
-            
-            // Group sessions by desk to find the true morning start
-            // FIX: Use Infinity so pending writes (missing timestamps) don't overwrite valid morning sessions
-            let t = getTsMillis(s.openedAt, Infinity);
-            if (!deskFirstSessions[s.deskId] || t < deskFirstSessions[s.deskId].time) {
-                deskFirstSessions[s.deskId] = { time: t, data: s };
-            }
-        }
-
-        // Apply the true morning opening balances once per desk
-        Object.values(deskFirstSessions).forEach(firstSess => {
-            let s = firstSess.data;
-            floorOpeningCash += parseFloat(s.openingBalances?.cash) || 0;
-            let inv = s.openingBalances?.inventory || {};
-            for (let [item, qty] of Object.entries(inv)) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (targetDateStr === getStrictDate()) {
+            floorOpeningCash += parseFloat(AppState.currentOpeningCash) || 0;
+            for (let [item, qty] of Object.entries(AppState.currentOpeningInv || {})) {
                 let normKey = getNormalizedTrackAs(item);
                 if (floorInvStats[normKey]) {
                     floorInvStats[normKey].open += qty;
                     floorInvStats[normKey].rem += qty;
                 }
             }
-        });
+        }
+    } else {
+        try {
+            const sessSnap = await getDocs(query(collection(db, 'sessions'), where('dateStr', '==', targetDateStr)));
+            
+            let deskFirstSessions = {};
 
-    } catch(e) { 
-        console.error("Could not fetch floor sessions", e);
+            for (const docSnap of sessSnap.docs) {
+                let s = docSnap.data();
+                
+                // Group sessions by desk to find the true morning start
+                // FIX: Use Infinity so pending writes (missing timestamps) don't overwrite valid morning sessions
+                let t = getTsMillis(s.openedAt, Infinity);
+                if (!deskFirstSessions[s.deskId] || t < deskFirstSessions[s.deskId].time) {
+                    deskFirstSessions[s.deskId] = { time: t, data: s };
+                }
+            }
+
+            // Apply the true morning opening balances once per desk
+            Object.values(deskFirstSessions).forEach(firstSess => {
+                let s = firstSess.data;
+                floorOpeningCash += parseFloat(s.openingBalances?.cash) || 0;
+                let inv = s.openingBalances?.inventory || {};
+                for (let [item, qty] of Object.entries(inv)) {
+                    let normKey = getNormalizedTrackAs(item);
+                    if (floorInvStats[normKey]) {
+                        floorInvStats[normKey].open += qty;
+                        floorInvStats[normKey].rem += qty;
+                    }
+                }
+            });
+
+        } catch(e) { 
+            console.error("Could not fetch floor sessions", e);
+        }
     }
 
     [...AppState.transactions].reverse().forEach(tx => {
@@ -357,6 +370,7 @@ export async function renderPersonalReport() {
         let badges = '';
         
         if (tx.isPending) badges += '<span style="font-size: 0.7rem; background: rgba(245, 158, 11, 0.15); color: var(--warning-text, #b45309); padding: 2px 8px; border-radius: 10px; margin-left: 8px; font-weight: 700;">Pending</span>';
+        if (isDesklessTransaction(tx)) badges += '<span style="font-size: 0.68rem; background: var(--info-bg); color: var(--info-text); padding: 2px 7px; border-radius: 8px; margin-left: 6px; font-weight: 700;" title="Center-level cash action recorded without an agent drawer">No Drawer</span>';
         if (tx.isEdited) badges += `<span role="button" tabindex="0" style="font-size: 0.7rem; background: rgba(139, 92, 246, 0.15); color: var(--purple-text, #6d28d9); padding: 2px 8px; border-radius: 10px; margin-left: 8px; font-weight: 700; cursor: pointer;" onclick="event.stopPropagation(); showAuditTrail('${escapeJsSingleQuote(String(tx.id))}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();showAuditTrail('${escapeJsSingleQuote(String(tx.id))}');}">Edited</span>`;
         
         let detailsHTML = '';
@@ -1197,7 +1211,7 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
     `;
 }
 
-export async function renderDeskDashboard(targetDeskId = AppState.currentDeskId) {
+export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId || AppState.currentDeskId) {
     if (!targetDeskId) return;
     let historyHTML = '';
     const deskScopeTxs = [];
@@ -1205,14 +1219,22 @@ export async function renderDeskDashboard(targetDeskId = AppState.currentDeskId)
     let deskOpeningCash = 0;
     let activeSessionId = null;
     let activeOpeningInv = {};
-    const targetDateStr = formatToGBDate(document.getElementById('report-date-picker').value || getStrictDate());
+    const datePickerEl = document.getElementById('report-date-picker');
+    const targetDateStr = formatToGBDate((datePickerEl && datePickerEl.value) || getStrictDate());
     const isToday = targetDateStr === getStrictDate();
 
     if (targetDeskId === AppState.currentDeskId && isToday && AppState.currentSessionId) {
-        activeSessionId = AppState.currentSessionId;
-        deskOpeningCash = AppState.currentOpeningCash;
-        activeOpeningInv = AppState.currentOpeningInv;
-    } else {
+        if (isSessionForDate(AppState.currentSessionId, AppState.currentSessionDate, targetDateStr)) {
+            activeSessionId = AppState.currentSessionId;
+            deskOpeningCash = AppState.currentOpeningCash;
+            activeOpeningInv = AppState.currentOpeningInv;
+        } else {
+            // Active session in memory is stale from an older day — trigger silent rollover refresh
+            ensureFreshTodaySession({ silent: true }).catch(() => {});
+        }
+    }
+
+    if (!activeSessionId) {
         try {
             const sessSnap = await getDocs(query(collection(db, 'sessions'), where('dateStr', '==', targetDateStr)));
             let bestSession = null;
@@ -1234,6 +1256,11 @@ export async function renderDeskDashboard(targetDeskId = AppState.currentDeskId)
         } catch(e) { console.error(e); }
     }
 
+    // Silently heal any today transactions for this desk stamped with an older/mismatched sessionId
+    if (isToday && activeSessionId) {
+        autoHealDeskOrphanedTransactions(targetDeskId, activeSessionId, targetDateStr).catch(() => {});
+    }
+
     let deskCashSales = 0, deskAdjustments = 0, deskMfs = 0, deskErsCount = 0, deskErsTotal = 0;
     let deskItemsSold = {}; 
     let deskAdjustmentLog = {}; 
@@ -1247,10 +1274,13 @@ export async function renderDeskDashboard(targetDeskId = AppState.currentDeskId)
         invStats[item] = { open: o, inOut: 0, sold: 0, rem: o };
     });
 
-    // --- RE-ADDED THE MISSING TRANSACTION LOOP ---
+    // Match by activeSessionId OR matching deskId + targetDateStr so stale-session transactions are never hidden
     [...AppState.transactions].reverse().forEach(tx => {
-        if (tx.isDeleted) return;
-        if (tx.sessionId !== activeSessionId) return;
+        if (!txBelongsToDeskOnDate(tx, {
+            deskId: targetDeskId,
+            sessionId: activeSessionId,
+            dateStr: targetDateStr
+        })) return;
         deskScopeTxs.push(tx);
         
         let safeCashAmt = tx.cashAmt !== undefined ? tx.cashAmt : (tx.payment === 'Cash' ? tx.amount : 0);
@@ -1410,12 +1440,19 @@ export async function renderDeskDashboard(targetDeskId = AppState.currentDeskId)
 
     document.getElementById('desk-history-log').innerHTML = historyHTML ? (deskCountBar + historyHTML) : emptyState;
 
-    try {
-        const agentsSnap = await getDocs(query(collection(db, 'users'), where('assignedDeskId', '==', targetDeskId)));
-        let names = [];
-        agentsSnap.forEach(doc => { names.push(doc.data().nickname || doc.data().displayName || doc.data().email?.split('@')[0] || 'Agent'); });
-        document.getElementById('desk-logged-agents').innerText = names.length > 0 ? names.join(', ') : 'None';
-    } catch(e) { document.getElementById('desk-logged-agents').innerText = 'Unknown'; }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        const loggedAgentsEl = document.getElementById('desk-logged-agents');
+        if (loggedAgentsEl) {
+            loggedAgentsEl.innerText = AppState.userNickname || AppState.userDisplayName || 'Agent';
+        }
+    } else {
+        try {
+            const agentsSnap = await getDocs(query(collection(db, 'users'), where('assignedDeskId', '==', targetDeskId)));
+            let names = [];
+            agentsSnap.forEach(doc => { names.push(doc.data().nickname || doc.data().displayName || doc.data().email?.split('@')[0] || 'Agent'); });
+            document.getElementById('desk-logged-agents').innerText = names.length > 0 ? names.join(', ') : 'None';
+        } catch(e) { document.getElementById('desk-logged-agents').innerText = 'Unknown'; }
+    }
 }
 
 // ==========================================
@@ -1452,6 +1489,9 @@ export function returnToToday() {
         picker.value = formatLocalISODate(new Date());
     }
     syncHistoricalDateBanner();
+    if (AppState.currentDeskId) {
+        ensureFreshTodaySession({ silent: true }).catch(() => {});
+    }
     fetchTransactionsForDate();
     showFlashMessage("Switched to Today");
 }
@@ -1483,7 +1523,7 @@ export async function fetchTransactionsForDate() {
             if (activeReportTab) renderPersonalReport();
             else AppState.needsRender.report = true;
 
-            if (activeDeskTab) renderDeskDashboard();
+            if (activeDeskTab) renderDeskDashboard(AppState.viewingDeskId || AppState.currentDeskId);
             else if (AppState.currentDeskId) AppState.needsRender.desk = true;
 
             if (activeFloorTab) renderLiveFloorTab();

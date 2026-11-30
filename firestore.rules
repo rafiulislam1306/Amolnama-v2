@@ -27,16 +27,18 @@ service cloud.firestore {
     // USERS COLLECTION
     match /users/{userId} {
       allow read: if isAuthenticated();
-      // Allow creation of own profile (restricted to 'user' role) or admin modification
+      // Allow creation of own profile (restricted to 'user' role and cash actions disabled) or admin modification
       allow create: if isAuthenticated() && (
         isAdminOrOwner() || 
-        (request.auth.uid == userId && (!('role' in request.resource.data) || request.resource.data.role == 'user'))
+        (request.auth.uid == userId &&
+          (!('role' in request.resource.data) || request.resource.data.role == 'user') &&
+          (!('canPerformCashActions' in request.resource.data) || request.resource.data.canPerformCashActions == false))
       );
       allow update: if isAuthenticated() && (
         isAdminOrOwner() || 
         (request.auth.uid == userId && 
-         // Prevent non-admins from upgrading their own role
-         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role'])))
+         // Prevent non-admins from upgrading their own role or cash action permissions
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'canPerformCashActions'])))
       );
       allow delete: if isAdminOrOwner();
     }
@@ -66,11 +68,11 @@ service cloud.firestore {
     match /transactions/{transactionId} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated();
-      // Only the agent who created it, or managers/admins can update
+      // Only the agent who created it (without reassigning ownership), or managers/admins can update
       allow update: if isAuthenticated() && (
         isAdminOrOwner() || 
         isManagerOrHigher() ||
-        resource.data.agentId == request.auth.uid
+        (resource.data.agentId == request.auth.uid && request.resource.data.agentId == resource.data.agentId)
       );
       allow delete: if isAdminOrOwner();
     }

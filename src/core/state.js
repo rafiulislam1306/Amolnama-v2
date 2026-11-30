@@ -11,7 +11,9 @@ const INITIAL_STATE = {
     
     currentDeskId: null,
     currentSessionId: null,
+    currentSessionDate: '',
     currentDeskName: '',
+    viewingDeskId: null,
     currentOpeningCash: 0,
     currentOpeningInv: {},
     

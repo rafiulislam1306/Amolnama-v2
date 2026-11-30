@@ -1360,41 +1360,32 @@ export async function healDeskTransfers() {
 }
 
 export async function healDuplicateSessions() {
-    if (AppState.currentUserRole !== 'admin') { showAppAlert("Access Denied", "Admin clearance required."); return; }
+    if (!['admin', 'owner'].includes(AppState.currentUserRole)) { showAppAlert("Access Denied", "Admin clearance required."); return; }
     if (!navigator.onLine) { showAppAlert("Offline", "You must be online to heal the database."); return; }
 
-    showAppAlert("Heal Duplicate Sessions", "This will merge transactions and clean up duplicate session documents in today's ledger. Proceed?", true, async () => {
+    showAppAlert("Heal Sessions & Orphaned Transactions", "This will merge duplicate sessions and re-link any of today's transactions that were stamped with a stale or mismatched session ID back to their desk's active drawer. Proceed?", true, async () => {
         const todayStr = getStrictDate();
-        showFlashMessage("Scanning for duplicates...");
+        showFlashMessage("Scanning sessions & transactions...");
 
         try {
-            // 1. Fetch all of today's sessions
-            const sessSnap = await getDocs(query(collection(db, 'sessions'), where('dateStr', '==', todayStr)));
+            // 1. Fetch all of today's sessions & transactions
+            const [sessSnap, txSnap] = await Promise.all([
+                getDocs(query(collection(db, 'sessions'), where('dateStr', '==', todayStr))),
+                getDocs(query(collection(db, 'transactions'), where('dateStr', '==', todayStr)))
+            ]);
             
-            // Group by deskId
-            const deskSessionsMap = new Map(); // deskId -> array of docSnaps
+            // Group sessions by deskId
+            const deskSessionsMap = new Map();
             sessSnap.docs.forEach(docSnap => {
                 const s = docSnap.data();
+                if (!s.deskId) return;
                 if (!deskSessionsMap.has(s.deskId)) {
                     deskSessionsMap.set(s.deskId, []);
                 }
                 deskSessionsMap.get(s.deskId).push(docSnap);
             });
 
-            let desksWithDuplicates = [];
-            for (const [deskId, sessions] of deskSessionsMap.entries()) {
-                if (sessions.length > 1) {
-                    desksWithDuplicates.push({ deskId, sessions });
-                }
-            }
-
-            if (desksWithDuplicates.length === 0) {
-                showAppAlert("No Duplicates Found", "All desks have at most one session for today.", false, null, "Great");
-                return;
-            }
-
-            // 2. Fetch all of today's transactions to count references
-            const txSnap = await getDocs(query(collection(db, 'transactions'), where('dateStr', '==', todayStr)));
+            // Count references per sessionId
             const txCountMap = {};
             txSnap.docs.forEach(docSnap => {
                 const tx = docSnap.data();
@@ -1405,14 +1396,11 @@ export async function healDuplicateSessions() {
 
             let mergedTxCount = 0;
             let deletedSessionCount = 0;
+            const primarySessionByDesk = new Map();
             const batch = writeBatch(db);
 
-            for (const { deskId, sessions } of desksWithDuplicates) {
-                // Sort sessions:
-                // - Deterministic ID format (starts with "sess_") first
-                // - Transaction count descending
-                // - Status is "open" first
-                // - Earliest openedAt first
+            // 2. Pick the canonical primary session per desk & merge any duplicate sessions
+            for (const [deskId, sessions] of deskSessionsMap.entries()) {
                 sessions.sort((a, b) => {
                     const aDet = a.id.startsWith('sess_');
                     const bDet = b.id.startsWith('sess_');
@@ -1434,57 +1422,62 @@ export async function healDuplicateSessions() {
 
                 const primarySession = sessions[0];
                 const secondarySessions = sessions.slice(1);
+                primarySessionByDesk.set(deskId, primarySession.id);
 
-                // Move transactions from secondary sessions to primary
-                txSnap.docs.forEach(docSnap => {
-                    const tx = docSnap.data();
-                    if (secondarySessions.some(s => s.id === tx.sessionId)) {
-                        batch.update(doc(db, 'transactions', docSnap.id), { sessionId: primarySession.id });
-                        mergedTxCount++;
-                    }
-                });
+                if (secondarySessions.length > 0) {
+                    const pData = primarySession.data();
+                    let mergedOpeningBalances = pData.openingBalances || { cash: 0, inventory: {} };
+                    let balancesUpdated = false;
 
-                // Merge opening balances if primary doesn't have them but a secondary does
-                const pData = primarySession.data();
-                let mergedOpeningBalances = pData.openingBalances || { cash: 0, inventory: {} };
-                let balancesUpdated = false;
-
-                secondarySessions.forEach(secSnap => {
-                    const secData = secSnap.data();
-                    if (secData.openingBalances) {
-                        // If primary inventory is empty but secondary has inventory, copy it
-                        if ((!mergedOpeningBalances.inventory || Object.keys(mergedOpeningBalances.inventory).length === 0) && secData.openingBalances.inventory && Object.keys(secData.openingBalances.inventory).length > 0) {
-                            mergedOpeningBalances.inventory = secData.openingBalances.inventory;
-                            balancesUpdated = true;
+                    secondarySessions.forEach(secSnap => {
+                        const secData = secSnap.data();
+                        if (secData.openingBalances) {
+                            if ((!mergedOpeningBalances.inventory || Object.keys(mergedOpeningBalances.inventory).length === 0) && secData.openingBalances.inventory && Object.keys(secData.openingBalances.inventory).length > 0) {
+                                mergedOpeningBalances.inventory = secData.openingBalances.inventory;
+                                balancesUpdated = true;
+                            }
+                            if ((!mergedOpeningBalances.cash || parseFloat(mergedOpeningBalances.cash) === 0) && secData.openingBalances.cash && parseFloat(secData.openingBalances.cash) > 0) {
+                                mergedOpeningBalances.cash = secData.openingBalances.cash;
+                                balancesUpdated = true;
+                            }
                         }
-                        // If primary cash is 0 but secondary has cash, copy it
-                        if ((!mergedOpeningBalances.cash || parseFloat(mergedOpeningBalances.cash) === 0) && secData.openingBalances.cash && parseFloat(secData.openingBalances.cash) > 0) {
-                            mergedOpeningBalances.cash = secData.openingBalances.cash;
-                            balancesUpdated = true;
-                        }
-                    }
-                    // Delete the secondary session
-                    batch.delete(doc(db, 'sessions', secSnap.id));
-                    deletedSessionCount++;
-                });
+                        batch.delete(doc(db, 'sessions', secSnap.id));
+                        deletedSessionCount++;
+                    });
 
-                if (balancesUpdated) {
-                    batch.update(doc(db, 'sessions', primarySession.id), { openingBalances: mergedOpeningBalances });
+                    if (balancesUpdated) {
+                        batch.update(doc(db, 'sessions', primarySession.id), { openingBalances: mergedOpeningBalances });
+                    }
+                    batch.update(doc(db, 'desks', deskId), { currentSessionId: primarySession.id });
                 }
+            }
 
-                // Update the desk pointer to point to the primary session
-                batch.update(doc(db, 'desks', deskId), { currentSessionId: primarySession.id });
+            // 3. Re-link ALL of today's transactions whose sessionId does not match their desk's primary session
+            //    (covers both duplicate today sessions AND stale yesterday/overnight sessionIds!)
+            txSnap.docs.forEach(docSnap => {
+                const tx = docSnap.data();
+                if (!tx.deskId) return;
+                const canonicalSessionId = primarySessionByDesk.get(tx.deskId);
+                if (canonicalSessionId && tx.sessionId !== canonicalSessionId) {
+                    batch.update(doc(db, 'transactions', docSnap.id), { sessionId: canonicalSessionId });
+                    mergedTxCount++;
+                }
+            });
+
+            if (mergedTxCount === 0 && deletedSessionCount === 0) {
+                showAppAlert("All Clear", "All desks have clean sessions and every transaction is properly linked to its drawer.", false, null, "Great");
+                return;
             }
 
             await batch.commit();
-            showFlashMessage(`Healed duplicate sessions: merged ${mergedTxCount} txs, deleted ${deletedSessionCount} duplicate sessions.`);
+            showFlashMessage(`Healed ${mergedTxCount} orphaned tx(s) & ${deletedSessionCount} duplicate session(s)!`);
             setTimeout(() => window.location.reload(), 1500);
 
         } catch (e) {
             console.error(e);
             showAppAlert("Error", "Could not complete healing process. Check console.");
         }
-    }, "Heal Duplicate Sessions");
+    }, "Heal Now");
 }
 
 export async function populateAdminTransferSection() {

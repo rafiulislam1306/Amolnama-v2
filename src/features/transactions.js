@@ -1,10 +1,12 @@
 // src/features/transactions.js
-import { collection, doc, addDoc, updateDoc, deleteDoc, serverTimestamp, getDoc, getDocs, query, where, writeBatch } from "firebase/firestore";
+import { collection, doc, addDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, getDoc, getDocs, query, where, writeBatch } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { generateReceiptNo, getStrictDate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote } from '../utils/helpers.js';
+import { getDeterministicSessionId, isSessionForDate, txBelongsToDeskOnDate } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, setButtonLoading, refreshCustomDropdowns, markInputError, clearInputError } from '../utils/ui-helpers.js';
 import { AppState } from '../core/state.js';
 import { passStockFirewall } from './inventory.js';
+import { ensureFreshTodaySession } from './desk.js';
 
 const fmt = (num) => Number(num || 0).toLocaleString('en-IN');
 let isSaving = false;
@@ -292,12 +294,19 @@ export function addTransactionToCloud(type, name, amount, qty, payment, cashAmt 
     let trackAs = catItem ? (catItem.trackAs === '' ? '' : (catItem.trackAs || name)) : name; 
     let cat = catItem ? catItem.cat : 'unknown';
 
+    const todayStr = getStrictDate();
+    let effectiveSessionId = AppState.currentSessionId;
+    if (AppState.currentDeskId && !isSessionForDate(effectiveSessionId, AppState.currentSessionDate, todayStr)) {
+        effectiveSessionId = getDeterministicSessionId(AppState.currentDeskId, todayStr);
+        ensureFreshTodaySession({ silent: true }).catch(() => {});
+    }
+
     const tx = {
         id: Date.now(), receiptNo: generateReceiptNo(), type: type, name: name, trackAs: trackAs, cat: cat, amount: amount, qty: qty,
         payment: payment, cashAmt: cashAmt, mfsAmt: mfsAmt, isDeleted: false,
         time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
-        dateStr: getStrictDate(),
-        deskId: AppState.currentDeskId, sessionId: AppState.currentSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName,
+        dateStr: todayStr,
+        deskId: AppState.currentDeskId, sessionId: effectiveSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName,
         timestamp: serverTimestamp()
     };
 
@@ -476,7 +485,7 @@ function normalizeDocIdParam(docId) {
 }
 
 export function isTransactionModifiable(tx, action) {
-    if (AppState.currentUserRole === 'admin' && action === 'delete') {
+    if (['admin', 'owner'].includes(AppState.currentUserRole) && action === 'delete') {
         return true;
     }
 
@@ -734,7 +743,12 @@ export async function saveTxEdit() {
         let finalCash = 0, finalMfs = 0;
         let diff = newQty - (parseInt(tx.qty, 10) || 1);
          
-        if (diff > 0 && (!tx.sessionId || tx.sessionId === AppState.currentSessionId) && !passStockFirewall(tx.name, diff)) {
+        const affectsMyDrawerStock = !tx.sessionId || txBelongsToDeskOnDate(tx, {
+            deskId: AppState.currentDeskId,
+            sessionId: AppState.currentSessionId,
+            dateStr: getStrictDate()
+        });
+        if (diff > 0 && affectsMyDrawerStock && !passStockFirewall(tx.name, diff)) {
             return;
         }
         
@@ -894,8 +908,22 @@ export function deleteTransaction(docId, localId) {
         if (tx) tx.isDeleted = true;
         const targetDeskId = tx?.deskId || AppState.currentDeskId;
         if (targetDeskId && typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(targetDeskId);
+        if (typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
+        if (typeof window.renderAppUI === 'function') window.renderAppUI();
 
-        if (finalDocId) {
+        let resolvedFinalDocId = finalDocId;
+        if (!resolvedFinalDocId && tx) {
+            try {
+                const lookupSnap = await getDocs(query(collection(db, 'transactions'), where('id', '==', tx.id)));
+                if (!lookupSnap.empty) {
+                    resolvedFinalDocId = lookupSnap.docs[0].id;
+                    tx.docId = resolvedFinalDocId;
+                    tx.isPending = false;
+                }
+            } catch (_) {}
+        }
+
+        if (resolvedFinalDocId) {
             try {
                 if (tx && tx.transferGroupId) {
                     const groupSnap = await getDocs(query(collection(db, 'transactions'), where('transferGroupId', '==', tx.transferGroupId)));
@@ -907,7 +935,7 @@ export function deleteTransaction(docId, localId) {
                     });
                     await batch.commit();
                 } else {
-                    await updateDoc(doc(db, 'transactions', finalDocId), { isDeleted: true, deletedBy: agentStr, deletedByUid: AppState.currentUser.uid, deletedAt: nowStr });
+                    await updateDoc(doc(db, 'transactions', resolvedFinalDocId), { isDeleted: true, deletedBy: agentStr, deletedByUid: AppState.currentUser.uid, deletedAt: nowStr });
                 }
 
                 // If this was a Recycle SIM sale transaction, revert the SIM status in Firestore back to its previous status (e.g. arrived)
@@ -957,13 +985,20 @@ export function deleteTransaction(docId, localId) {
                 showFlashMessage(navigator.onLine ? "Moved to Trash!" : "Offline: Trash queued");
             } catch(e) {
                 if (tx) tx.isDeleted = false; // Rollback on failure
-                if (typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(AppState.currentDeskId);
+                if (targetDeskId && typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(targetDeskId);
+                if (typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
+                if (typeof window.renderAppUI === 'function') window.renderAppUI();
                 showAppAlert("Delete Failed", "Could not move to trash.");
                 console.error(e);
             } finally {
                 isSaving = false;
             }
         } else {
+            if (tx) tx.isDeleted = false;
+            if (targetDeskId && typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(targetDeskId);
+            if (typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
+            if (typeof window.renderAppUI === 'function') window.renderAppUI();
+            showAppAlert("Sync Pending", "This transaction is still syncing to the cloud. Please try again in a moment.");
             isSaving = false;
         }
     }, "Move to Trash");
@@ -972,11 +1007,21 @@ export function deleteTransaction(docId, localId) {
 export function openTrash() { renderTrash(); openModal('modal-trash'); }
 
 export function renderTrash() {
+    const canPermanentlyDelete = ['admin', 'owner'].includes(AppState.currentUserRole);
+    const emptyTrashBtn = document.getElementById('btn-empty-trash');
+    if (emptyTrashBtn) {
+        emptyTrashBtn.style.display = canPermanentlyDelete ? '' : 'none';
+    }
+
     let html = '';
     if(AppState.trashTransactions.length === 0) html = '<div class="empty-state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg><p>Trash is empty</p><span>Deleted transactions appear here for 30 days before permanent removal.</span></div>';
     else {
         [...AppState.trashTransactions].sort((a,b) => b.id - a.id).forEach(tx => {
             let safeDocId = tx.docId ? `'${escapeJsSingleQuote(tx.docId)}'` : `null`;
+            const permDeleteBtnHtml = canPermanentlyDelete ? `
+                            <button type="button" class="btn-outline" style="padding:6px 12px; font-size:0.85rem; height:auto; color: var(--danger-text); border-color: var(--danger-border); gap: 6px; background: var(--danger-bg);" onclick="permanentlyDeleteTx(${safeDocId}, ${tx.id})">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg> Delete
+                            </button>` : '';
             html += `
                 <div style="border:1px solid var(--border-color); padding:12px; margin-bottom:8px; border-radius:8px; background: var(--surface-color);">
                     <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
@@ -989,16 +1034,15 @@ export function renderTrash() {
                             <button type="button" class="btn-outline" style="padding:6px 12px; font-size:0.85rem; height:auto; color: var(--success-text); border-color: var(--success-border); gap: 6px;" onclick="restoreTx(${safeDocId}, ${tx.id})">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg> Restore
                             </button>
-                            <button type="button" class="btn-outline" style="padding:6px 12px; font-size:0.85rem; height:auto; color: var(--danger-text); border-color: var(--danger-border); gap: 6px; background: var(--danger-bg);" onclick="permanentlyDeleteTx(${safeDocId}, ${tx.id})">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg> Delete
-                            </button>
+                            ${permDeleteBtnHtml}
                         </div>
                     </div>
                 </div>
             `;
         });
     }
-    document.getElementById('trash-log').innerHTML = html;
+    const trashLogEl = document.getElementById('trash-log');
+    if (trashLogEl) trashLogEl.innerHTML = html;
 }
 
 export async function restoreTx(docId, localId) {
@@ -1055,6 +1099,10 @@ export async function restoreTx(docId, localId) {
 }
 
 export function permanentlyDeleteTx(docId, localId) {
+    if (!['admin', 'owner'].includes(AppState.currentUserRole)) {
+        showAppAlert("Access Denied", "Only an Admin or System Owner can permanently delete transactions.");
+        return;
+    }
     const resolvedDocId = normalizeDocIdParam(docId);
     let tx = (resolvedDocId && AppState.trashTransactions.find(t => t.docId === resolvedDocId)) || findTxById(AppState.trashTransactions, localId);
     const finalDocId = resolvedDocId || tx?.docId || '';
@@ -1087,6 +1135,10 @@ export function permanentlyDeleteTx(docId, localId) {
 }
 
 export async function emptyTrash() {
+    if (!['admin', 'owner'].includes(AppState.currentUserRole)) {
+        showAppAlert("Access Denied", "Only an Admin or System Owner can permanently empty the trash.");
+        return;
+    }
     if(AppState.trashTransactions.length === 0) return;
     showAppAlert("Empty Trash", "Are you sure you want to permanently delete ALL items in the trash?", true, async () => {
         if (isSaving) return;
@@ -1127,8 +1179,7 @@ export function showAuditTrail(txId) {
     
     if (tx.onboarding) {
         const fc = tx.onboarding.firstCall ? 'Completed' : 'Not Done';
-        const listB = ['Skitto', 'eSIM Skitto'];
-        const appLabel = listB.includes(tx.name) ? 'Skitto App' : 'MyGP';
+        const appLabel = (tx.name || '').toLowerCase().includes('skitto') ? 'Skitto App' : 'MyGP';
         const app = tx.onboarding.appReg ? 'Completed' : 'Not Done';
         
         msg += `--- ONBOARDING STATUS ---\n`;

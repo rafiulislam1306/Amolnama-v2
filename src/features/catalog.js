@@ -2,7 +2,7 @@
 import { AppState } from '../core/state.js';
 import { selectItem, instantSaveItem, canSelectMultiQty } from './transactions.js';
 import { priorityItemSortOrder } from '../core/constants.js';
-import { getAvailableStock } from './inventory.js';
+import { buildAvailableStockMap } from './inventory.js';
 import { escapeHtml } from '../utils/helpers.js';
 import { resolveItemLowStockThreshold, getItemStockStatus } from '../utils/stock-alerts.js';
 
@@ -133,6 +133,9 @@ export function renderAppUI() {
         // Safety check
         if (!AppState.globalCatalog) return;
 
+        const availableStockMap = buildAvailableStockMap();
+        const inventoryGroupsSet = new Set(AppState.globalInventoryGroups || []);
+
         Object.values(AppState.globalCatalog).sort((a, b) => {
             let indexA = priorityItemSortOrder.indexOf(a.name);
             let indexB = priorityItemSortOrder.indexOf(b.name);
@@ -198,8 +201,8 @@ export function renderAppUI() {
             let currentStockCount = Infinity;
             let resolvedThreshold = null;
             
-            if (item.trackAs && AppState.globalInventoryGroups.includes(item.trackAs)) {
-                currentStockCount = getAvailableStock(item.name);
+            if (item.trackAs && inventoryGroupsSet.has(item.trackAs)) {
+                currentStockCount = availableStockMap.get(item.name);
                 resolvedThreshold = resolveItemLowStockThreshold(item, AppState.globalLowStockThreshold);
                 const status = getItemStockStatus(currentStockCount, resolvedThreshold);
                 stockLevel = status.level;

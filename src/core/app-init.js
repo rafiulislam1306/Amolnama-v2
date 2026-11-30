@@ -9,6 +9,7 @@ import { fetchTransactionsForDate } from '../features/reports.js';
 import { setupBottomSheetDrag, showAppAlert } from '../utils/ui-helpers.js';
 import { initRecycleListener } from '../features/recycle.js';
 import { DEFAULT_LOW_STOCK_THRESHOLD, normalizeThreshold } from '../utils/stock-alerts.js';
+import { isSessionForDate } from '../utils/session-guard.js';
 
 export function updateCurrencyUI() { 
     const userCurrency = 'Tk';
@@ -77,7 +78,7 @@ export async function initUserData(onComplete) {
                 AppState.globalInventoryGroups = defaultInventoryGroups;
                 AppState.globalTransferAgentsCount = 6;
                 AppState.globalLowStockThreshold = DEFAULT_LOW_STOCK_THRESHOLD;
-                if (AppState.currentUserRole === 'admin') {
+                if (['admin', 'owner'].includes(AppState.currentUserRole)) {
                     await setDoc(doc(db, 'global', 'settings'), {
                         catalog: AppState.globalCatalog,
                         inventoryGroups: AppState.globalInventoryGroups,
@@ -112,7 +113,7 @@ export async function initUserData(onComplete) {
         const rEmail = document.getElementById('report-user-email');
         if (rEmail && AppState.currentUser.email) rEmail.innerText = formatUserIdentifier(AppState.currentUser.email);
         let toggleWrapper = document.getElementById('admin-report-toggle-wrapper');
-        if (toggleWrapper) toggleWrapper.style.display = AppState.currentUserRole === 'admin' ? 'flex' : 'none';
+        if (toggleWrapper) toggleWrapper.style.display = ['admin', 'owner'].includes(AppState.currentUserRole) ? 'flex' : 'none';
         if (AppState.currentUser.photoURL) {
             const rPhoto = document.getElementById('report-user-photo');
             if (rPhoto) rPhoto.src = AppState.currentUser.photoURL;
@@ -176,35 +177,46 @@ export async function initUserData(onComplete) {
                     localStorage.setItem('amolnama_cache_desk_' + AppState.currentDeskId, JSON.stringify(deskData));
                 }
 
-                if (deskData && deskData.status === 'open') {
-                    AppState.currentSessionId = deskData.currentSessionId;
-                    AppState.currentDeskName = (deskData.name && deskData.name !== 'undefined') ? deskData.name : (AppState.currentDeskId.startsWith('personal_') ? (AppState.userNickname || AppState.userDisplayName.split(' ')[0]) + "'s Drawer" : 'Floor Desk');
-                    document.getElementById('header-title').innerText = `${AppState.currentDeskName}`;
-                    
-                    const sessionSnap = await getDoc(doc(db, 'sessions', AppState.currentSessionId));
-                    if (sessionSnap.exists()) {
-                        const sData = sessionSnap.data();
+                if (deskData && deskData.status === 'open' && deskData.currentSessionId) {
+                    const candidateSessionId = deskData.currentSessionId;
+                    const resolvedDeskName = (deskData.name && deskData.name !== 'undefined') ? deskData.name : (AppState.currentDeskId.startsWith('personal_') ? (AppState.userNickname || AppState.userDisplayName.split(' ')[0]) + "'s Drawer" : 'Floor Desk');
+                    const sessionSnap = await getDoc(doc(db, 'sessions', candidateSessionId));
+                    const sData = sessionSnap.exists() ? sessionSnap.data() : null;
+
+                    if (sData && isSessionForDate(candidateSessionId, sData.dateStr, todayStr)) {
+                        AppState.currentSessionId = candidateSessionId;
+                        AppState.currentSessionDate = todayStr;
+                        AppState.currentDeskName = resolvedDeskName;
+                        AppState.viewingDeskId = AppState.currentDeskId;
+                        document.getElementById('header-title').innerText = `${AppState.currentDeskName}`;
+
                         localStorage.setItem('amolnama_cache_session_' + AppState.currentSessionId, JSON.stringify(sData));
                         if (sData.openingBalances) {
                             AppState.currentOpeningCash = parseFloat(sData.openingBalances.cash) || 0;
                             AppState.currentOpeningInv = sData.openingBalances.inventory || {}; 
                         }
+                        document.getElementById('modal-desk-select').classList.remove('active');
+                        await fetchTransactionsForDate();
+                    } else {
+                        // Desk pointer was still on a previous day's session -> cleanly roll into today's session
+                        await executeHandleDeskSelect(AppState.currentDeskId, resolvedDeskName, 'closed', null);
                     }
-                    document.getElementById('modal-desk-select').classList.remove('active');
-                    await fetchTransactionsForDate();
                 } else {
                     AppState.currentDeskId = null;
+                    AppState.currentSessionDate = '';
                     await setDoc(doc(db, 'users', AppState.currentUser.uid), { assignedDeskId: null, assignedDate: null }, { merge: true });
                     await loadFloorMap();
                 }
             } catch (err) {
                 console.warn("Offline Mode: Restoring desk/session from cache", err);
                 let deskData = JSON.parse(localStorage.getItem('amolnama_cache_desk_' + AppState.currentDeskId) || 'null');
-                if (deskData && deskData.status === 'open') {
+                let sData = deskData?.currentSessionId ? JSON.parse(localStorage.getItem('amolnama_cache_session_' + deskData.currentSessionId) || 'null') : null;
+                if (deskData && deskData.status === 'open' && isSessionForDate(deskData.currentSessionId, sData?.dateStr, todayStr)) {
                     AppState.currentSessionId = deskData.currentSessionId;
+                    AppState.currentSessionDate = todayStr;
                     AppState.currentDeskName = (deskData.name && deskData.name !== 'undefined') ? deskData.name : (AppState.currentDeskId.startsWith('personal_') ? (AppState.userNickname || AppState.userDisplayName.split(' ')[0]) + "'s Drawer" : 'Floor Desk');
+                    AppState.viewingDeskId = AppState.currentDeskId;
                     document.getElementById('header-title').innerText = `${AppState.currentDeskName}`;
-                    let sData = JSON.parse(localStorage.getItem('amolnama_cache_session_' + AppState.currentSessionId) || 'null');
                     if (sData && sData.openingBalances) {
                         AppState.currentOpeningCash = parseFloat(sData.openingBalances.cash) || 0;
                         AppState.currentOpeningInv = sData.openingBalances.inventory || {}; 
