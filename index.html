@@ -108,6 +108,10 @@
     </header>
 
     <main id="app-main">
+    <div id="impersonation-banner" class="impersonation-banner" role="status" aria-live="polite">
+        <span id="impersonation-banner-text" class="impersonation-banner-text">Acting as User</span>
+        <button type="button" class="impersonation-banner-btn" onclick="Amolnama.exitImpersonation()">Return to Admin</button>
+    </div>
     <div id="historical-date-banner" class="historical-date-banner" role="status" aria-live="polite">
         <span id="historical-date-text">Viewing Ledger</span>
         <button type="button" class="historical-date-banner-btn" onclick="returnToToday()">Return to Today</button>
@@ -762,6 +766,18 @@
             </div>
 
             <div class="hub-scroll-body">
+                <!-- Active Impersonation Control Card -->
+                <div id="hub-impersonation-section" class="hub-impersonation-card" style="display: none;">
+                    <div class="hub-impersonation-meta">
+                        <span class="hub-impersonation-title">Admin Impersonation Active</span>
+                        <span id="hub-impersonation-label" class="hub-impersonation-desc">Acting as User</span>
+                    </div>
+                    <div class="hub-impersonation-actions">
+                        <button type="button" class="hub-impersonation-btn is-secondary" onclick="closeModal('modal-profile-hub'); openNicknameManager();">Switch User</button>
+                        <button type="button" class="hub-impersonation-btn is-primary" onclick="closeModal('modal-profile-hub'); Amolnama.exitImpersonation();">Return to Admin</button>
+                    </div>
+                </div>
+
                 <!-- Agent Operations Section -->
                 <div class="hub-menu-section">
                     <div class="hub-section-label">Operations & Account</div>
@@ -798,7 +814,7 @@
                     </button>
 
                     <!-- Link Phone Number -->
-                    <button type="button" class="hub-menu-row" onclick="Amolnama.openLinkPhoneModal()">
+                    <button type="button" id="hub-link-phone-btn" class="hub-menu-row" onclick="Amolnama.openLinkPhoneModal()">
                         <div style="display: flex; align-items: center; flex: 1; min-width: 0;">
                             <div class="hub-menu-icon-wrapper" style="background: var(--purple-bg); color: var(--purple-text);">
                                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>

@@ -2764,6 +2764,123 @@ div:has(> .desk-filter-pill)::-webkit-scrollbar { display: none; }
     background: var(--danger-border);
 }
 
+.impersonation-banner {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 14px;
+    background: var(--purple-bg);
+    border-bottom: 1.5px solid var(--purple-border);
+    color: var(--purple-text);
+    font-size: 0.82rem;
+    font-weight: 800;
+    flex-shrink: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.impersonation-banner-text {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.impersonation-banner-btn {
+    min-height: 34px;
+    padding: 6px 12px;
+    border-radius: 10px;
+    border: 1.5px solid var(--purple-border);
+    background: var(--surface-strong);
+    color: var(--purple-text);
+    font-size: 0.78rem;
+    font-weight: 800;
+    cursor: pointer;
+    flex-shrink: 0;
+    white-space: nowrap;
+    transition: transform 0.12s ease, border-color 0.15s ease;
+}
+
+.impersonation-banner-btn:hover {
+    border-color: var(--purple-text);
+}
+
+.impersonation-banner-btn:active {
+    transform: scale(0.95);
+}
+
+.hub-impersonation-card {
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--purple-bg);
+    border: 1.5px solid var(--purple-border);
+    margin: 14px 18px 4px 18px;
+    box-sizing: border-box;
+    max-width: calc(100% - 36px);
+}
+
+.hub-impersonation-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.hub-impersonation-title {
+    font-size: 0.84rem;
+    font-weight: 850;
+    color: var(--purple-text);
+}
+
+.hub-impersonation-desc {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hub-impersonation-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.hub-impersonation-btn {
+    min-height: 38px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    font-size: 0.8rem;
+    font-weight: 800;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.hub-impersonation-btn.is-primary {
+    border: 1.5px solid #6d28d9;
+    background: #6d28d9;
+    color: #ffffff;
+}
+
+.hub-impersonation-btn.is-secondary {
+    border: 1.5px solid var(--purple-border);
+    background: var(--surface-strong);
+    color: var(--purple-text);
+}
+
+.hub-impersonation-btn:active {
+    transform: scale(0.96);
+}
+
 .historical-date-banner {
     display: none;
     align-items: center;
@@ -3158,6 +3275,60 @@ div:has(> .desk-filter-pill)::-webkit-scrollbar { display: none; }
     border: 1px solid var(--success-border);
     border-radius: 10px;
     padding: 10px 12px;
+}
+
+.user-card-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.user-impersonate-btn {
+    min-height: 40px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    border: 1.5px solid var(--purple-border);
+    background: var(--purple-bg);
+    color: var(--purple-text);
+    font-size: 0.84rem;
+    font-weight: 800;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.user-impersonate-btn:hover {
+    border-color: var(--purple-text);
+}
+
+.user-impersonate-btn:active {
+    transform: scale(0.96);
+}
+
+.user-impersonate-btn.is-return {
+    border-color: var(--info-border);
+    background: var(--info-bg);
+    color: var(--info-text);
+}
+
+.user-active-indicator {
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--purple-border);
+    background: var(--purple-bg);
+    color: var(--purple-text);
+    font-size: 0.78rem;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
 }
 
 .user-save-btn {

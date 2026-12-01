@@ -7,6 +7,8 @@ import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, setButtonLoading, refreshCustomDropdowns, markInputError, clearInputError } from '../utils/ui-helpers.js';
 import { passStockFirewall, getPhysicalItems, getInventoryChange, getNormalizedTrackAs, getAvailableStock } from './inventory.js';
 import { ensureFreshTodaySession } from './desk.js';
+import { getImpersonationAuditMeta } from '../utils/impersonation.js';
+import { ReadCache, CACHE_TTL } from '../utils/read-cache.js';
 
 let isSaving = false;
 
@@ -202,6 +204,7 @@ export async function saveManagerCash() {
         }
     }
 
+    const auditMeta = getImpersonationAuditMeta(AppState);
     const tx = {
         id: Date.now(), receiptNo: generateReceiptNo(), type: 'adjustment', name: txName, trackAs: 'Physical Cash', amount: amount, qty: 1,
         payment: paymentLabel, cashAmt: finalCash, mfsAmt: finalMfs, isDeleted: false,
@@ -211,6 +214,7 @@ export async function saveManagerCash() {
         sessionId: AppState.currentSessionId || null,
         agentId: (AppState.currentUser && AppState.currentUser.uid) ? AppState.currentUser.uid : '',
         agentName: AppState.userNickname || AppState.userDisplayName || 'Floor Manager',
+        ...(auditMeta || {}),
         timestamp: serverTimestamp()
     };
 
@@ -282,11 +286,13 @@ export async function saveMainStock() {
         return;
     }
 
+    const auditMeta = getImpersonationAuditMeta(AppState);
     const tx = {
         id: Date.now(), receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty,
         payment: 'Received from Main Stock', cashAmt: 0, mfsAmt: 0, isDeleted: false,
         time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
         dateStr: getStrictDate(), deskId: AppState.currentDeskId, sessionId: AppState.currentSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName,
+        ...(auditMeta || {}),
         timestamp: serverTimestamp()
     };
 
@@ -360,11 +366,13 @@ export async function saveReturnStock() {
         return;
     }
 
+    const auditMeta = getImpersonationAuditMeta(AppState);
     const tx = {
         id: Date.now(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty,
         payment: 'Returned to Main Stock', cashAmt: 0, mfsAmt: 0, isDeleted: false,
         time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
         dateStr: getStrictDate(), deskId: AppState.currentDeskId, sessionId: AppState.currentSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName,
+        ...(auditMeta || {}),
         timestamp: serverTimestamp()
     };
 
@@ -433,32 +441,35 @@ export async function openDeskTransfer() {
     cachedDeskStocks = {};
 
     try {
-        const activeSessionsSnap = await getDocs(query(collection(db, 'sessions'), where('status', '==', 'open')));
+        const todayStr = getStrictDate();
+        const openSessionsList = await ReadCache.getOrFetch(`open_sessions:${todayStr}`, CACHE_TTL.OPEN_SESSIONS_MS, async () => {
+            const snap = await getDocs(query(collection(db, 'sessions'), where('status', '==', 'open')));
+            return snap.docs.map(d => ({ id: d.id, data: d.data() }));
+        });
         let optionsHTML = '';
         
         // Deduplicate sessions (prevent sending to ghost sessions)
         let uniqueDesks = new Map();
-        activeSessionsSnap.docs.forEach(doc => {
-            const data = doc.data();
+        openSessionsList.forEach(entry => {
+            const data = entry.data;
             if (uniqueDesks.has(data.deskId)) {
-                const existingOpenedAt = uniqueDesks.get(data.deskId).data().openedAt;
+                const existingOpenedAt = uniqueDesks.get(data.deskId).data.openedAt;
                 const newOpenedAt = data.openedAt;
                 const existingTime = (existingOpenedAt && typeof existingOpenedAt.toMillis === 'function') ? existingOpenedAt.toMillis() : (existingOpenedAt?.seconds ? existingOpenedAt.seconds * 1000 : 0);
                 const newTime = (newOpenedAt && typeof newOpenedAt.toMillis === 'function') ? newOpenedAt.toMillis() : (newOpenedAt?.seconds ? newOpenedAt.seconds * 1000 : 0);
                 if (newTime > existingTime) {
-                    uniqueDesks.set(data.deskId, doc);
+                    uniqueDesks.set(data.deskId, entry);
                 }
             } else {
-                uniqueDesks.set(data.deskId, doc);
+                uniqueDesks.set(data.deskId, entry);
             }
         });
         
         for (const docSnap of uniqueDesks.values()) {
-            let deskData = docSnap.data();
+            let deskData = docSnap.data;
             let sid = docSnap.id;
 
             // Filter out old sessions from past dates that were left open and not yet rolled over
-            const todayStr = getStrictDate();
             if (deskData.dateStr !== todayStr) continue;
 
             const sessionTxs = AppState.transactions.filter(tx => txBelongsToDeskOnDate(tx, {
@@ -511,19 +522,25 @@ export async function openDeskTransfer() {
                 if (deskData.deskId.startsWith('personal_')) {
                     const uid = deskData.deskId.replace('personal_', '');
                     try {
-                        const userSnap = await getDoc(doc(db, 'users', uid));
-                        if (userSnap.exists() && userSnap.data().nickname) {
-                            displayName = `${userSnap.data().nickname}'s Drawer`;
-                        } else if (userSnap.exists() && userSnap.data().displayName) {
-                            const firstName = userSnap.data().displayName.split(' ')[0];
+                        const userData = await ReadCache.getOrFetch(`user_doc:${uid}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
+                            const uSnap = await getDoc(doc(db, 'users', uid));
+                            return uSnap.exists() ? uSnap.data() : null;
+                        });
+                        if (userData && userData.nickname) {
+                            displayName = `${userData.nickname}'s Drawer`;
+                        } else if (userData && userData.displayName) {
+                            const firstName = userData.displayName.split(' ')[0];
                             displayName = `${firstName}'s Drawer`;
                         }
                     } catch(e) { console.error(e); }
                 } else {
                     try {
-                        const deskSnap = await getDoc(doc(db, 'desks', deskData.deskId));
-                        if (deskSnap.exists() && deskSnap.data().name) {
-                            displayName = deskSnap.data().name;
+                        const deskInfo = await ReadCache.getOrFetch(`desk_doc:${deskData.deskId}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
+                            const dSnap = await getDoc(doc(db, 'desks', deskData.deskId));
+                            return dSnap.exists() ? dSnap.data() : null;
+                        });
+                        if (deskInfo && deskInfo.name) {
+                            displayName = deskInfo.name;
                         }
                     } catch(e) { console.error(e); }
                 }
@@ -596,8 +613,9 @@ export async function executeDeskTransfer() {
         return;
     }
     let transferGroupId = 'tr_' + Date.now();
-    senderTx = { id: Date.now(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${targetDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: AppState.currentDeskId, sessionId: AppState.currentSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, transferGroupId: transferGroupId, timestamp: serverTimestamp() };
-    receiverTx = { id: Date.now() + 1, receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${AppState.currentDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: targetDeskId, sessionId: targetSessionId, agentId: targetAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, isRemoteTransfer: true, transferGroupId: transferGroupId, timestamp: serverTimestamp() };
+    const auditMeta = getImpersonationAuditMeta(AppState);
+    senderTx = { id: Date.now(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${targetDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: AppState.currentDeskId, sessionId: AppState.currentSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, transferGroupId: transferGroupId, ...(auditMeta || {}), timestamp: serverTimestamp() };
+    receiverTx = { id: Date.now() + 1, receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${AppState.currentDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: targetDeskId, sessionId: targetSessionId, agentId: targetAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, isRemoteTransfer: true, transferGroupId: transferGroupId, ...(auditMeta || {}), timestamp: serverTimestamp() };
     
     const deskTransferBtn = document.getElementById('desk-transfer-btn');
     setButtonLoading(deskTransferBtn, true, 'Sending to Desk...');

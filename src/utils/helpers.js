@@ -63,3 +63,14 @@ export function formatUserIdentifier(email) {
     }
     return email;
 }
+
+export function safeJsonParse(raw, fallback = null) {
+    if (raw === null || raw === undefined || raw === '') return fallback;
+    if (typeof raw !== 'string') return fallback;
+    try {
+        const parsed = JSON.parse(raw);
+        return parsed === null || parsed === undefined ? fallback : parsed;
+    } catch (_) {
+        return fallback;
+    }
+}

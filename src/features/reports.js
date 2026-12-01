@@ -17,10 +17,37 @@ import {
     computeFilteredLedgerTotal,
     extractLedgerAgents
 } from '../utils/ledger-filters.js';
+import {
+    ReadCache,
+    CACHE_TTL,
+    shouldUseRealtimeTxListener,
+    shouldReuseActiveTxListener
+} from '../utils/read-cache.js';
 
 const userCurrency = 'Tk';
 const fmt = (num) => Number(num || 0).toLocaleString('en-IN');
 const getTsMillis = (ts, fallback = 0) => (ts && typeof ts.toMillis === 'function') ? ts.toMillis() : (ts?.seconds ? ts.seconds * 1000 : fallback);
+
+async function fetchSessionsForDateCached(targetDateStr) {
+    const isToday = targetDateStr === getStrictDate();
+    const ttl = isToday ? CACHE_TTL.SESSIONS_TODAY_MS : CACHE_TTL.SESSIONS_HISTORICAL_MS;
+    return ReadCache.getOrFetch(`sessions_date:${targetDateStr}`, ttl, async () => {
+        const sessSnap = await getDocs(query(collection(db, 'sessions'), where('dateStr', '==', targetDateStr)));
+        return sessSnap.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
+    });
+}
+
+async function fetchDeskAssignedAgentsCached(targetDeskId) {
+    return ReadCache.getOrFetch(`desk_agents:${targetDeskId}`, CACHE_TTL.DESK_AGENTS_MS, async () => {
+        const agentsSnap = await getDocs(query(collection(db, 'users'), where('assignedDeskId', '==', targetDeskId)));
+        const names = [];
+        agentsSnap.forEach(d => {
+            const u = d.data();
+            names.push(u.nickname || u.displayName || u.email?.split('@')[0] || 'Agent');
+        });
+        return names;
+    });
+}
 
 function getOnboardingBadge(tx) {
     if (!tx.onboarding) return '';
@@ -273,13 +300,11 @@ export async function renderPersonalReport() {
         }
     } else {
         try {
-            const sessSnap = await getDocs(query(collection(db, 'sessions'), where('dateStr', '==', targetDateStr)));
+            const sessionsList = await fetchSessionsForDateCached(targetDateStr);
             
             let deskFirstSessions = {};
 
-            for (const docSnap of sessSnap.docs) {
-                let s = docSnap.data();
-                
+            for (const s of sessionsList) {
                 // Group sessions by desk to find the true morning start
                 // FIX: Use Infinity so pending writes (missing timestamps) don't overwrite valid morning sessions
                 let t = getTsMillis(s.openedAt, Infinity);
@@ -1236,13 +1261,12 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
 
     if (!activeSessionId) {
         try {
-            const sessSnap = await getDocs(query(collection(db, 'sessions'), where('dateStr', '==', targetDateStr)));
+            const sessionsList = await fetchSessionsForDateCached(targetDateStr);
             let bestSession = null;
-            sessSnap.forEach(docSnap => {
-                let s = docSnap.data();
+            sessionsList.forEach(s => {
                 if (s.deskId === targetDeskId) {
                     if (!bestSession || getTsMillis(s.openedAt) > getTsMillis(bestSession.openedAt)) {
-                        bestSession = { id: docSnap.id, ...s };
+                        bestSession = s;
                     }
                 }
             });
@@ -1447,9 +1471,7 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
         }
     } else {
         try {
-            const agentsSnap = await getDocs(query(collection(db, 'users'), where('assignedDeskId', '==', targetDeskId)));
-            let names = [];
-            agentsSnap.forEach(doc => { names.push(doc.data().nickname || doc.data().displayName || doc.data().email?.split('@')[0] || 'Agent'); });
+            const names = await fetchDeskAssignedAgentsCached(targetDeskId);
             document.getElementById('desk-logged-agents').innerText = names.length > 0 ? names.join(', ') : 'None';
         } catch(e) { document.getElementById('desk-logged-agents').innerText = 'Unknown'; }
     }
@@ -1459,9 +1481,13 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
 //   DATE FILTER & REAL-TIME SYNC LOGIC
 // ==========================================
 let txListenerUnsubscribe = null;
+let activeTxListenerDate = null;
 
 export function getTxListenerUnsubscribe() { return txListenerUnsubscribe; }
-export function setTxListenerUnsubscribe(val) { txListenerUnsubscribe = val; }
+export function setTxListenerUnsubscribe(val) {
+    txListenerUnsubscribe = val;
+    if (!val) activeTxListenerDate = null;
+}
 
 export function syncHistoricalDateBanner() {
     if (typeof document === 'undefined') return;
@@ -1496,7 +1522,7 @@ export function returnToToday() {
     showFlashMessage("Switched to Today");
 }
 
-export async function fetchTransactionsForDate() {
+export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
     if (!AppState.currentUser) return;
 
     const datePicker = document.getElementById('report-date-picker');
@@ -1507,66 +1533,107 @@ export async function fetchTransactionsForDate() {
     const isToday = targetDateStr === getStrictDate();
     const dateLabel = isToday ? 'Today' : targetDateStr;
 
+    const handleRender = () => {
+        AppState.transactions.sort((a, b) => a.id - b.id);
+        AppState.trashTransactions.sort((a, b) => a.id - b.id);
+
+        const activeDeskTab = document.getElementById('tab-desk').classList.contains('active');
+        const activeReportTab = document.getElementById('tab-report').classList.contains('active');
+        const activeFloorTab = document.getElementById('tab-floor').classList.contains('active');
+
+        if (activeReportTab) renderPersonalReport();
+        else AppState.needsRender.report = true;
+
+        if (activeDeskTab) renderDeskDashboard(AppState.viewingDeskId || AppState.currentDeskId);
+        else if (AppState.currentDeskId) AppState.needsRender.desk = true;
+
+        if (activeFloorTab) renderLiveFloorTab();
+        else AppState.needsRender.floor = true;
+
+        const financialLabel = document.getElementById('financial-date-label');
+        if (financialLabel) financialLabel.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg> ${dateLabel}`;
+        syncHistoricalDateBanner();
+    };
+
+    // FREE-PLAN OPTIMIZATION: Avoid tearing down & re-reading today's full tx list when already listening to today
+    if (shouldReuseActiveTxListener({
+        activeDateStr: activeTxListenerDate,
+        targetDateStr,
+        isToday,
+        hasUnsubscribe: Boolean(txListenerUnsubscribe),
+        forceRefresh
+    })) {
+        handleRender();
+        return;
+    }
+
     if (txListenerUnsubscribe) { txListenerUnsubscribe(); txListenerUnsubscribe = null; }
+    activeTxListenerDate = null;
+
+    const applyRawTransactions = (rawList) => {
+        AppState.transactions = [];
+        AppState.trashTransactions = [];
+
+        rawList.forEach(item => {
+            const tx = { ...item };
+            if (!tx.isDeleted) {
+                AppState.transactions.push(tx);
+            } else if (tx.agentId === AppState.currentUser.uid) {
+                AppState.trashTransactions.push(tx);
+            }
+        });
+
+        // --- OFFLINE MODE: MERGE LOCAL TRANSACTIONS ---
+        let offlineTxs = JSON.parse(localStorage.getItem('amolnama_offline_txs') || '[]');
+        if (typeof window.renderOfflineBanner === 'function') window.renderOfflineBanner(offlineTxs.length);
+        
+        if (offlineTxs.length > 0) {
+            offlineTxs.forEach(tx => {
+                if (tx.dateStr === targetDateStr) {
+                    if (!tx.isDeleted) {
+                        AppState.transactions.push(tx);
+                    } else if (tx.agentId === AppState.currentUser.uid) {
+                        AppState.trashTransactions.push(tx);
+                    }
+                }
+            });
+        }
+        
+        handleRender();
+    };
 
     try {
         let txQuery = query(collection(db, 'transactions'), where('dateStr', '==', targetDateStr));
 
-        const handleRender = () => {
-            AppState.transactions.sort((a, b) => a.id - b.id);
-            AppState.trashTransactions.sort((a, b) => a.id - b.id);
+        // FREE-PLAN OPTIMIZATION: Read-only past dates use a 1-time cached getDocs instead of a live onSnapshot listener
+        if (!shouldUseRealtimeTxListener({ isToday })) {
+            const rawList = await ReadCache.getOrFetch(
+                `historical_txs:${targetDateStr}`,
+                CACHE_TTL.HISTORICAL_TXS_MS,
+                async () => {
+                    const snap = await getDocs(txQuery);
+                    return snap.docs.map(d => ({ ...d.data(), docId: d.id, isPending: false }));
+                },
+                { forceRefresh }
+            );
+            applyRawTransactions(rawList);
+            return;
+        }
 
-            const activeDeskTab = document.getElementById('tab-desk').classList.contains('active');
-            const activeReportTab = document.getElementById('tab-report').classList.contains('active');
-            const activeFloorTab = document.getElementById('tab-floor').classList.contains('active');
-
-            if (activeReportTab) renderPersonalReport();
-            else AppState.needsRender.report = true;
-
-            if (activeDeskTab) renderDeskDashboard(AppState.viewingDeskId || AppState.currentDeskId);
-            else if (AppState.currentDeskId) AppState.needsRender.desk = true;
-
-            if (activeFloorTab) renderLiveFloorTab();
-            else AppState.needsRender.floor = true;
-
-            const financialLabel = document.getElementById('financial-date-label');
-            if (financialLabel) financialLabel.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg> ${dateLabel}`;
-            syncHistoricalDateBanner();
-        };
-
+        activeTxListenerDate = targetDateStr;
         txListenerUnsubscribe = onSnapshot(
             txQuery,
             { includeMetadataChanges: true },
             (txSnapshot) => {
-                AppState.transactions = []; AppState.trashTransactions = [];
-
-                txSnapshot.forEach(doc => {
-                    let tx = doc.data(); tx.docId = doc.id; 
-                    tx.isPending = doc.metadata.hasPendingWrites;
-                    if (!tx.isDeleted) {
-                        AppState.transactions.push(tx);
-                    } else if (tx.agentId === AppState.currentUser.uid) {
-                        AppState.trashTransactions.push(tx); 
-                    }
-                });
-
-                // --- OFFLINE MODE: MERGE LOCAL TRANSACTIONS ---
-                let offlineTxs = JSON.parse(localStorage.getItem('amolnama_offline_txs') || '[]');
-                if (typeof window.renderOfflineBanner === 'function') window.renderOfflineBanner(offlineTxs.length);
-                
-                if (offlineTxs.length > 0) {
-                    offlineTxs.forEach(tx => {
-                        if (tx.dateStr === targetDateStr) {
-                            if (!tx.isDeleted) {
-                                AppState.transactions.push(tx);
-                            } else if (tx.agentId === AppState.currentUser.uid) {
-                                AppState.trashTransactions.push(tx);
-                            }
-                        }
+                const rawList = [];
+                txSnapshot.forEach(d => {
+                    rawList.push({
+                        ...d.data(),
+                        docId: d.id,
+                        isPending: d.metadata.hasPendingWrites
                     });
-                }
-                
-                handleRender();
+                });
+                applyRawTransactions(rawList);
             },
             (error) => {
                 console.warn("Offline Mode Active: Fetching transactions from local storage", error);

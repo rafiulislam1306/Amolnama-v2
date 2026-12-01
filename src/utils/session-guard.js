@@ -74,3 +74,57 @@ export function findOrphanedDeskTransactions(transactions, { deskId, activeSessi
 export function isDesklessTransaction(tx) {
     return Boolean(tx && !tx.deskId && !tx.sessionId);
 }
+
+/**
+ * Filter candidate transactions for a single day's rollover/closing math.
+ * Excludes soft-deleted transactions and any cross-day transaction whose dateStr
+ * does not match targetDateStr (preventing overnight stale-session sales from being
+ * deducted on BOTH Day 1 closing and Day 2 opening).
+ */
+export function filterRolloverTransactions(transactions, targetDateStr = null) {
+    if (!Array.isArray(transactions)) return [];
+    return transactions.filter(tx => {
+        if (!tx || tx.isDeleted) return false;
+        if (targetDateStr && tx.dateStr && tx.dateStr !== targetDateStr) {
+            return false;
+        }
+        return true;
+    });
+}
+
+/**
+ * Pure midnight rollover & stale-session decision helper used by visibility/focus/timer checks.
+ * Works for BOTH desk agents AND deskless roles (Managers / Owners).
+ */
+export function evaluateMidnightRollover({
+    lastKnownTodayStr = '',
+    nowTodayStr = '',
+    pickerDateStr = '',
+    hasDesk = false,
+    currentSessionId = null,
+    currentSessionDate = ''
+} = {}) {
+    if (!nowTodayStr) {
+        return {
+            dateChanged: false,
+            needsDeskRefresh: false,
+            needsCenterRefresh: false,
+            shouldAdvancePicker: false
+        };
+    }
+
+    const dateChanged = Boolean(lastKnownTodayStr && lastKnownTodayStr !== nowTodayStr);
+    const deskSessionStale = Boolean(
+        hasDesk && (!currentSessionId || !isSessionForDate(currentSessionId, currentSessionDate, nowTodayStr))
+    );
+    const shouldAdvancePicker = Boolean(
+        dateChanged && (!pickerDateStr || pickerDateStr === lastKnownTodayStr)
+    );
+
+    return {
+        dateChanged,
+        needsDeskRefresh: deskSessionStale,
+        needsCenterRefresh: dateChanged && !deskSessionStale,
+        shouldAdvancePicker
+    };
+}

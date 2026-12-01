@@ -1,5 +1,5 @@
 // src/features/recycle.js
-import { collection, doc, addDoc, updateDoc, deleteDoc, onSnapshot, query, serverTimestamp, getDocs } from "firebase/firestore";
+import { collection, doc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, limit, serverTimestamp, getDocs } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, refreshCustomDropdowns, setButtonLoading, markInputError, clearInputError, scrollPillIntoView } from '../utils/ui-helpers.js';
@@ -8,8 +8,19 @@ import { getStrictDate, generateReceiptNo, formatToGBDate, formatLocalISODate, e
 import { getDeterministicSessionId, isSessionForDate } from '../utils/session-guard.js';
 import { passStockFirewall } from './inventory.js';
 import { ensureFreshTodaySession } from './desk.js';
+import { getImpersonationAuditMeta } from '../utils/impersonation.js';
+import {
+    ReadCache,
+    CACHE_TTL,
+    ACTIVE_RECYCLE_STATUSES,
+    ARCHIVE_RECYCLE_STATUSES,
+    shouldLoadRecycleArchive
+} from '../utils/read-cache.js';
 
 let recycleSimsList = [];
+let activeRecycleSimsList = [];
+let archivedRecycleSimsList = [];
+let recycleArchiveLoaded = false;
 let activeFilterStatus = 'all';
 let isListenerActive = false;
 let unsubscribeRecycle = null;
@@ -125,29 +136,68 @@ export function openRecycleTracker() {
     }
 }
 
+function rebuildCombinedRecycleList() {
+    const byId = new Map();
+    archivedRecycleSimsList.forEach(item => {
+        if (item && item.id) byId.set(item.id, item);
+    });
+    activeRecycleSimsList.forEach(item => {
+        if (item && item.id) byId.set(item.id, item);
+    });
+
+    const combined = Array.from(byId.values());
+    combined.sort((a, b) => {
+        const statusOrder = { arrived: 1, scheduled: 2, applied: 3, completed: 4, cancelled: 5 };
+        const orderA = statusOrder[a.status] || 99;
+        const orderB = statusOrder[b.status] || 99;
+        if (orderA !== orderB) return orderA - orderB;
+        
+        const timeA = a.appliedAt?.toMillis ? a.appliedAt.toMillis() : (a.id || 0);
+        const timeB = b.appliedAt?.toMillis ? b.appliedAt.toMillis() : (b.id || 0);
+        return timeB - timeA;
+    });
+    recycleSimsList = combined;
+}
+
+export async function loadArchivedRecycleSims({ forceRefresh = false } = {}) {
+    try {
+        const archived = await ReadCache.getOrFetch('recycle_archive', CACHE_TTL.RECYCLE_ARCHIVE_MS, async () => {
+            const archiveQuery = query(
+                collection(db, 'recycle_sims'),
+                where('status', 'in', ARCHIVE_RECYCLE_STATUSES),
+                limit(100)
+            );
+            const snap = await getDocs(archiveQuery);
+            return snap.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
+        }, { forceRefresh });
+        archivedRecycleSimsList = Array.isArray(archived) ? archived : [];
+        recycleArchiveLoaded = true;
+        rebuildCombinedRecycleList();
+        renderRecycleList();
+        renderRecycleSummary();
+    } catch (err) {
+        console.warn("Could not load archived Recycle SIMs:", err);
+    }
+}
+
 export function initRecycleListener() {
     if (isListenerActive) return;
     isListenerActive = true;
 
-    const q = query(collection(db, 'recycle_sims'));
+    // FREE-PLAN OPTIMIZATION: Stream only active statuses on login; completed/cancelled history loads on demand
+    const q = query(collection(db, 'recycle_sims'), where('status', 'in', ACTIVE_RECYCLE_STATUSES));
     unsubscribeRecycle = onSnapshot(q, (snapshot) => {
-        recycleSimsList = [];
+        activeRecycleSimsList = [];
         snapshot.forEach((docSnap) => {
-            recycleSimsList.push({ id: docSnap.id, ...docSnap.data() });
-        });
-        
-        // Sort: pending first, then by applied date descending
-        recycleSimsList.sort((a, b) => {
-            const statusOrder = { arrived: 1, scheduled: 2, applied: 3, completed: 4, cancelled: 5 };
-            const orderA = statusOrder[a.status] || 99;
-            const orderB = statusOrder[b.status] || 99;
-            if (orderA !== orderB) return orderA - orderB;
-            
-            const timeA = a.appliedAt?.toMillis ? a.appliedAt.toMillis() : (a.id || 0);
-            const timeB = b.appliedAt?.toMillis ? b.appliedAt.toMillis() : (b.id || 0);
-            return timeB - timeA;
+            activeRecycleSimsList.push({ id: docSnap.id, ...docSnap.data() });
         });
 
+        // If an item transitioned out of active into archive while archive was loaded, refresh archive cache
+        if (recycleArchiveLoaded) {
+            ReadCache.invalidate('recycle_archive');
+        }
+
+        rebuildCombinedRecycleList();
         renderRecycleList();
         renderRecycleSummary();
         populateStoreRecycleSaleOptions();
@@ -426,6 +476,11 @@ export function renderRecycleList() {
 }
 
 export function filterRecycleList() {
+    const searchInput = document.getElementById('recycle-search');
+    const searchQuery = searchInput ? searchInput.value.trim() : '';
+    if (shouldLoadRecycleArchive({ activeFilterStatus, searchQuery, archiveLoaded: recycleArchiveLoaded })) {
+        loadArchivedRecycleSims();
+    }
     renderRecycleList();
 }
 
@@ -462,6 +517,9 @@ export function filterRecycleByStatus(status, pill) {
         p.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
     });
     if (pill) scrollPillIntoView(pill);
+    if (shouldLoadRecycleArchive({ activeFilterStatus, searchQuery: '', archiveLoaded: recycleArchiveLoaded })) {
+        loadArchivedRecycleSims();
+    }
     renderRecycleList();
 }
 
@@ -1118,6 +1176,7 @@ function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, paymen
         ensureFreshTodaySession({ silent: true }).catch(() => {});
     }
 
+    const auditMeta = getImpersonationAuditMeta(AppState);
     const tx = {
         id: Date.now(), 
         receiptNo: generateReceiptNo(), 
@@ -1141,6 +1200,7 @@ function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, paymen
         recycleSimId: recycleSimId,
         recycledNumber: recycledNumber,
         isRecycleSale: true,
+        ...(auditMeta || {}),
         timestamp: serverTimestamp()
     };
 

@@ -6,6 +6,8 @@ import { getStrictDate, formatToGBDate, generateReceiptNo, formatLocalISODate, e
 import { showAppAlert, showFlashMessage, openModal, closeModal, refreshCustomDropdowns, setButtonLoading, markInputError, clearInputError, scrollPillIntoView } from '../utils/ui-helpers.js';
 import { getPhysicalItems, getInventoryChange, getNormalizedTrackAs } from './inventory.js';
 import { DEFAULT_LOW_STOCK_THRESHOLD, normalizeThreshold, parseOptionalItemThreshold } from '../utils/stock-alerts.js';
+import { canStartImpersonation } from '../utils/impersonation.js';
+import { ReadCache, invalidateUserCaches, invalidateDeskCaches } from '../utils/read-cache.js';
 
 let isSaving = false;
 let cachedUsersForManagement = [];
@@ -465,6 +467,7 @@ export async function saveSettings() {
                 transferAgentsCount: AppState.globalTransferAgentsCount,
                 lowStockThreshold: AppState.globalLowStockThreshold
             }, { merge: true });
+            ReadCache.invalidate('global_settings');
         }
         localStorage.setItem('amolnama_cache_global', JSON.stringify({
             catalog: AppState.globalCatalog,
@@ -589,6 +592,10 @@ export function renderUsersList(usersOverride = null) {
         return;
     }
 
+    const realUid = AppState.realUser?.uid || AppState.currentUser?.uid || '';
+    const effectiveAdminRole = AppState.realUser ? AppState.realUserRole : AppState.currentUserRole;
+    const activeUid = AppState.currentUser?.uid || '';
+
     let html = '';
     filteredUsers.forEach(u => {
         const uid = u.id;
@@ -598,6 +605,15 @@ export function renderUsersList(usersOverride = null) {
         const currentNick = u.nickname || '';
         const currentRole = u.role || 'user';
         const canPerformCashActions = Boolean(u.canPerformCashActions);
+
+        let impersonateActionHTML = '';
+        if (AppState.isImpersonating && uid === activeUid) {
+            impersonateActionHTML = `<span class="user-active-indicator">Active Now</span>`;
+        } else if (AppState.isImpersonating && uid === realUid) {
+            impersonateActionHTML = `<button type="button" class="user-impersonate-btn is-return" onclick="Amolnama.exitImpersonation()">Return to Admin</button>`;
+        } else if (canStartImpersonation({ realUserRole: effectiveAdminRole, realUid, targetUid: uid })) {
+            impersonateActionHTML = `<button type="button" class="user-impersonate-btn" onclick="Amolnama.impersonateUser('${safeUidJs}')">Log In As</button>`;
+        }
 
         const roleSelectHTML = `
             <select id="role_${safeUidAttr}" class="settings-input" onchange="const w = document.getElementById('cash_perm_wrapper_${safeUidJs}'); if (w) w.style.display = this.value === 'manager' ? 'flex' : 'none';" style="padding: 8px; width: 100%; box-sizing: border-box; font-size: 0.85rem; height: 40px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--surface-color); color: var(--text-primary);">
@@ -637,7 +653,8 @@ export function renderUsersList(usersOverride = null) {
                         <input type="checkbox" id="cash_perm_${safeUidAttr}" ${canPerformCashActions ? 'checked' : ''} style="width: 18px; height: 18px; accent-color: var(--success-text); cursor: pointer;">
                     </label>
                 </div>
-                <div style="display: flex; justify-content: flex-end;">
+                <div class="user-card-actions">
+                    ${impersonateActionHTML}
                     <button type="button" class="user-save-btn" onclick="saveUserConfig('${safeUidJs}', 'nick_${safeUidJs}', 'role_${safeUidJs}', this)">Save User</button>
                 </div>
             </div>
@@ -677,7 +694,8 @@ export function renderUsersList(usersOverride = null) {
 }
 
 export async function openNicknameManager() {
-  if (AppState.currentUserRole !== 'admin') { 
+  const effectiveAdminRole = AppState.realUser ? AppState.realUserRole : AppState.currentUserRole;
+  if (effectiveAdminRole !== 'admin') { 
     showAppAlert("Access Denied", "Only Center Admins can manage users and roles."); 
     return; 
   }
@@ -715,7 +733,8 @@ export async function openNicknameManager() {
 }
 
 export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = null) {
-    if (AppState.currentUserRole !== 'admin') {
+    const effectiveAdminRole = AppState.realUser ? AppState.realUserRole : AppState.currentUserRole;
+    if (effectiveAdminRole !== 'admin') {
         showAppAlert("Access Denied", "Only Center Admins can manage users and roles.");
         return;
     }
@@ -734,6 +753,7 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
             role: newRole,
             canPerformCashActions: canPerformCashActions
         });
+        invalidateUserCaches();
         showFlashMessage("User updated successfully!");
 
         // Update cached user in-memory and clear dirty flag without losing scroll position
@@ -894,6 +914,7 @@ export function kickAgent(uid) {
     showAppAlert("Kick Agent", "Kick this agent from their desk? Their sales data will remain intact.", true, async () => {
         try {
             await setDoc(doc(db, 'users', uid), { assignedDeskId: null, assignedDate: null }, { merge: true });
+            invalidateDeskCaches();
             showFlashMessage("Agent Kicked Successfully!");
             renderUserManagementAdmin();
         } catch(e) { showAppAlert("Error", "Error kicking agent."); }
@@ -908,6 +929,7 @@ export function nukeAgent(uid, agentName) {
             const targetDateStr = getStrictDate();
             const txSnap = await getDocs(query(collection(db, 'transactions'), where('agentId', '==', uid), where('dateStr', '==', targetDateStr)));
             await Promise.all(txSnap.docs.map(t => deleteDoc(doc(db, 'transactions', t.id))));
+            invalidateDeskCaches();
             showFlashMessage(`Agent Nixed & Data Erased!`);
             renderUserManagementAdmin();
         } catch(e) { showAppAlert("Error", "Error executing Burn Notice."); }
@@ -958,6 +980,7 @@ export function deleteAgentDateData() {
                 }
 
                 await Promise.all(txSnap.docs.map(t => deleteDoc(doc(db, 'transactions', t.id))));
+                ReadCache.invalidate(`historical_txs:${dateStr}`);
                 showFlashMessage(`Deleted ${txSnap.size} transaction(s) for ${agentName} on ${dateStr}!`);
                 
                 // Reset fields

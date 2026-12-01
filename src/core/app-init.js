@@ -10,6 +10,15 @@ import { setupBottomSheetDrag, showAppAlert } from '../utils/ui-helpers.js';
 import { initRecycleListener } from '../features/recycle.js';
 import { DEFAULT_LOW_STOCK_THRESHOLD, normalizeThreshold } from '../utils/stock-alerts.js';
 import { isSessionForDate } from '../utils/session-guard.js';
+import {
+    canStartImpersonation,
+    buildImpersonatedUserProfile,
+    readStoredImpersonationUid,
+    clearStoredImpersonationUid,
+    DEFAULT_AVATAR_SVG,
+    renderImpersonationBanner
+} from '../utils/impersonation.js';
+import { ReadCache, CACHE_TTL } from '../utils/read-cache.js';
 
 export function updateCurrencyUI() { 
     const userCurrency = 'Tk';
@@ -28,41 +37,104 @@ export async function initUserData(onComplete) {
     }
 
     try {
-        const userDocRef = doc(db, 'users', AppState.currentUser.uid);
+        const realUser = AppState.realUser || AppState.currentUser;
+        AppState.realUser = realUser;
+        const realDisplayName = realUser.displayName || AppState.realUserDisplayName || 'User';
+        const realUserDocRef = doc(db, 'users', realUser.uid);
         const todayStr = getStrictDate();
 
-        let userData = {};
+        let realUserData = {};
         try {
-            const userDocSnap = await getDoc(userDocRef);
-            if (userDocSnap.exists()) {
-                userData = userDocSnap.data();
-                localStorage.setItem('amolnama_cache_user_' + AppState.currentUser.uid, JSON.stringify(userData));
-                AppState.currentUserRole = userData.role || 'user';
-                AppState.userNickname = userData.nickname || '';
-                AppState.canPerformCashActions = Boolean(userData.canPerformCashActions);
-                // Only update email and name on login (avoid writing the role field to prevent security rules rejections)
-                await setDoc(userDocRef, { email: AppState.currentUser.email || null, displayName: AppState.userDisplayName || 'User' }, { merge: true });
+            const realDocSnap = await getDoc(realUserDocRef);
+            if (realDocSnap.exists()) {
+                realUserData = realDocSnap.data();
+                localStorage.setItem('amolnama_cache_user_' + realUser.uid, JSON.stringify(realUserData));
+                AppState.realUserRole = realUserData.role || 'user';
+                AppState.realUserNickname = realUserData.nickname || '';
+                AppState.realUserDisplayName = realDisplayName;
+                if (!AppState.impersonatingUid && !readStoredImpersonationUid()) {
+                    // Only update email and name on normal login (avoid writing the role field to prevent security rules rejections)
+                    await setDoc(realUserDocRef, { email: realUser.email || null, displayName: realDisplayName }, { merge: true });
+                }
             } else {
-                AppState.currentUserRole = 'user';
-                AppState.userNickname = '';
-                AppState.canPerformCashActions = false;
+                AppState.realUserRole = 'user';
+                AppState.realUserNickname = '';
+                AppState.realUserDisplayName = realDisplayName;
                 // Write role: 'user' on initial profile creation
-                await setDoc(userDocRef, { email: AppState.currentUser.email || null, displayName: AppState.userDisplayName || 'User', role: 'user', canPerformCashActions: false }, { merge: true });
+                await setDoc(realUserDocRef, { email: realUser.email || null, displayName: realDisplayName, role: 'user', canPerformCashActions: false }, { merge: true });
             }
         } catch (err) {
             console.warn("Offline Mode: Loading user data from cache", err);
             AppState.lastError = "User Init: " + (err.message || String(err));
-            userData = JSON.parse(localStorage.getItem('amolnama_cache_user_' + AppState.currentUser.uid) || '{}');
-            AppState.currentUserRole = userData.role || 'user';
-            AppState.userNickname = userData.nickname || '';
-            AppState.canPerformCashActions = Boolean(userData.canPerformCashActions);
+            realUserData = JSON.parse(localStorage.getItem('amolnama_cache_user_' + realUser.uid) || '{}');
+            AppState.realUserRole = realUserData.role || 'user';
+            AppState.realUserNickname = realUserData.nickname || '';
+            AppState.realUserDisplayName = realDisplayName;
         }
 
-        // 2. Fetch global catalog & inventory groups BEFORE auto-close
+        // Verify whether an authorized Center Admin impersonation session is requested
+        const requestedTargetUid = AppState.impersonatingUid || readStoredImpersonationUid();
+        let userData = realUserData;
+
+        if (canStartImpersonation({
+            realUserRole: AppState.realUserRole,
+            realUid: realUser.uid,
+            targetUid: requestedTargetUid
+        })) {
+            let targetUserData = null;
+            try {
+                const targetSnap = await getDoc(doc(db, 'users', requestedTargetUid));
+                if (targetSnap.exists()) {
+                    targetUserData = targetSnap.data();
+                    localStorage.setItem('amolnama_cache_user_' + requestedTargetUid, JSON.stringify(targetUserData));
+                }
+            } catch (targetErr) {
+                console.warn("Offline Mode: Loading impersonated user from cache", targetErr);
+                const cachedTarget = JSON.parse(localStorage.getItem('amolnama_cache_user_' + requestedTargetUid) || 'null');
+                if (cachedTarget && typeof cachedTarget === 'object') {
+                    targetUserData = cachedTarget;
+                }
+            }
+
+            if (targetUserData) {
+                const profile = buildImpersonatedUserProfile(requestedTargetUid, targetUserData);
+                AppState.isImpersonating = true;
+                AppState.impersonatingUid = requestedTargetUid;
+                AppState.currentUser = profile.user;
+                AppState.userDisplayName = profile.displayName;
+                AppState.userNickname = profile.nickname;
+                AppState.currentUserRole = profile.role;
+                AppState.canPerformCashActions = profile.canPerformCashActions;
+                userData = targetUserData;
+            } else {
+                AppState.isImpersonating = false;
+                AppState.impersonatingUid = null;
+                clearStoredImpersonationUid();
+                AppState.currentUser = realUser;
+                AppState.userDisplayName = AppState.realUserDisplayName;
+                AppState.userNickname = AppState.realUserNickname;
+                AppState.currentUserRole = AppState.realUserRole;
+                AppState.canPerformCashActions = Boolean(realUserData.canPerformCashActions);
+                showAppAlert("Account Unavailable", "The selected user account could not be found. Returned to your Admin account.");
+            }
+        } else {
+            AppState.isImpersonating = false;
+            AppState.impersonatingUid = null;
+            clearStoredImpersonationUid();
+            AppState.currentUser = realUser;
+            AppState.userDisplayName = AppState.realUserDisplayName;
+            AppState.userNickname = AppState.realUserNickname;
+            AppState.currentUserRole = AppState.realUserRole;
+            AppState.canPerformCashActions = Boolean(realUserData.canPerformCashActions);
+        }
+
+        // 2. Fetch global catalog & inventory groups BEFORE auto-close (cached 10m to save reads on account switches)
         try {
-            const globalDoc = await getDoc(doc(db, 'global', 'settings'));
-            if (globalDoc.exists() && globalDoc.data().catalog) {
-                const gData = globalDoc.data();
+            const gData = await ReadCache.getOrFetch('global_settings', CACHE_TTL.GLOBAL_SETTINGS_MS, async () => {
+                const globalDoc = await getDoc(doc(db, 'global', 'settings'));
+                return (globalDoc.exists() && globalDoc.data().catalog) ? globalDoc.data() : null;
+            });
+            if (gData && gData.catalog) {
                 AppState.globalCatalog = gData.catalog;
                 AppState.globalInventoryGroups = gData.inventoryGroups || defaultInventoryGroups;
                 AppState.globalTransferAgentsCount = gData.transferAgentsCount || 6;
@@ -85,6 +157,7 @@ export async function initUserData(onComplete) {
                         transferAgentsCount: AppState.globalTransferAgentsCount,
                         lowStockThreshold: AppState.globalLowStockThreshold
                     }, { merge: true });
+                    ReadCache.invalidate('global_settings');
                 }
             }
         } catch (err) {
@@ -111,15 +184,22 @@ export async function initUserData(onComplete) {
         const rName = document.getElementById('report-user-name');
         if (rName) rName.innerText = AppState.userDisplayName;
         const rEmail = document.getElementById('report-user-email');
-        if (rEmail && AppState.currentUser.email) rEmail.innerText = formatUserIdentifier(AppState.currentUser.email);
+        if (rEmail) rEmail.innerText = AppState.currentUser.email ? formatUserIdentifier(AppState.currentUser.email) : '';
+        const isCenterReportRole = ['admin', 'owner'].includes(AppState.currentUserRole);
         let toggleWrapper = document.getElementById('admin-report-toggle-wrapper');
-        if (toggleWrapper) toggleWrapper.style.display = ['admin', 'owner'].includes(AppState.currentUserRole) ? 'flex' : 'none';
-        if (AppState.currentUser.photoURL) {
-            const rPhoto = document.getElementById('report-user-photo');
-            if (rPhoto) rPhoto.src = AppState.currentUser.photoURL;
-            document.getElementById('header-user-photo').src = AppState.currentUser.photoURL;
+        if (toggleWrapper) toggleWrapper.style.display = isCenterReportRole ? 'flex' : 'none';
+        const toggleInput = document.getElementById('admin-report-toggle');
+        if (toggleInput && !isCenterReportRole) toggleInput.checked = false;
+
+        const resolvedPhoto = AppState.currentUser.photoURL || DEFAULT_AVATAR_SVG;
+        const rPhoto = document.getElementById('report-user-photo');
+        if (rPhoto) rPhoto.src = resolvedPhoto;
+        const hPhoto = document.getElementById('header-user-photo');
+        if (hPhoto) hPhoto.src = resolvedPhoto;
+        if (document.getElementById('tab-ers')?.classList.contains('active')) {
+            document.getElementById('header-title').innerText = AppState.userNickname || AppState.userDisplayName;
         }
-        if(document.getElementById('tab-ers').classList.contains('active')) document.getElementById('header-title').innerText = AppState.userNickname || AppState.userDisplayName;
+        renderImpersonationBanner(AppState);
 
         // --- MANAGER ROLE UI RESTRICTIONS ---
         const navBtns = document.querySelectorAll('.nav-item');

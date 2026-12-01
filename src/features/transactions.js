@@ -7,6 +7,7 @@ import { showAppAlert, showFlashMessage, openModal, closeModal, setButtonLoading
 import { AppState } from '../core/state.js';
 import { passStockFirewall } from './inventory.js';
 import { ensureFreshTodaySession } from './desk.js';
+import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 
 const fmt = (num) => Number(num || 0).toLocaleString('en-IN');
 let isSaving = false;
@@ -301,12 +302,14 @@ export function addTransactionToCloud(type, name, amount, qty, payment, cashAmt 
         ensureFreshTodaySession({ silent: true }).catch(() => {});
     }
 
+    const auditMeta = getImpersonationAuditMeta(AppState);
     const tx = {
         id: Date.now(), receiptNo: generateReceiptNo(), type: type, name: name, trackAs: trackAs, cat: cat, amount: amount, qty: qty,
         payment: payment, cashAmt: cashAmt, mfsAmt: mfsAmt, isDeleted: false,
         time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
         dateStr: todayStr,
         deskId: AppState.currentDeskId, sessionId: effectiveSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName,
+        ...(auditMeta || {}),
         timestamp: serverTimestamp()
     };
 
@@ -1167,7 +1170,11 @@ export function showAuditTrail(txId) {
     let tx = AppState.transactions.find(t => t.id == txId) || AppState.trashTransactions.find(t => t.id == txId);
     if (!tx) return;
     
-    let msg = `Receipt: ${tx.receiptNo || tx.id}\nCreated by: ${tx.agentName} at ${tx.time}\n\n`;
+    let msg = `Receipt: ${tx.receiptNo || tx.id}\nCreated by: ${tx.agentName} at ${tx.time}\n`;
+    if (tx.actedByAdminName) {
+        msg += `Logged by Admin: ${tx.actedByAdminName}\n`;
+    }
+    msg += `\n`;
     
     if (tx.editHistory && tx.editHistory.length > 0) {
         msg += `--- EDIT HISTORY ---\n`;

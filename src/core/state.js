@@ -7,6 +7,12 @@ const INITIAL_STATE = {
     userNickname: '',
     currentUserRole: 'user',
     canPerformCashActions: false,
+    realUser: null,
+    realUserRole: 'user',
+    realUserDisplayName: '',
+    realUserNickname: '',
+    isImpersonating: false,
+    impersonatingUid: null,
     lastError: null,
     
     currentDeskId: null,

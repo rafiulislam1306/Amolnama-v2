@@ -8,6 +8,14 @@ import { showAppAlert, showFlashMessage, openModal, closeModal } from '../utils/
 import { getInventoryChange, getPhysicalItems, getNormalizedTrackAs } from './inventory.js';
 import { canUserPerformCashActions, openManagerCashModal } from './transfers.js';
 import { priorityInventorySortOrder } from '../core/constants.js';
+import {
+    ReadCache,
+    CACHE_TTL,
+    invalidateDeskCaches,
+    resolveCarryOverFromDeskDoc
+} from '../utils/read-cache.js';
+
+const ROLLOVER_DATE_STORAGE_KEY = 'amolnama_last_rollover_date';
 
 let refreshingSessionPromise = null;
 const healedOrphanTxIds = new Set();
@@ -117,10 +125,20 @@ export async function autoHealDeskOrphanedTransactions(deskId, activeSessionId, 
 export async function performLazyAutoClose() {
     const todayStr = getStrictDate();
     try {
-        // OPTIMIZATION: Check if system already rolled over today (Costs 1 read instead of 20+)
+        // FREE-PLAN OPTIMIZATION: Skip Firestore check completely once today's rollover is already confirmed locally
+        try {
+            if (typeof localStorage !== 'undefined' && localStorage.getItem(ROLLOVER_DATE_STORAGE_KEY) === todayStr) {
+                return;
+            }
+        } catch (_) {}
+
+        // Check if system already rolled over today (Costs 1 read instead of 20+)
         const sysDocRef = doc(db, 'global', 'system_status');
         const sysSnap = await getDoc(sysDocRef);
-        if (sysSnap.exists() && sysSnap.data().lastRolloverDate === todayStr) return;
+        if (sysSnap.exists() && sysSnap.data().lastRolloverDate === todayStr) {
+            try { if (typeof localStorage !== 'undefined') localStorage.setItem(ROLLOVER_DATE_STORAGE_KEY, todayStr); } catch (_) {}
+            return;
+        }
 
         const desksSnap = await getDocs(collection(db, 'desks'));
 
@@ -132,6 +150,7 @@ export async function performLazyAutoClose() {
             let lastSession = null;
             let lastSessionId = null;
             let needsRollover = false;
+            let fastCarryOverInv = null;
 
             // 1. Determine if the current pointer is old
             if (currentSessId && currentSessId !== 'null') {
@@ -139,20 +158,33 @@ export async function performLazyAutoClose() {
                 if (sessSnap.exists()) {
                     const sData = sessSnap.data();
                     if (sData.dateStr !== todayStr) {
-                        // Pointer is for an old day (e.g. Thursday) -> ROLLOVER REQUIRED
+                        // Pointer is for an old day -> ROLLOVER REQUIRED
                         lastSession = sData;
                         lastSessionId = currentSessId;
                         needsRollover = true;
                     }
                 }
             } else {
-                // No pointer -> Might need rollover from history
-                needsRollover = true;
+                // No active pointer -> Check stored closing pointer before scanning history
+                const deskHint = resolveCarryOverFromDeskDoc(deskData, todayStr);
+                if (deskHint.canSkipHistoryScan) {
+                    fastCarryOverInv = deskHint.carryOverInv;
+                    needsRollover = true;
+                } else if (deskHint.pointerSessionId) {
+                    const ptrSnap = await getDoc(doc(db, 'sessions', deskHint.pointerSessionId));
+                    if (ptrSnap.exists() && ptrSnap.data().dateStr !== todayStr) {
+                        lastSession = ptrSnap.data();
+                        lastSessionId = deskHint.pointerSessionId;
+                    }
+                    needsRollover = true;
+                } else {
+                    needsRollover = true;
+                }
             }
 
             if (needsRollover) {
-                // 2. Find the most recent session from the past (if lastSession not already found)
-                if (!lastSession) {
+                // 2. Legacy fallback: Find the most recent session from the past ONLY if desk had no stored pointer/snapshot
+                if (!lastSession && !fastCarryOverInv) {
                     try {
                         const pastSnap = await getDocs(query(collection(db, 'sessions'), where('deskId', '==', deskId)));
                         let maxTime = 0;
@@ -179,7 +211,7 @@ export async function performLazyAutoClose() {
                     } catch (err) { console.error("History scan failed:", err); }
                 }
 
-                let carryOverInv = {};
+                let carryOverInv = fastCarryOverInv ? { ...fastCarryOverInv } : {};
                 let carryOverCash = 0;
 
                 // 3. Calculate leftovers from the found history
@@ -245,13 +277,21 @@ export async function performLazyAutoClose() {
                     });
                 }
 
-                // 5. Finalize Desk Pointer
-                await updateDoc(doc(db, 'desks', deskId), { status: newStatus, currentSessionId: newSessionId });
+                // 5. Finalize Desk Pointer (store lastSessionId & closing snapshot so future rollovers cost 0-1 reads)
+                await updateDoc(doc(db, 'desks', deskId), {
+                    status: newStatus,
+                    currentSessionId: newSessionId,
+                    lastSessionId: newSessionId,
+                    lastSessionDate: todayStr,
+                    lastClosingInventory: carryOverInv
+                });
             }
         }
         
         // Mark rollover as complete for today so other agents logging in skip this heavy loop
         await setDoc(doc(db, 'global', 'system_status'), { lastRolloverDate: todayStr }, { merge: true });
+        try { if (typeof localStorage !== 'undefined') localStorage.setItem(ROLLOVER_DATE_STORAGE_KEY, todayStr); } catch (_) {}
+        invalidateDeskCaches();
     } catch(e) { console.error("Rollover system failed:", e); }
 }
 
@@ -419,36 +459,60 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
                 }
                 await setDoc(doc(db, 'desks', deskId), { status: 'open', currentSessionId: activeSessionId, name: deskName }, { merge: true });
             } else {
-                // Fetch past sessions to calculate carry-over
-                const pastSnap = await getDocs(query(collection(db, 'sessions'), where('deskId', '==', deskId)));
-                let lastSession = null;
-                let lastSessionId = null;
-                let maxTime = 0;
-                
-                pastSnap.forEach(docSnap => {
-                    let s = docSnap.data();
-                    if (s.dateStr === todayStr) return; // skip today's session if any exist under other IDs (defense)
-                    
-                    let t = 0;
-                    if (s.openedAt) {
-                        if (typeof s.openedAt.toMillis === 'function') t = s.openedAt.toMillis();
-                        else if (s.openedAt.seconds) t = s.openedAt.seconds * 1000;
-                    }
-                    if (t === 0 && s.dateStr) {
-                        let pts = s.dateStr.split('/');
-                        if (pts.length === 3) t = new Date(`${pts[2]}-${pts[1]}-${pts[0]}T00:00:00`).getTime();
-                    }
-                    if (t > maxTime) {
-                        maxTime = t;
-                        lastSession = s;
-                        lastSessionId = docSnap.id;
-                    }
-                });
-
+                // FREE-PLAN OPTIMIZATION: Check desk doc's stored closing snapshot / pointer before scanning all past sessions
                 let carryOverInv = {};
                 let carryOverCash = 0;
+                let lastSession = null;
+                let lastSessionId = null;
+                let resolvedFromDeskSnapshot = false;
 
-                if (lastSession) {
+                try {
+                    const deskDocSnap = await getDoc(doc(db, 'desks', deskId));
+                    if (deskDocSnap.exists()) {
+                        const deskHint = resolveCarryOverFromDeskDoc(deskDocSnap.data(), todayStr);
+                        if (deskHint.canSkipHistoryScan) {
+                            Object.entries(deskHint.carryOverInv || {}).forEach(([k, v]) => {
+                                const normKey = getNormalizedTrackAs(k);
+                                carryOverInv[normKey] = (carryOverInv[normKey] || 0) + v;
+                            });
+                            resolvedFromDeskSnapshot = true;
+                        } else if (deskHint.pointerSessionId) {
+                            const ptrSnap = await getDoc(doc(db, 'sessions', deskHint.pointerSessionId));
+                            if (ptrSnap.exists() && ptrSnap.data().dateStr !== todayStr) {
+                                lastSession = ptrSnap.data();
+                                lastSessionId = deskHint.pointerSessionId;
+                            }
+                        }
+                    }
+                } catch (_) {}
+
+                // Legacy fallback: scan past sessions ONLY if desk had no stored closing snapshot or session pointer
+                if (!resolvedFromDeskSnapshot && !lastSession) {
+                    const pastSnap = await getDocs(query(collection(db, 'sessions'), where('deskId', '==', deskId)));
+                    let maxTime = 0;
+                    
+                    pastSnap.forEach(docSnap => {
+                        let s = docSnap.data();
+                        if (s.dateStr === todayStr) return; // skip today's session if any exist under other IDs (defense)
+                        
+                        let t = 0;
+                        if (s.openedAt) {
+                            if (typeof s.openedAt.toMillis === 'function') t = s.openedAt.toMillis();
+                            else if (s.openedAt.seconds) t = s.openedAt.seconds * 1000;
+                        }
+                        if (t === 0 && s.dateStr) {
+                            let pts = s.dateStr.split('/');
+                            if (pts.length === 3) t = new Date(`${pts[2]}-${pts[1]}-${pts[0]}T00:00:00`).getTime();
+                        }
+                        if (t > maxTime) {
+                            maxTime = t;
+                            lastSession = s;
+                            lastSessionId = docSnap.id;
+                        }
+                    });
+                }
+
+                if (!resolvedFromDeskSnapshot && lastSession) {
                     if (lastSession.openingBalances?.inventory) {
                         Object.entries(lastSession.openingBalances.inventory).forEach(([k, v]) => {
                             let normKey = getNormalizedTrackAs(k);
@@ -475,11 +539,12 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
                     deskName: deskName
                 });
 
-                await setDoc(doc(db, 'desks', deskId), { status: 'open', currentSessionId: activeSessionId, name: deskName }, { merge: true });
+                await setDoc(doc(db, 'desks', deskId), { status: 'open', currentSessionId: activeSessionId, lastSessionId: activeSessionId, lastSessionDate: todayStr, name: deskName }, { merge: true });
             }
         }
 
         await setDoc(doc(db, 'users', AppState.currentUser.uid), { assignedDeskId: deskId, assignedDate: todayStr }, { merge: true });
+        invalidateDeskCaches();
 
         // Update local state ONLY after main network requests succeed
         AppState.currentDeskId = deskId;
@@ -665,31 +730,35 @@ export async function renderLiveFloorTab() {
         </div>`;
 
     try {
-        const activeSessionsSnap = await getDocs(query(collection(db, 'sessions'), where('status', '==', 'open')));
-        if (activeSessionsSnap.empty) { container.innerHTML = emptyFloorStateHTML; return; }
-
         const todayStr = getStrictDate();
+        // FREE-PLAN OPTIMIZATION: Cache open sessions for 45s so live sales repaint Floor Map with 0 extra reads
+        const openSessionsList = await ReadCache.getOrFetch(`open_sessions:${todayStr}`, CACHE_TTL.OPEN_SESSIONS_MS, async () => {
+            const snap = await getDocs(query(collection(db, 'sessions'), where('status', '==', 'open')));
+            return snap.docs.map(d => ({ id: d.id, data: d.data() }));
+        });
+        if (!openSessionsList || openSessionsList.length === 0) { container.innerHTML = emptyFloorStateHTML; return; }
+
         let uniqueDesks = new Map();
-        activeSessionsSnap.docs.forEach(doc => {
-            const data = doc.data();
+        openSessionsList.forEach(entry => {
+            const data = entry.data;
             if (data.dateStr !== todayStr) return;
             if (uniqueDesks.has(data.deskId)) {
-                const existingOpenedAt = uniqueDesks.get(data.deskId).data().openedAt;
+                const existingOpenedAt = uniqueDesks.get(data.deskId).data.openedAt;
                 const newOpenedAt = data.openedAt;
                 const existingTime = (existingOpenedAt && typeof existingOpenedAt.toMillis === 'function') ? existingOpenedAt.toMillis() : (existingOpenedAt?.seconds ? existingOpenedAt.seconds * 1000 : 0);
                 const newTime = (newOpenedAt && typeof newOpenedAt.toMillis === 'function') ? newOpenedAt.toMillis() : (newOpenedAt?.seconds ? newOpenedAt.seconds * 1000 : 0);
                 if (newTime > existingTime) {
-                    uniqueDesks.set(data.deskId, doc);
+                    uniqueDesks.set(data.deskId, entry);
                 }
             } else {
-                uniqueDesks.set(data.deskId, doc);
+                uniqueDesks.set(data.deskId, entry);
             }
         });
         
         let docsArray = Array.from(uniqueDesks.values());
-        docsArray.sort((a, b) => a.data().deskId.localeCompare(b.data().deskId, undefined, { numeric: true }));
+        docsArray.sort((a, b) => a.data.deskId.localeCompare(b.data.deskId, undefined, { numeric: true }));
         
-        let myIndex = docsArray.findIndex(doc => doc.id === AppState.currentSessionId || (AppState.currentDeskId && doc.data().deskId === AppState.currentDeskId));
+        let myIndex = docsArray.findIndex(entry => entry.id === AppState.currentSessionId || (AppState.currentDeskId && entry.data.deskId === AppState.currentDeskId));
         if (myIndex > 0) {
             let myDoc = docsArray.splice(myIndex, 1)[0];
             docsArray.unshift(myDoc);
@@ -697,7 +766,7 @@ export async function renderLiveFloorTab() {
 
         let floorHTML = '';
         for (const docSnap of docsArray) {
-            const session = docSnap.data(); const sid = docSnap.id;
+            const session = docSnap.data; const sid = docSnap.id;
             const isPersonalDrawer = Boolean(session.deskId && session.deskId.startsWith('personal_'));
             const isMyDesk = (sid === AppState.currentSessionId) || Boolean(session.deskId && AppState.currentDeskId && session.deskId === AppState.currentDeskId);
             
@@ -786,17 +855,23 @@ export async function renderLiveFloorTab() {
             // SELF-HEALING: If this is an older session missing the denormalized name, or it was auto-opened by the System
             if (!displayDeskName || agentNamesStr === 'System') {
                 try {
-                    const deskSnap = await getDoc(doc(db, 'desks', session.deskId));
-                    if (deskSnap.exists() && deskSnap.data().name) {
-                        displayDeskName = deskSnap.data().name;
+                    const deskDocData = await ReadCache.getOrFetch(`desk_doc:${session.deskId}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
+                        const dSnap = await getDoc(doc(db, 'desks', session.deskId));
+                        return dSnap.exists() ? dSnap.data() : null;
+                    });
+                    if (deskDocData && deskDocData.name) {
+                        displayDeskName = deskDocData.name;
                     } else if (session.deskId && session.deskId.startsWith('personal_')) {
                         const uid = session.deskId.replace('personal_', '');
-                        const userSnap = await getDoc(doc(db, 'users', uid));
-                        if (userSnap.exists() && userSnap.data().nickname) {
-                            displayDeskName = `${userSnap.data().nickname}'s Drawer`;
-                            agentNamesStr = userSnap.data().nickname;
-                        } else if (userSnap.exists() && userSnap.data().displayName) {
-                            const firstName = userSnap.data().displayName.split(' ')[0];
+                        const userDocData = await ReadCache.getOrFetch(`user_doc:${uid}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
+                            const uSnap = await getDoc(doc(db, 'users', uid));
+                            return uSnap.exists() ? uSnap.data() : null;
+                        });
+                        if (userDocData && userDocData.nickname) {
+                            displayDeskName = `${userDocData.nickname}'s Drawer`;
+                            agentNamesStr = userDocData.nickname;
+                        } else if (userDocData && userDocData.displayName) {
+                            const firstName = userDocData.displayName.split(' ')[0];
                             displayDeskName = `${firstName}'s Drawer`;
                             agentNamesStr = firstName;
                         } else {
@@ -811,7 +886,9 @@ export async function renderLiveFloorTab() {
                         agentNamesStr = displayDeskName.replace("'s Drawer", "").trim();
                     }
 
-                    // Permanently heal the session document so we never have to query this again!
+                    // Update cached session object + heal Firestore doc so future renders need 0 lookups
+                    session.deskName = displayDeskName;
+                    session.openedBy = agentNamesStr;
                     updateDoc(doc(db, 'sessions', sid), { deskName: displayDeskName, openedBy: agentNamesStr }).catch(()=>{});
                 } catch(e) {
                     displayDeskName = session.deskId.replace('_', ' ').toUpperCase();
@@ -1044,12 +1121,17 @@ export async function submitClosingReport() {
         });
 
         await updateDoc(doc(db, 'desks', AppState.currentDeskId), {
-            status: 'closed', currentSessionId: null
+            status: 'closed',
+            currentSessionId: null,
+            lastSessionId: AppState.currentSessionId,
+            lastSessionDate: getStrictDate(),
+            lastClosingInventory: expectedClosingStats.inventory || {}
         });
 
         await updateDoc(doc(db, 'users', AppState.currentUser.uid), {
             assignedDeskId: null, assignedDate: null
         });
+        invalidateDeskCaches();
 
         // Only run cleanup if all database writes succeed
         closeModal('modal-close-desk');

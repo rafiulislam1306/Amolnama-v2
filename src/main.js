@@ -4,7 +4,7 @@
 // ==========================================
 import { showAppAlert, executeAlertConfirm, showFlashMessage, openModal, closeModal, showTooltip, initNetworkStatus, setupBottomSheetDrag, initCustomDropdowns, markInputError, clearInputError, scrollPillIntoView } from './utils/ui-helpers.js';
 import { initPWA, installPWA } from './features/pwa.js';
-import { initAuth, signInWithGoogle, logout, openProfileHub, copyActiveSessionId, showPhoneLoginView, hidePhoneLoginView, resetPhoneLoginView, signInWithPhoneAndPin, openLinkPhoneModal, linkPhoneAndPin, togglePinVisibility, initTheme, toggleDarkMode, applyTheme, isDarkModeActive } from './features/auth.js';
+import { initAuth, signInWithGoogle, logout, openProfileHub, copyActiveSessionId, showPhoneLoginView, hidePhoneLoginView, resetPhoneLoginView, signInWithPhoneAndPin, openLinkPhoneModal, linkPhoneAndPin, togglePinVisibility, initTheme, toggleDarkMode, applyTheme, isDarkModeActive, impersonateUser, exitImpersonation, syncImpersonationBanner } from './features/auth.js';
 import { AppState } from './core/state.js';
 import { ersKeyPress, ersBackspace, ersClear, ersAddPreset, saveErs, selectItem, stepQty, onQtySliderChange, onQtyInputChange, saveQuantity, openEditTx, saveTxEdit, setEditPaymentMethod, toggleEditSplitFields, updateSplitTotal, cancelTxEdit, autoCalcEditTotal, deleteTransaction, openTrash, restoreTx, permanentlyDeleteTx, emptyTrash, showAuditTrail, promptSimOnboarding, confirmSimOnboarding, cancelSimOnboarding, toggleOnboardingRow, syncOnboardingCheck } from './features/transactions.js';
 import { getPhysicalItems, getInventoryChange, passStockFirewall, switchStoreCategory } from './features/inventory.js';
@@ -26,6 +26,9 @@ Object.defineProperties(window, {
     userNickname: { get: () => AppState.userNickname, set: (v) => AppState.userNickname = v },
     currentUserRole: { get: () => AppState.currentUserRole, set: (v) => AppState.currentUserRole = v },
     canPerformCashActions: { get: () => AppState.canPerformCashActions, set: (v) => AppState.canPerformCashActions = v },
+    realUser: { get: () => AppState.realUser, set: (v) => AppState.realUser = v },
+    realUserRole: { get: () => AppState.realUserRole, set: (v) => AppState.realUserRole = v },
+    isImpersonating: { get: () => AppState.isImpersonating, set: (v) => AppState.isImpersonating = v },
     currentDeskId: { get: () => AppState.currentDeskId, set: (v) => AppState.currentDeskId = v },
     currentSessionId: { get: () => AppState.currentSessionId, set: (v) => AppState.currentSessionId = v },
     currentSessionDate: { get: () => AppState.currentSessionDate, set: (v) => AppState.currentSessionDate = v },
@@ -48,7 +51,7 @@ initPWA();
 //   GLOBAL NAMESPACE & UI BINDINGS
 // ==========================================
 window.Amolnama = {
-    signInWithGoogle, logout, openProfileHub, copyActiveSessionId, toggleDarkMode, applyTheme, isDarkModeActive, executeAlertConfirm, showTooltip,
+    signInWithGoogle, logout, openProfileHub, copyActiveSessionId, toggleDarkMode, applyTheme, isDarkModeActive, impersonateUser, exitImpersonation, syncImpersonationBanner, executeAlertConfirm, showTooltip,
     openModal, closeModal, showAppAlert, showFlashMessage, switchTab, markInputError, clearInputError,
     handleMyDrawerNav, ersKeyPress, ersBackspace, ersClear, ersAddPreset, saveErs, selectItem,
     stepQty, onQtySliderChange, onQtyInputChange, saveQuantity, toggleMFS, getPhysicalItems,
@@ -92,6 +95,7 @@ let isInitialLoad = true;
 
 initAuth(
     (user) => {
+        AppState.realUser = user;
         AppState.currentUser = user;
         AppState.userDisplayName = user.displayName || 'User';
         initUserData(() => {
@@ -105,7 +109,11 @@ initAuth(
         });
     },
     () => {
+        AppState.realUser = null;
         AppState.currentUser = null;
+        AppState.isImpersonating = false;
+        AppState.impersonatingUid = null;
+        syncImpersonationBanner();
         if (isInitialLoad) { 
             document.getElementById('splash-screen').classList.remove('active'); 
             isInitialLoad = false; 

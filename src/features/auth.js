@@ -5,7 +5,20 @@ import { doc, updateDoc, serverTimestamp } from "firebase/firestore";
 import { showAppAlert, showFlashMessage, openModal, closeModal, markInputError, clearInputError } from '../utils/ui-helpers.js';
 import { formatUserIdentifier } from '../utils/helpers.js';
 import { AppState, resetAppState } from '../core/state.js';
+import { initUserData } from '../core/app-init.js';
+import { getTxListenerUnsubscribe, setTxListenerUnsubscribe } from './reports.js';
 import { getRecycleAttentionCount } from './recycle.js';
+import {
+    canStartImpersonation,
+    formatRoleDisplayName,
+    writeStoredImpersonationUid,
+    clearStoredImpersonationUid,
+    DEFAULT_AVATAR_SVG,
+    renderImpersonationBanner
+} from '../utils/impersonation.js';
+import { ReadCache } from '../utils/read-cache.js';
+
+let isSwitchingAccount = false;
 
 function getCleanPhoneNumber(phone) {
     let clean = phone.replace(/[\s\-\(\)\+]/g, '');
@@ -189,6 +202,10 @@ export async function copyActiveSessionId() {
 }
 
 export function openLinkPhoneModal() {
+    if (AppState.isImpersonating) {
+        showAppAlert("Unavailable While Acting as User", "Phone & PIN settings can only be changed while signed in directly to your own account. Return to your Admin account first.");
+        return;
+    }
     closeModal('modal-profile-hub');
     const phoneInput = document.getElementById('link-phone-input');
     const pinInput = document.getElementById('link-pin-input');
@@ -222,6 +239,10 @@ export function openLinkPhoneModal() {
 }
 
 export async function linkPhoneAndPin() {
+    if (AppState.isImpersonating) {
+        showAppAlert("Unavailable While Acting as User", "Phone & PIN settings cannot be modified while acting as another user. Return to your Admin account first.");
+        return;
+    }
     if (!auth.currentUser) {
         showAppAlert("Not Signed In", "Please sign in first with Google to link your phone.");
         return;
@@ -312,7 +333,116 @@ export async function linkPhoneAndPin() {
     }
 }
 
+export function syncImpersonationBanner() {
+    return renderImpersonationBanner(AppState);
+}
+
+function resetWorkspaceForUserSwitch() {
+    const unsub = getTxListenerUnsubscribe();
+    if (typeof unsub === 'function') {
+        try { unsub(); } catch (_) {}
+    }
+    setTxListenerUnsubscribe(null);
+
+    if (typeof document !== 'undefined') {
+        document.querySelectorAll('.modal-overlay.active').forEach(overlay => {
+            if (!['splash-screen', 'modal-auth'].includes(overlay.id)) {
+                overlay.classList.remove('active');
+            }
+        });
+    }
+
+    AppState.currentDeskId = null;
+    AppState.currentSessionId = null;
+    AppState.currentSessionDate = '';
+    AppState.currentDeskName = '';
+    AppState.viewingDeskId = null;
+    AppState.currentOpeningCash = 0;
+    AppState.currentOpeningInv = {};
+    AppState.transactions = [];
+    AppState.trashTransactions = [];
+    AppState.needsRender = { desk: true, report: true, floor: true };
+}
+
+export async function impersonateUser(targetUid) {
+    const cleanTarget = String(targetUid || '').trim();
+    const realUid = AppState.realUser?.uid || AppState.currentUser?.uid || '';
+    const effectiveAdminRole = AppState.realUser ? AppState.realUserRole : AppState.currentUserRole;
+
+    if (!canStartImpersonation({ realUserRole: effectiveAdminRole, realUid, targetUid: cleanTarget })) {
+        if (effectiveAdminRole !== 'admin') {
+            showAppAlert("Access Denied", "Only Center Admins can log in to another user's account.");
+        }
+        return false;
+    }
+
+    if (isSwitchingAccount) return false;
+    isSwitchingAccount = true;
+
+    try {
+        if (!AppState.realUser && AppState.currentUser) {
+            AppState.realUser = AppState.currentUser;
+            AppState.realUserRole = AppState.currentUserRole;
+            AppState.realUserDisplayName = AppState.userDisplayName;
+            AppState.realUserNickname = AppState.userNickname;
+        }
+
+        resetWorkspaceForUserSwitch();
+        AppState.impersonatingUid = cleanTarget;
+        writeStoredImpersonationUid(cleanTarget);
+
+        await initUserData();
+        syncImpersonationBanner();
+
+        if (AppState.isImpersonating) {
+            if (!['manager', 'owner'].includes(AppState.currentUserRole) && typeof window !== 'undefined' && typeof window.switchTab === 'function') {
+                window.switchTab('ers', AppState.currentDeskName || AppState.userNickname || AppState.userDisplayName);
+            }
+            const activeName = AppState.userNickname || AppState.userDisplayName || 'User';
+            showFlashMessage(`Now acting as ${activeName}`);
+            return true;
+        }
+        return false;
+    } finally {
+        isSwitchingAccount = false;
+    }
+}
+
+export async function exitImpersonation() {
+    if (!AppState.isImpersonating && !AppState.impersonatingUid) {
+        syncImpersonationBanner();
+        return false;
+    }
+    if (isSwitchingAccount) return false;
+    isSwitchingAccount = true;
+
+    try {
+        resetWorkspaceForUserSwitch();
+        AppState.isImpersonating = false;
+        AppState.impersonatingUid = null;
+        clearStoredImpersonationUid();
+
+        if (AppState.realUser) {
+            AppState.currentUser = AppState.realUser;
+            AppState.userDisplayName = AppState.realUserDisplayName || AppState.realUser.displayName || 'User';
+        }
+
+        await initUserData();
+        syncImpersonationBanner();
+
+        if (!['manager', 'owner'].includes(AppState.currentUserRole) && typeof window !== 'undefined' && typeof window.switchTab === 'function') {
+            window.switchTab('ers', AppState.currentDeskName || AppState.userNickname || AppState.userDisplayName);
+        }
+        showFlashMessage("Returned to Admin account");
+        return true;
+    } finally {
+        isSwitchingAccount = false;
+    }
+}
+
 export function logout() {
+    clearStoredImpersonationUid();
+    ReadCache.clear();
     signOut(auth).then(() => {
         resetAppState(); // Securely wipe memory before browser reloads
         window.location.reload();
@@ -325,9 +455,29 @@ export function logout() {
 export function openProfileHub() {
     if (!AppState.currentUser) return;
     
-    document.getElementById('hub-user-photo').src = AppState.currentUser.photoURL || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23666666'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E";
+    document.getElementById('hub-user-photo').src = AppState.currentUser.photoURL || DEFAULT_AVATAR_SVG;
     document.getElementById('hub-user-name').innerText = AppState.userNickname || AppState.userDisplayName;
     document.getElementById('hub-user-email').innerText = formatUserIdentifier(AppState.currentUser.email);
+
+    const impSection = document.getElementById('hub-impersonation-section');
+    const impLabel = document.getElementById('hub-impersonation-label');
+    if (impSection) {
+        if (AppState.isImpersonating) {
+            impSection.style.display = 'flex';
+            if (impLabel) {
+                const targetName = AppState.userNickname || AppState.userDisplayName || 'User';
+                const adminName = AppState.realUserNickname || AppState.realUserDisplayName || 'Admin';
+                impLabel.innerText = `Acting as ${targetName} · Signed in as ${adminName}`;
+            }
+        } else {
+            impSection.style.display = 'none';
+        }
+    }
+
+    const linkPhoneBtn = document.getElementById('hub-link-phone-btn');
+    if (linkPhoneBtn) {
+        linkPhoneBtn.style.display = AppState.isImpersonating ? 'none' : 'flex';
+    }
     
     const passwordProvider = AppState.currentUser?.providerData?.find(p => p.providerId === 'password');
     const linkPhoneTitle = document.getElementById('hub-link-phone-title');
@@ -347,13 +497,8 @@ export function openProfileHub() {
     let roleBadge = document.getElementById('hub-user-role');
     let userRole = AppState.currentUserRole;
     
-    let displayRole = 'Floor Agent';
+    let displayRole = formatRoleDisplayName(userRole);
     let isHighLevel = ['manager', 'center_manager', 'admin', 'owner'].includes(userRole);
-    
-    if (userRole === 'admin') displayRole = 'Center Admin';
-    else if (userRole === 'owner') displayRole = 'System Owner';
-    else if (userRole === 'center_manager') displayRole = 'Center Manager';
-    else if (userRole === 'manager') displayRole = 'Floor Manager';
     
     if (roleBadge) {
         roleBadge.innerText = displayRole;
