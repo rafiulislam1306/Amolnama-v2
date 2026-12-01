@@ -2,7 +2,7 @@
 import { collection, doc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, query, where, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
-import { getStrictDate, formatToGBDate, generateReceiptNo, formatLocalISODate, escapeHtml, escapeJsSingleQuote, formatUserIdentifier } from '../utils/helpers.js';
+import { getStrictDate, formatToGBDate, generateReceiptNo, generateTxId, formatLocalISODate, escapeHtml, escapeJsSingleQuote, formatUserIdentifier } from '../utils/helpers.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, refreshCustomDropdowns, setButtonLoading, markInputError, clearInputError, scrollPillIntoView } from '../utils/ui-helpers.js';
 import { getPhysicalItems, getInventoryChange, getNormalizedTrackAs } from './inventory.js';
 import { DEFAULT_LOW_STOCK_THRESHOLD, normalizeThreshold, parseOptionalItemThreshold } from '../utils/stock-alerts.js';
@@ -190,7 +190,9 @@ export function addInventoryGroup() {
 }
 
 export function removeInventoryGroup(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= AppState.globalInventoryGroups.length) return;
     showAppAlert("Confirm Removal", "Remove this physical item from the Master List? Menu buttons tied to it will need to be reassigned.", true, () => {
+        if (index < 0 || index >= AppState.globalInventoryGroups.length) return;
         AppState.globalInventoryGroups.splice(index, 1);
         renderInventoryGroupsAdmin();
         showFlashMessage("SKU removed. Click Publish to save.");
@@ -362,8 +364,8 @@ export function openSettings() {
 let draggedEl = null;
 function setupDragAndDrop(row) {
     const handle = row.querySelector('.drag-handle'); row.setAttribute('draggable', 'true');
-    row.addEventListener('dragstart', () => { draggedEl = row; setTimeout(() => row.style.opacity = '0.5', 0); });
-    row.addEventListener('dragend', () => { draggedEl.style.opacity = '1'; draggedEl = null; });
+    row.addEventListener('dragstart', () => { draggedEl = row; setTimeout(() => { if (row) row.style.opacity = '0.5'; }, 0); });
+    row.addEventListener('dragend', () => { if (draggedEl) draggedEl.style.opacity = '1'; draggedEl = null; });
     row.addEventListener('dragover', (e) => { e.preventDefault(); if (!draggedEl || draggedEl === row) return; const box = row.getBoundingClientRect(); const offset = e.clientY - box.top - box.height / 2; if (offset > 0) row.parentNode.insertBefore(draggedEl, row.nextSibling); else row.parentNode.insertBefore(draggedEl, row); });
     handle.addEventListener('touchstart', () => { draggedEl = row; row.style.opacity = '0.5'; row.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)'; }, { passive: true });
     handle.addEventListener('touchmove', (e) => { if (!draggedEl) return; e.preventDefault(); const touch = e.touches[0]; const target = document.elementFromPoint(touch.clientX, touch.clientY); const targetRow = target ? target.closest('.admin-row') : null; if (targetRow && targetRow !== draggedEl) { const box = targetRow.getBoundingClientRect(); const offset = touch.clientY - box.top - box.height / 2; if (offset > 0) targetRow.parentNode.insertBefore(draggedEl, targetRow.nextSibling); else targetRow.parentNode.insertBefore(draggedEl, targetRow); } }, { passive: false });
@@ -1220,7 +1222,7 @@ export async function healTodaysOpeningStock() {
                                 if (s.openingBalances?.inventory) {
                                     Object.entries(s.openingBalances.inventory).forEach(([k, v]) => {
                                         let normKey = getNormalizedTrackAs(k);
-                                        trueOpeningInv[normKey] = (trueOpeningInv[normKey] || 0) + v;
+                                        if (normKey) trueOpeningInv[normKey] = (trueOpeningInv[normKey] || 0) + (parseInt(v, 10) || 0);
                                     });
                                 }
                             }
@@ -1605,6 +1607,12 @@ export async function getDeskSessionStock(deskId, sessionId, itemName) {
 }
 
 export async function executeAdminDrawerTransfer() {
+    if (!AppState.currentUser) {
+        showAppAlert("Session Expired", "Please sign in again.");
+        return;
+    }
+    if (isSaving) return;
+
     const srcSelect = document.getElementById('admin-transfer-source');
     const destSelect = document.getElementById('admin-transfer-dest');
     const itemSelect = document.getElementById('admin-transfer-item');
@@ -1620,34 +1628,39 @@ export async function executeAdminDrawerTransfer() {
     const srcVal = srcSelect.value;
     const destVal = destSelect.value;
     const itemName = itemSelect.value;
-    const qty = parseInt(qtyInput.value, 10) || 0;
+    const qty = parseInt(qtyInput.value, 10);
 
     if (!srcVal) { markInputError(srcSelect); showAppAlert("Error", "Please select source drawer."); return; }
     if (!destVal) { markInputError(destSelect); showAppAlert("Error", "Please select destination drawer."); return; }
     if (srcVal === destVal) { markInputError(destSelect); showAppAlert("Error", "Source and destination drawers cannot be the same."); return; }
-    if (qty <= 0) { markInputError(qtyInput); showAppAlert("Error", "Please enter a valid quantity."); return; }
+    if (!Number.isFinite(qty) || qty <= 0) { markInputError(qtyInput); showAppAlert("Error", "Please enter a valid quantity."); return; }
     if (!itemName) { markInputError(itemSelect); showAppAlert("Error", "Please select an item."); return; }
 
-    let [srcDeskId, srcSessionId, srcAgentId, srcAgentName] = srcVal.split('|');
-    let [destDeskId, destSessionId, destAgentId, destAgentName] = destVal.split('|');
-    let srcDeskName = srcSelect.options[srcSelect.selectedIndex].text;
-    let destDeskName = destSelect.options[destSelect.selectedIndex].text;
-
-    showFlashMessage("Verifying source stock...");
-    let available = await getDeskSessionStock(srcDeskId, srcSessionId, itemName);
-    if (available < qty) {
-        showAppAlert("Insufficient Stock", `Source drawer (${srcDeskName}) only has ${available}x ${itemName} available. Transfer aborted.`);
+    let [srcDeskId, srcSessionId, srcAgentId] = srcVal.split('|');
+    let [destDeskId, destSessionId, destAgentId] = destVal.split('|');
+    if (!srcDeskId || !srcSessionId || !destDeskId || !destSessionId) {
+        showAppAlert("Error", "Selected source or destination drawer is invalid.");
         return;
     }
+    let srcDeskName = (srcSelect.options && srcSelect.selectedIndex >= 0) ? srcSelect.options[srcSelect.selectedIndex].text : srcDeskId;
+    let destDeskName = (destSelect.options && destSelect.selectedIndex >= 0) ? destSelect.options[destSelect.selectedIndex].text : destDeskId;
 
-    let timeStr = new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'});
-    let dateStr = getStrictDate();
-    let transferGroupId = 'tr_' + Date.now();
-
-    let senderTx = { id: Date.now(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${destDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: srcDeskId, sessionId: srcSessionId, agentId: srcAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, transferGroupId: transferGroupId, timestamp: serverTimestamp() };
-    let receiverTx = { id: Date.now() + 1, receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${srcDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: destDeskId, sessionId: destSessionId, agentId: destAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, isRemoteTransfer: true, transferGroupId: transferGroupId, timestamp: serverTimestamp() };
-
+    isSaving = true;
     try {
+        showFlashMessage("Verifying source stock...");
+        let available = await getDeskSessionStock(srcDeskId, srcSessionId, itemName);
+        if (available < qty) {
+            showAppAlert("Insufficient Stock", `Source drawer (${srcDeskName}) only has ${available}x ${itemName} available. Transfer aborted.`);
+            return;
+        }
+
+        let timeStr = new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'});
+        let dateStr = getStrictDate();
+        let transferGroupId = 'tr_' + generateTxId();
+
+        let senderTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${destDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: srcDeskId, sessionId: srcSessionId, agentId: srcAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, transferGroupId: transferGroupId, timestamp: serverTimestamp() };
+        let receiverTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${srcDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: destDeskId, sessionId: destSessionId, agentId: destAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, isRemoteTransfer: true, transferGroupId: transferGroupId, timestamp: serverTimestamp() };
+
         const batch = writeBatch(db);
         batch.set(doc(collection(db, 'transactions')), senderTx);
         batch.set(doc(collection(db, 'transactions')), receiverTx);
@@ -1663,7 +1676,7 @@ export async function executeAdminDrawerTransfer() {
         if (typeof window.renderDeskDashboard === 'function' && AppState.currentDeskId) {
             window.renderDeskDashboard(AppState.currentDeskId);
         }
-        if (document.getElementById('tab-floor').classList.contains('active') && window.renderLiveFloorTab) {
+        if (document.getElementById('tab-floor')?.classList.contains('active') && window.renderLiveFloorTab) {
             window.renderLiveFloorTab();
         }
         // Refresh selects
@@ -1671,5 +1684,7 @@ export async function executeAdminDrawerTransfer() {
     } catch (e) {
         console.error("Admin transfer failed:", e);
         showAppAlert("Transfer Failed", "Could not complete transfer in database.");
+    } finally {
+        isSaving = false;
     }
 }

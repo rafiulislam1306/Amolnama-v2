@@ -125,7 +125,14 @@ initAuth(
 //    UI NAVIGATION & CORE APP LOGIC
 // ==========================================
 export function switchTab(tabId, title) {
-    document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('active'));
+    if (document.getElementById('modal-auth')?.classList.contains('active') || document.getElementById('splash-screen')?.classList.contains('active')) {
+        return;
+    }
+    document.querySelectorAll('.modal-overlay').forEach(m => {
+        if (!['modal-auth', 'splash-screen', 'modal-desk-select'].includes(m.id)) {
+            m.classList.remove('active');
+        }
+    });
     document.querySelectorAll('.tab-content').forEach(tab => tab.classList.remove('active'));
     
     const targetTab = document.getElementById('tab-' + tabId);
@@ -348,9 +355,18 @@ document.addEventListener('keydown', (event) => {
         }
     }
     
+    const activeEl = document.activeElement;
+    const activeTag = activeEl?.tagName || '';
+    const activeRole = activeEl?.getAttribute?.('role');
+    const isInputFocused = ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag) || activeRole === 'combobox';
+    const hasActiveModal = document.querySelectorAll('.modal-overlay.active').length > 0;
+
+    // Block all workspace shortcuts while unauthenticated or while any modal is active
+    if (!AppState.currentUser || hasActiveModal) return;
+
     // 2. '/' or 'Ctrl+F' key: Focus global product search (if no inputs are focused & user can access Store)
     if ((event.key === '/' || (event.ctrlKey && event.key === 'f')) && 
-        !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) &&
+        !isInputFocused &&
         !['manager', 'owner'].includes(AppState.currentUserRole)) {
         const searchInput = document.getElementById('store-search');
         if (searchInput) {
@@ -381,11 +397,6 @@ document.addEventListener('keydown', (event) => {
     }
 
     // 4. Desktop numeric keypad shortcuts for active ERS tab (with no modal or input focused)
-    const activeEl = document.activeElement;
-    const activeTag = activeEl?.tagName || '';
-    const activeRole = activeEl?.getAttribute?.('role');
-    const isInputFocused = ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag) || activeRole === 'combobox';
-    const hasActiveModal = document.querySelectorAll('.modal-overlay.active').length > 0;
     const isErsActive = document.getElementById('tab-ers')?.classList.contains('active');
 
     if (isErsActive && !hasActiveModal && !isInputFocused && !event.ctrlKey && !event.metaKey && !event.altKey) {

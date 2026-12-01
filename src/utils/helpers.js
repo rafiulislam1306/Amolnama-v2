@@ -74,3 +74,30 @@ export function safeJsonParse(raw, fallback = null) {
         return fallback;
     }
 }
+
+let _lastGeneratedTxId = 0;
+export function generateTxId() {
+    const now = Date.now();
+    _lastGeneratedTxId = now > _lastGeneratedTxId ? now : _lastGeneratedTxId + 1;
+    return _lastGeneratedTxId;
+}
+
+export function safeStorageGetJson(key, fallback = null) {
+    try {
+        if (typeof localStorage === 'undefined') return fallback;
+        return safeJsonParse(localStorage.getItem(key), fallback);
+    } catch (_) {
+        return fallback;
+    }
+}
+
+export function safeStorageSet(key, value) {
+    try {
+        if (typeof localStorage === 'undefined') return false;
+        const serialized = typeof value === 'string' ? value : JSON.stringify(value);
+        localStorage.setItem(key, serialized);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}

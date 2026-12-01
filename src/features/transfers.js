@@ -2,7 +2,7 @@
 import { collection, addDoc, getDocs, query, where, doc, getDoc, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
-import { generateReceiptNo, getStrictDate, isViewingHistoricalDate, escapeHtml } from '../utils/helpers.js';
+import { generateReceiptNo, generateTxId, getStrictDate, isViewingHistoricalDate, escapeHtml } from '../utils/helpers.js';
 import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, setButtonLoading, refreshCustomDropdowns, markInputError, clearInputError } from '../utils/ui-helpers.js';
 import { passStockFirewall, getPhysicalItems, getInventoryChange, getNormalizedTrackAs, getAvailableStock } from './inventory.js';
@@ -106,125 +106,133 @@ export async function saveManagerCash() {
         showAppAlert("Action Blocked", "You cannot record cash actions while viewing a past date. Please return to 'Today'.");
         return;
     }
-    if (isSaving) return;
-    isSaving = true;
-    if (AppState.currentDeskId) {
-        await ensureFreshTodaySession({ silent: true });
-    }
-
-    const amtInput = document.getElementById('mgr-cash-amount');
-    clearInputError(amtInput);
-    let amount = parseFloat(amtInput?.value) || 0;
-    if (amount <= 0) { 
-        isSaving = false;
-        markInputError(amtInput);
-        showAppAlert("Invalid Input", "Enter a valid amount."); 
-        return; 
-    }
-    
-    const actionEl = document.getElementById('mgr-cash-action');
-    clearInputError(actionEl);
-    let action = actionEl ? actionEl.value : ''; 
-    if (!action) {
-        isSaving = false;
-        markInputError(actionEl);
-        showAppAlert("Invalid Selection", "Please select an action.");
+    if (!AppState.currentUser) {
+        showAppAlert("Session Expired", "Please sign in again before recording cash actions.");
         return;
     }
-    let finalCash = 0;
-    let finalMfs = 0;
-    let method = 'Cash';
-    let txName = 'Cash Adjustment';
-    let paymentLabel = '';
-
-    if (action === 'drop_manager') { 
-        txName = 'Manager Drop'; 
-        paymentLabel = 'Dropped to Manager'; 
-        finalCash = -amount;
-    } else if (action === 'expense') { 
-        txName = 'Expense / Donation'; 
-        paymentLabel = 'Cash Out'; 
-        finalCash = -amount;
-    } else if (action === 'receive_float') { 
-        txName = 'Manager Float'; 
-        paymentLabel = 'Cash In (Float)'; 
-        finalCash = amount;
-    } else if (action === 'handset_cash') { 
-        txName = 'Handset Cash'; 
-        const payEl = document.getElementById('mgr-cash-payment');
-        clearInputError(payEl);
-        method = payEl ? payEl.value : '';
-        if (!method) {
-            isSaving = false;
-            markInputError(payEl);
-            showAppAlert("Invalid Selection", "Please select a payment method.");
-            return;
-        }
-        
-        if (method === 'Split') {
-            const splitCashEl = document.getElementById('mgr-cash-split-cash');
-            const splitMfsEl = document.getElementById('mgr-cash-split-mfs');
-            clearInputError(splitCashEl);
-            clearInputError(splitMfsEl);
-            let cashVal = parseFloat(splitCashEl?.value) || 0;
-            let mfsVal = parseFloat(splitMfsEl?.value) || 0;
-            if (Math.abs((cashVal + mfsVal) - amount) > 0.01) {
-                isSaving = false;
-                markInputError(splitCashEl);
-                markInputError(splitMfsEl);
-                showAppAlert("Invalid Split", "Cash and MFS amounts must sum up to the total amount.");
-                return;
-            }
-            finalCash = cashVal;
-            finalMfs = mfsVal;
-            paymentLabel = 'Split';
-        } else if (method === 'MFS') {
-            finalMfs = amount;
-            paymentLabel = 'MFS';
-        } else {
-            finalCash = amount;
-            paymentLabel = 'Cash';
-        }
-    }
-
-    let notes = '';
-    if (action !== 'handset_cash') {
-        notes = document.getElementById('mgr-cash-notes') ? document.getElementById('mgr-cash-notes').value.trim() : '';
-    }
-    let handsetModel = '';
-    if (action === 'handset_cash') {
-        const modelInput = document.getElementById('mgr-cash-handset-model');
-        clearInputError(modelInput);
-        if (modelInput) handsetModel = modelInput.value.trim();
-        if (!handsetModel) {
-            isSaving = false;
-            markInputError(modelInput);
-            showAppAlert("Missing Input", "Please enter the handset model.");
-            return;
-        }
-    }
-
-    const auditMeta = getImpersonationAuditMeta(AppState);
-    const tx = {
-        id: Date.now(), receiptNo: generateReceiptNo(), type: 'adjustment', name: txName, trackAs: 'Physical Cash', amount: amount, qty: 1,
-        payment: paymentLabel, cashAmt: finalCash, mfsAmt: finalMfs, isDeleted: false,
-        time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
-        dateStr: getStrictDate(),
-        deskId: AppState.currentDeskId || null,
-        sessionId: AppState.currentSessionId || null,
-        agentId: (AppState.currentUser && AppState.currentUser.uid) ? AppState.currentUser.uid : '',
-        agentName: AppState.userNickname || AppState.userDisplayName || 'Floor Manager',
-        ...(auditMeta || {}),
-        timestamp: serverTimestamp()
-    };
-
-    if (notes) tx.notes = notes;
-    if (handsetModel) tx.handsetModel = handsetModel;
-
+    if (isSaving) return;
+    isSaving = true;
     const saveBtn = document.querySelector('#modal-manager-cash .btn-primary-full');
-    setButtonLoading(saveBtn, true, 'Saving Action...');
 
     try {
+        if (AppState.currentDeskId) {
+            await ensureFreshTodaySession({ silent: true });
+        }
+
+        const amtInput = document.getElementById('mgr-cash-amount');
+        clearInputError(amtInput);
+        const rawAmount = parseFloat(amtInput?.value);
+        if (!Number.isFinite(rawAmount) || rawAmount <= 0) { 
+            markInputError(amtInput);
+            showAppAlert("Invalid Input", "Enter a valid amount."); 
+            return; 
+        }
+        const amount = Math.round(rawAmount * 100) / 100;
+        
+        const actionEl = document.getElementById('mgr-cash-action');
+        clearInputError(actionEl);
+        let action = actionEl ? actionEl.value : ''; 
+        const allowedActions = ['drop_manager', 'expense', 'receive_float', 'handset_cash'];
+        if (!action || !allowedActions.includes(action)) {
+            markInputError(actionEl);
+            showAppAlert("Invalid Selection", "Please select an action.");
+            return;
+        }
+        let finalCash = 0;
+        let finalMfs = 0;
+        let method = 'Cash';
+        let txName = 'Cash Adjustment';
+        let paymentLabel = '';
+
+        if (action === 'drop_manager') { 
+            txName = 'Manager Drop'; 
+            paymentLabel = 'Dropped to Manager'; 
+            finalCash = -amount;
+        } else if (action === 'expense') { 
+            txName = 'Expense / Donation'; 
+            paymentLabel = 'Cash Out'; 
+            finalCash = -amount;
+        } else if (action === 'receive_float') { 
+            txName = 'Manager Float'; 
+            paymentLabel = 'Cash In (Float)'; 
+            finalCash = amount;
+        } else if (action === 'handset_cash') { 
+            txName = 'Handset Cash'; 
+            const payEl = document.getElementById('mgr-cash-payment');
+            clearInputError(payEl);
+            method = payEl ? payEl.value : '';
+            if (!method || !['Cash', 'MFS', 'Split'].includes(method)) {
+                markInputError(payEl);
+                showAppAlert("Invalid Selection", "Please select a payment method.");
+                return;
+            }
+            
+            if (method === 'Split') {
+                const splitCashEl = document.getElementById('mgr-cash-split-cash');
+                const splitMfsEl = document.getElementById('mgr-cash-split-mfs');
+                clearInputError(splitCashEl);
+                clearInputError(splitMfsEl);
+                const rawCashStr = String(splitCashEl?.value ?? '').trim();
+                const rawMfsStr = String(splitMfsEl?.value ?? '').trim();
+                let cashVal = rawCashStr === '' ? 0 : Number(rawCashStr);
+                let mfsVal = rawMfsStr === '' ? 0 : Number(rawMfsStr);
+                if (!Number.isFinite(cashVal) || !Number.isFinite(mfsVal) || cashVal < 0 || mfsVal < 0) {
+                    markInputError(!Number.isFinite(cashVal) || cashVal < 0 ? splitCashEl : splitMfsEl);
+                    showAppAlert("Invalid Split", "Cash and MFS portions must be valid non-negative amounts.");
+                    return;
+                }
+                if (Math.abs((cashVal + mfsVal) - amount) > 0.01) {
+                    markInputError(splitCashEl);
+                    markInputError(splitMfsEl);
+                    showAppAlert("Invalid Split", "Cash and MFS amounts must sum up to the total amount.");
+                    return;
+                }
+                finalCash = Math.round(cashVal * 100) / 100;
+                finalMfs = Math.round(mfsVal * 100) / 100;
+                paymentLabel = 'Split';
+            } else if (method === 'MFS') {
+                finalMfs = amount;
+                paymentLabel = 'MFS';
+            } else {
+                finalCash = amount;
+                paymentLabel = 'Cash';
+            }
+        }
+
+        let notes = '';
+        if (action !== 'handset_cash') {
+            notes = document.getElementById('mgr-cash-notes') ? document.getElementById('mgr-cash-notes').value.trim() : '';
+        }
+        let handsetModel = '';
+        if (action === 'handset_cash') {
+            const modelInput = document.getElementById('mgr-cash-handset-model');
+            clearInputError(modelInput);
+            if (modelInput) handsetModel = modelInput.value.trim();
+            if (!handsetModel) {
+                markInputError(modelInput);
+                showAppAlert("Missing Input", "Please enter the handset model.");
+                return;
+            }
+        }
+
+        const auditMeta = getImpersonationAuditMeta(AppState);
+        const tx = {
+            id: generateTxId(), receiptNo: generateReceiptNo(), type: 'adjustment', name: txName, trackAs: 'Physical Cash', amount: amount, qty: 1,
+            payment: paymentLabel, cashAmt: finalCash, mfsAmt: finalMfs, isDeleted: false,
+            time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
+            dateStr: getStrictDate(),
+            deskId: AppState.currentDeskId || null,
+            sessionId: AppState.currentSessionId || null,
+            agentId: (AppState.currentUser && AppState.currentUser.uid) ? AppState.currentUser.uid : '',
+            agentName: AppState.userNickname || AppState.userDisplayName || 'Floor Manager',
+            ...(auditMeta || {}),
+            timestamp: serverTimestamp()
+        };
+
+        if (notes) tx.notes = notes;
+        if (handsetModel) tx.handsetModel = handsetModel;
+
+        setButtonLoading(saveBtn, true, 'Saving Action...');
         await addDoc(collection(db, 'transactions'), tx);
         closeModal('modal-manager-cash');
         showFlashMessage(navigator.onLine ? `${txName} Logged!` : "Offline: Action queued");
@@ -261,45 +269,47 @@ export async function saveMainStock() {
         showAppAlert("Action Blocked", "You cannot add main stock while viewing a past date. Please return to 'Today'.");
         return;
     }
-    if (isSaving) return;
-    isSaving = true;
-    if (AppState.currentDeskId) {
-        await ensureFreshTodaySession({ silent: true });
-    }
-
-    const qtyEl = document.getElementById('main-stock-qty');
-    const itemEl = document.getElementById('main-stock-item');
-    clearInputError(qtyEl);
-    clearInputError(itemEl);
-    let qty = parseInt(qtyEl?.value) || 0;
-    if (qty <= 0) { 
-        isSaving = false;
-        markInputError(qtyEl);
-        showAppAlert("Invalid Input", "Enter a valid quantity."); 
-        return; 
-    }
-    let itemName = itemEl ? itemEl.value : '';
-    if (!itemName) {
-        isSaving = false;
-        markInputError(itemEl);
-        showAppAlert("Invalid Selection", "Please select a product.");
+    if (!AppState.currentUser || !AppState.currentSessionId) {
+        showAppAlert("Error", "Desk not open.");
         return;
     }
-
-    const auditMeta = getImpersonationAuditMeta(AppState);
-    const tx = {
-        id: Date.now(), receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty,
-        payment: 'Received from Main Stock', cashAmt: 0, mfsAmt: 0, isDeleted: false,
-        time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
-        dateStr: getStrictDate(), deskId: AppState.currentDeskId, sessionId: AppState.currentSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName,
-        ...(auditMeta || {}),
-        timestamp: serverTimestamp()
-    };
-
+    if (isSaving) return;
+    isSaving = true;
     const submitBtn = document.querySelector('#modal-main-stock .btn-primary-full');
-    setButtonLoading(submitBtn, true, 'Adding to Drawer...');
 
     try {
+        if (AppState.currentDeskId) {
+            await ensureFreshTodaySession({ silent: true });
+        }
+
+        const qtyEl = document.getElementById('main-stock-qty');
+        const itemEl = document.getElementById('main-stock-item');
+        clearInputError(qtyEl);
+        clearInputError(itemEl);
+        let qty = parseInt(qtyEl?.value, 10);
+        if (!Number.isFinite(qty) || qty <= 0) { 
+            markInputError(qtyEl);
+            showAppAlert("Invalid Input", "Enter a valid quantity."); 
+            return; 
+        }
+        let itemName = itemEl ? itemEl.value : '';
+        if (!itemName) {
+            markInputError(itemEl);
+            showAppAlert("Invalid Selection", "Please select a product.");
+            return;
+        }
+
+        const auditMeta = getImpersonationAuditMeta(AppState);
+        const tx = {
+            id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty,
+            payment: 'Received from Main Stock', cashAmt: 0, mfsAmt: 0, isDeleted: false,
+            time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
+            dateStr: getStrictDate(), deskId: AppState.currentDeskId, sessionId: AppState.currentSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName,
+            ...(auditMeta || {}),
+            timestamp: serverTimestamp()
+        };
+
+        setButtonLoading(submitBtn, true, 'Adding to Drawer...');
         await addDoc(collection(db, 'transactions'), tx);
         closeModal('modal-main-stock');
         showFlashMessage(navigator.onLine ? `+${qty}x ${itemName} Added!` : "Offline: Stock queued");
@@ -336,50 +346,51 @@ export async function saveReturnStock() {
         showAppAlert("Action Blocked", "You cannot return stock while viewing a past date. Please return to 'Today'.");
         return;
     }
+    if (!AppState.currentUser || !AppState.currentSessionId) {
+        showAppAlert("Error", "Desk not open.");
+        return;
+    }
     if (isSaving) return;
     isSaving = true;
-    if (AppState.currentDeskId) {
-        await ensureFreshTodaySession({ silent: true });
-    }
-
-    const qtyEl = document.getElementById('return-stock-qty');
-    const itemEl = document.getElementById('return-stock-item');
-    clearInputError(qtyEl);
-    clearInputError(itemEl);
-    let qty = parseInt(qtyEl?.value) || 0;
-    if (qty <= 0) { 
-        isSaving = false;
-        markInputError(qtyEl);
-        showAppAlert("Invalid Input", "Enter a valid quantity."); 
-        return; 
-    }
-    let itemName = itemEl ? itemEl.value : '';
-    if (!itemName) {
-        isSaving = false;
-        markInputError(itemEl);
-        showAppAlert("Invalid Selection", "Please select a product.");
-        return;
-    }
-
-    if (!passStockFirewall(itemName, qty)) {
-        isSaving = false;
-        return;
-    }
-
-    const auditMeta = getImpersonationAuditMeta(AppState);
-    const tx = {
-        id: Date.now(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty,
-        payment: 'Returned to Main Stock', cashAmt: 0, mfsAmt: 0, isDeleted: false,
-        time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
-        dateStr: getStrictDate(), deskId: AppState.currentDeskId, sessionId: AppState.currentSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName,
-        ...(auditMeta || {}),
-        timestamp: serverTimestamp()
-    };
-
     const submitReturnBtn = document.querySelector('#modal-return-stock .btn-primary-full');
-    setButtonLoading(submitReturnBtn, true, 'Returning Stock...');
 
     try {
+        if (AppState.currentDeskId) {
+            await ensureFreshTodaySession({ silent: true });
+        }
+
+        const qtyEl = document.getElementById('return-stock-qty');
+        const itemEl = document.getElementById('return-stock-item');
+        clearInputError(qtyEl);
+        clearInputError(itemEl);
+        let qty = parseInt(qtyEl?.value, 10);
+        if (!Number.isFinite(qty) || qty <= 0) { 
+            markInputError(qtyEl);
+            showAppAlert("Invalid Input", "Enter a valid quantity."); 
+            return; 
+        }
+        let itemName = itemEl ? itemEl.value : '';
+        if (!itemName) {
+            markInputError(itemEl);
+            showAppAlert("Invalid Selection", "Please select a product.");
+            return;
+        }
+
+        if (!passStockFirewall(itemName, qty)) {
+            return;
+        }
+
+        const auditMeta = getImpersonationAuditMeta(AppState);
+        const tx = {
+            id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty,
+            payment: 'Returned to Main Stock', cashAmt: 0, mfsAmt: 0, isDeleted: false,
+            time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
+            dateStr: getStrictDate(), deskId: AppState.currentDeskId, sessionId: AppState.currentSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName,
+            ...(auditMeta || {}),
+            timestamp: serverTimestamp()
+        };
+
+        setButtonLoading(submitReturnBtn, true, 'Returning Stock...');
         await addDoc(collection(db, 'transactions'), tx);
         closeModal('modal-return-stock');
         showFlashMessage(navigator.onLine ? `-${qty}x ${itemName} Returned!` : "Offline: Return queued");
@@ -565,62 +576,66 @@ export async function executeDeskTransfer() {
         showAppAlert("Connection Required", "Desk-to-desk transfers require an active internet connection so the receiving desk gets the stock immediately. Please connect and try again.");
         return;
     }
+    if (!AppState.currentUser || !AppState.currentSessionId) {
+        showAppAlert("Error", "Desk not open.");
+        return;
+    }
 
     if (isSaving) return;
     isSaving = true;
-    if (AppState.currentDeskId) {
-        await ensureFreshTodaySession({ silent: true });
-    }
-
-    const qtyEl = document.getElementById('desk-transfer-qty');
-    const itemEl = document.getElementById('desk-transfer-item');
-    const targetSelect = document.getElementById('desk-transfer-target');
-    clearInputError(qtyEl);
-    clearInputError(itemEl);
-    clearInputError(targetSelect);
-    let qty = parseInt(qtyEl?.value) || 0;
-    if (qty <= 0) { 
-        isSaving = false;
-        markInputError(qtyEl);
-        showAppAlert("Invalid Input", "Enter valid quantity."); 
-        return; 
-    }
-    let itemName = itemEl ? itemEl.value : '';
-    if (!itemName) {
-        isSaving = false;
-        markInputError(itemEl);
-        showAppAlert("Invalid Selection", "Please select a product.");
-        return;
-    }
-
-    let targetVal = targetSelect ? targetSelect.value : '';
-    if (!targetVal) { 
-        isSaving = false;
-        markInputError(targetSelect);
-        showAppAlert("Error", "Please select a desk."); 
-        return; 
-    }
-    
-    let targetDeskName = targetSelect.options[targetSelect.selectedIndex].text;
-    let [targetDeskId, targetSessionId, targetAgentId, targetAgentName] = targetVal.split('|');
-    let timeStr = new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'});
-    let dateStr = getStrictDate();
-
-    let senderTx, receiverTx;
-
-    if (!passStockFirewall(itemName, qty)) {
-        isSaving = false;
-        return;
-    }
-    let transferGroupId = 'tr_' + Date.now();
-    const auditMeta = getImpersonationAuditMeta(AppState);
-    senderTx = { id: Date.now(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${targetDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: AppState.currentDeskId, sessionId: AppState.currentSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, transferGroupId: transferGroupId, ...(auditMeta || {}), timestamp: serverTimestamp() };
-    receiverTx = { id: Date.now() + 1, receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${AppState.currentDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: targetDeskId, sessionId: targetSessionId, agentId: targetAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, isRemoteTransfer: true, transferGroupId: transferGroupId, ...(auditMeta || {}), timestamp: serverTimestamp() };
-    
     const deskTransferBtn = document.getElementById('desk-transfer-btn');
-    setButtonLoading(deskTransferBtn, true, 'Sending to Desk...');
 
     try {
+        if (AppState.currentDeskId) {
+            await ensureFreshTodaySession({ silent: true });
+        }
+
+        const qtyEl = document.getElementById('desk-transfer-qty');
+        const itemEl = document.getElementById('desk-transfer-item');
+        const targetSelect = document.getElementById('desk-transfer-target');
+        clearInputError(qtyEl);
+        clearInputError(itemEl);
+        clearInputError(targetSelect);
+        let qty = parseInt(qtyEl?.value, 10);
+        if (!Number.isFinite(qty) || qty <= 0) { 
+            markInputError(qtyEl);
+            showAppAlert("Invalid Input", "Enter valid quantity."); 
+            return; 
+        }
+        let itemName = itemEl ? itemEl.value : '';
+        if (!itemName) {
+            markInputError(itemEl);
+            showAppAlert("Invalid Selection", "Please select a product.");
+            return;
+        }
+
+        let targetVal = targetSelect ? targetSelect.value : '';
+        if (!targetVal) { 
+            markInputError(targetSelect);
+            showAppAlert("Error", "Please select a desk."); 
+            return; 
+        }
+        
+        let [targetDeskId, targetSessionId, targetAgentId, targetAgentName] = targetVal.split('|');
+        if (!targetDeskId || !targetSessionId) {
+            markInputError(targetSelect);
+            showAppAlert("Error", "Selected desk is invalid or no longer active.");
+            return;
+        }
+        const selectedOption = (targetSelect.options && targetSelect.selectedIndex >= 0) ? targetSelect.options[targetSelect.selectedIndex] : null;
+        let targetDeskName = selectedOption?.text || targetAgentName || targetDeskId;
+        let timeStr = new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'});
+        let dateStr = getStrictDate();
+
+        if (!passStockFirewall(itemName, qty)) {
+            return;
+        }
+        let transferGroupId = 'tr_' + generateTxId();
+        const auditMeta = getImpersonationAuditMeta(AppState);
+        const senderTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${targetDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: AppState.currentDeskId, sessionId: AppState.currentSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, transferGroupId: transferGroupId, ...(auditMeta || {}), timestamp: serverTimestamp() };
+        const receiverTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${AppState.currentDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: targetDeskId, sessionId: targetSessionId, agentId: targetAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, isRemoteTransfer: true, transferGroupId: transferGroupId, ...(auditMeta || {}), timestamp: serverTimestamp() };
+        
+        setButtonLoading(deskTransferBtn, true, 'Sending to Desk...');
         const batch = writeBatch(db);
         batch.set(doc(collection(db, 'transactions')), senderTx);
         batch.set(doc(collection(db, 'transactions')), receiverTx);
@@ -666,12 +681,20 @@ export function executeTransfer() {
         showAppAlert("Action Blocked", "You cannot force-transfer stock while viewing a past date. Please return to 'Today'.");
         return;
     }
+    if (!AppState.currentUser) {
+        showAppAlert("Session Expired", "Please sign in again.");
+        return;
+    }
+    if (!targetTransferDeskId) {
+        showAppAlert("Error", "No target desk selected.");
+        return;
+    }
     const qtyEl = document.getElementById('transfer-qty');
     const selectEl = document.getElementById('transfer-item-select');
     clearInputError(qtyEl);
     clearInputError(selectEl);
-    let qty = parseInt(qtyEl?.value) || 0;
-    if (qty <= 0) { markInputError(qtyEl); showAppAlert("Invalid Input", "Enter valid quantity."); return; }
+    let qty = parseInt(qtyEl?.value, 10);
+    if (!Number.isFinite(qty) || qty <= 0) { markInputError(qtyEl); showAppAlert("Invalid Input", "Enter valid quantity."); return; }
     let itemName = selectEl ? selectEl.value : '';
     if (!itemName) {
         markInputError(selectEl);
@@ -682,10 +705,10 @@ export function executeTransfer() {
     let dateStr = getStrictDate();
 
     let senderName = AppState.currentDeskName || "Admin";
-    let transferGroupId = 'tr_' + Date.now();
+    let transferGroupId = 'tr_' + generateTxId();
 
-    const senderTx = { id: Date.now(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${targetTransferDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: AppState.currentDeskId || "Admin", sessionId: AppState.currentSessionId || "Admin", agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, transferGroupId: transferGroupId, timestamp: serverTimestamp() };
-    const receiverTx = { id: Date.now() + 1, receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${senderName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: targetTransferDeskId, sessionId: targetTransferSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, isRemoteTransfer: true, transferGroupId: transferGroupId, timestamp: serverTimestamp() };
+    const senderTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${targetTransferDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: AppState.currentDeskId || "Admin", sessionId: AppState.currentSessionId || "Admin", agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, transferGroupId: transferGroupId, timestamp: serverTimestamp() };
+    const receiverTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${senderName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: targetTransferDeskId, sessionId: targetTransferSessionId, agentId: AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, isRemoteTransfer: true, transferGroupId: transferGroupId, timestamp: serverTimestamp() };
 
     showAppAlert("Confirm Force Transfer", `You are about to force-transfer ${qty}x ${itemName} to ${targetTransferDeskName}. This bypasses standard stock limits. Proceed?`, true, async () => {
         if (isSaving) return;

@@ -2,7 +2,7 @@
 import { doc, getDoc, setDoc, collection, query, where, getDocs } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from './state.js';
-import { getStrictDate, formatLocalISODate, formatUserIdentifier } from '../utils/helpers.js';
+import { getStrictDate, formatLocalISODate, formatUserIdentifier, safeStorageGetJson, safeStorageSet } from '../utils/helpers.js';
 import { defaultInventoryGroups, defaultCatalog } from './constants.js';
 import { performLazyAutoClose, loadFloorMap, executeHandleDeskSelect } from '../features/desk.js';
 import { fetchTransactionsForDate } from '../features/reports.js';
@@ -48,7 +48,7 @@ export async function initUserData(onComplete) {
             const realDocSnap = await getDoc(realUserDocRef);
             if (realDocSnap.exists()) {
                 realUserData = realDocSnap.data();
-                localStorage.setItem('amolnama_cache_user_' + realUser.uid, JSON.stringify(realUserData));
+                safeStorageSet('amolnama_cache_user_' + realUser.uid, realUserData);
                 AppState.realUserRole = realUserData.role || 'user';
                 AppState.realUserNickname = realUserData.nickname || '';
                 AppState.realUserDisplayName = realDisplayName;
@@ -66,7 +66,8 @@ export async function initUserData(onComplete) {
         } catch (err) {
             console.warn("Offline Mode: Loading user data from cache", err);
             AppState.lastError = "User Init: " + (err.message || String(err));
-            realUserData = JSON.parse(localStorage.getItem('amolnama_cache_user_' + realUser.uid) || '{}');
+            realUserData = safeStorageGetJson('amolnama_cache_user_' + realUser.uid, {});
+            if (!realUserData || typeof realUserData !== 'object') realUserData = {};
             AppState.realUserRole = realUserData.role || 'user';
             AppState.realUserNickname = realUserData.nickname || '';
             AppState.realUserDisplayName = realDisplayName;
@@ -86,11 +87,11 @@ export async function initUserData(onComplete) {
                 const targetSnap = await getDoc(doc(db, 'users', requestedTargetUid));
                 if (targetSnap.exists()) {
                     targetUserData = targetSnap.data();
-                    localStorage.setItem('amolnama_cache_user_' + requestedTargetUid, JSON.stringify(targetUserData));
+                    safeStorageSet('amolnama_cache_user_' + requestedTargetUid, targetUserData);
                 }
             } catch (targetErr) {
                 console.warn("Offline Mode: Loading impersonated user from cache", targetErr);
-                const cachedTarget = JSON.parse(localStorage.getItem('amolnama_cache_user_' + requestedTargetUid) || 'null');
+                const cachedTarget = safeStorageGetJson('amolnama_cache_user_' + requestedTargetUid, null);
                 if (cachedTarget && typeof cachedTarget === 'object') {
                     targetUserData = cachedTarget;
                 }
@@ -139,12 +140,12 @@ export async function initUserData(onComplete) {
                 AppState.globalInventoryGroups = gData.inventoryGroups || defaultInventoryGroups;
                 AppState.globalTransferAgentsCount = gData.transferAgentsCount || 6;
                 AppState.globalLowStockThreshold = normalizeThreshold(gData.lowStockThreshold, DEFAULT_LOW_STOCK_THRESHOLD);
-                localStorage.setItem('amolnama_cache_global', JSON.stringify({
+                safeStorageSet('amolnama_cache_global', {
                     catalog: AppState.globalCatalog,
                     inventoryGroups: AppState.globalInventoryGroups,
                     transferAgentsCount: AppState.globalTransferAgentsCount,
                     lowStockThreshold: AppState.globalLowStockThreshold
-                }));
+                });
             } else {
                 AppState.globalCatalog = defaultCatalog;
                 AppState.globalInventoryGroups = defaultInventoryGroups;
@@ -162,8 +163,8 @@ export async function initUserData(onComplete) {
             }
         } catch (err) {
             console.warn("Offline Mode: Loading global catalog from cache", err);
-            const cachedGlobal = JSON.parse(localStorage.getItem('amolnama_cache_global') || 'null');
-            if (cachedGlobal) {
+            const cachedGlobal = safeStorageGetJson('amolnama_cache_global', null);
+            if (cachedGlobal && cachedGlobal.catalog && Array.isArray(cachedGlobal.inventoryGroups)) {
                 AppState.globalCatalog = cachedGlobal.catalog;
                 AppState.globalInventoryGroups = cachedGlobal.inventoryGroups;
                 AppState.globalTransferAgentsCount = cachedGlobal.transferAgentsCount || 6;
@@ -254,7 +255,7 @@ export async function initUserData(onComplete) {
                 let deskData;
                 if (deskSnap.exists()) {
                     deskData = deskSnap.data();
-                    localStorage.setItem('amolnama_cache_desk_' + AppState.currentDeskId, JSON.stringify(deskData));
+                    safeStorageSet('amolnama_cache_desk_' + AppState.currentDeskId, deskData);
                 }
 
                 if (deskData && deskData.status === 'open' && deskData.currentSessionId) {
@@ -270,7 +271,7 @@ export async function initUserData(onComplete) {
                         AppState.viewingDeskId = AppState.currentDeskId;
                         document.getElementById('header-title').innerText = `${AppState.currentDeskName}`;
 
-                        localStorage.setItem('amolnama_cache_session_' + AppState.currentSessionId, JSON.stringify(sData));
+                        safeStorageSet('amolnama_cache_session_' + AppState.currentSessionId, sData);
                         if (sData.openingBalances) {
                             AppState.currentOpeningCash = parseFloat(sData.openingBalances.cash) || 0;
                             AppState.currentOpeningInv = sData.openingBalances.inventory || {}; 
@@ -289,8 +290,8 @@ export async function initUserData(onComplete) {
                 }
             } catch (err) {
                 console.warn("Offline Mode: Restoring desk/session from cache", err);
-                let deskData = JSON.parse(localStorage.getItem('amolnama_cache_desk_' + AppState.currentDeskId) || 'null');
-                let sData = deskData?.currentSessionId ? JSON.parse(localStorage.getItem('amolnama_cache_session_' + deskData.currentSessionId) || 'null') : null;
+                let deskData = safeStorageGetJson('amolnama_cache_desk_' + AppState.currentDeskId, null);
+                let sData = deskData?.currentSessionId ? safeStorageGetJson('amolnama_cache_session_' + deskData.currentSessionId, null) : null;
                 if (deskData && deskData.status === 'open' && isSessionForDate(deskData.currentSessionId, sData?.dateStr, todayStr)) {
                     AppState.currentSessionId = deskData.currentSessionId;
                     AppState.currentSessionDate = todayStr;

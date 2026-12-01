@@ -4,7 +4,7 @@ import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, refreshCustomDropdowns, setButtonLoading, markInputError, clearInputError, scrollPillIntoView } from '../utils/ui-helpers.js';
 import { addTransactionToCloud } from './transactions.js';
-import { getStrictDate, generateReceiptNo, formatToGBDate, formatLocalISODate, escapeHtml, escapeJsSingleQuote } from '../utils/helpers.js';
+import { getStrictDate, generateReceiptNo, generateTxId, formatToGBDate, formatLocalISODate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, safeStorageSet } from '../utils/helpers.js';
 import { getDeterministicSessionId, isSessionForDate } from '../utils/session-guard.js';
 import { passStockFirewall } from './inventory.js';
 import { ensureFreshTodaySession } from './desk.js';
@@ -1007,8 +1007,11 @@ function openRecycleSaleCheckoutForSIM(simId) {
 export async function confirmRecycleSimSale() {
     if (isSavingRecycle) return;
 
-    const selectVal = document.getElementById('recycle-select-sale-number').value;
-    const payment = document.getElementById('recycle-sale-payment').value;
+    const selectEl = document.getElementById('recycle-select-sale-number');
+    const payEl = document.getElementById('recycle-sale-payment');
+    if (!selectEl || !payEl) return;
+    const selectVal = selectEl.value;
+    const payment = payEl.value || 'Cash';
     
     // Prevent sales while viewing historical dates
     const datePicker = document.getElementById('report-date-picker');
@@ -1178,7 +1181,7 @@ function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, paymen
 
     const auditMeta = getImpersonationAuditMeta(AppState);
     const tx = {
-        id: Date.now(), 
+        id: generateTxId(), 
         receiptNo: generateReceiptNo(), 
         type: type, 
         name: name, 
@@ -1225,11 +1228,12 @@ function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, paymen
             AppState.transactions[localTxIndex].isPending = false;
             AppState.transactions[localTxIndex].isOffline = true;
         }
-        let offlineTxs = JSON.parse(localStorage.getItem('amolnama_offline_txs') || '[]');
+        const parsedOffline = safeStorageGetJson('amolnama_offline_txs', []);
+        let offlineTxs = Array.isArray(parsedOffline) ? parsedOffline : [];
         const safeTx = { ...tx };
         delete safeTx.timestamp;
         offlineTxs.push(safeTx);
-        localStorage.setItem('amolnama_offline_txs', JSON.stringify(offlineTxs));
+        safeStorageSet('amolnama_offline_txs', offlineTxs);
         showFlashMessage("Saved Offline (Pending Sync)");
     });
 }

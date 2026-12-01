@@ -2,7 +2,7 @@ import { collection, query, where, getDocs, onSnapshot, doc, getDoc } from "fire
 import { renderLiveFloorTab, autoHealDeskOrphanedTransactions, ensureFreshTodaySession } from './desk.js';
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
-import { getStrictDate, formatToGBDate, formatLocalISODate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote } from '../utils/helpers.js';
+import { getStrictDate, formatToGBDate, formatLocalISODate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson } from '../utils/helpers.js';
 import { isSessionForDate, txBelongsToDeskOnDate, isDesklessTransaction } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal } from '../utils/ui-helpers.js';
 import { getPhysicalItems, getNormalizedTrackAs } from './inventory.js';
@@ -271,7 +271,7 @@ export async function renderPersonalReport() {
     let historyHTML = '';
     const personalScopeTxs = [];
 
-    let targetDateStr = formatToGBDate(document.getElementById('report-date-picker').value || getStrictDate());
+    let targetDateStr = formatToGBDate(document.getElementById('report-date-picker')?.value || getStrictDate());
 
     let floorOpeningCash = 0;
     let floorManagerDrops = 0;
@@ -358,13 +358,17 @@ export async function renderPersonalReport() {
         }
 
         let normTrackAs = getNormalizedTrackAs(tx.trackAs);
-        if (AppState.globalInventoryGroups.includes(normTrackAs)) {
+        if (normTrackAs && AppState.globalInventoryGroups.includes(normTrackAs) && floorInvStats[normTrackAs] && tx.name !== 'Physical Cash' && tx.name !== 'ERS Flexiload') {
             let trackAs = normTrackAs;
-            let q = Math.abs(tx.qty);
+            let q = Math.abs(parseInt(tx.qty, 10) || 0);
             
             if (tx.type === 'transfer_in') { floorInvStats[trackAs].inOut += q; floorInvStats[trackAs].rem += q; }
             else if (tx.type === 'transfer_out') { floorInvStats[trackAs].inOut -= q; floorInvStats[trackAs].rem -= q; }
-            else if (tx.type === 'adjustment') { floorInvStats[trackAs].inOut += q; floorInvStats[trackAs].rem += q; }
+            else if (tx.type === 'adjustment') {
+                const signedAdj = parseInt(tx.qty, 10) || 0;
+                floorInvStats[trackAs].inOut += signedAdj;
+                floorInvStats[trackAs].rem += signedAdj;
+            }
             else { 
                 floorInvStats[trackAs].sold += q; 
                 floorInvStats[trackAs].rem -= q; 
@@ -771,11 +775,16 @@ export function buildLifecycleText(txList, openingInv) {
 
         if (!stats[trackAs]) stats[trackAs] = { open: 0, in: 0, out: 0, sold: 0, rem: 0, rev: 0 };
         hasItems = true;
-        let q = Math.abs(tx.qty);
+        let q = Math.abs(parseInt(tx.qty, 10) || 0);
         
         if (tx.type === 'transfer_in') { stats[trackAs].in += q; stats[trackAs].rem += q; }
         else if (tx.type === 'transfer_out') { stats[trackAs].out += q; stats[trackAs].rem -= q; }
-        else if (tx.type === 'adjustment') { stats[trackAs].in += q; stats[trackAs].rem += q; }
+        else if (tx.type === 'adjustment') {
+            const signedAdj = parseInt(tx.qty, 10) || 0;
+            if (signedAdj >= 0) stats[trackAs].in += signedAdj;
+            else stats[trackAs].out += Math.abs(signedAdj);
+            stats[trackAs].rem += signedAdj;
+        }
         else { stats[trackAs].sold += q; stats[trackAs].rem -= q; stats[trackAs].rev += (tx.amount || 0); }
     });
 
@@ -1326,12 +1335,16 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
         }
 
         let normTrackAs = getNormalizedTrackAs(tx.trackAs);
-        if (AppState.globalInventoryGroups.includes(normTrackAs)) {
+        if (normTrackAs && AppState.globalInventoryGroups.includes(normTrackAs) && invStats[normTrackAs] && tx.name !== 'Physical Cash' && tx.name !== 'ERS Flexiload') {
             let trackAs = normTrackAs;
-            let q = Math.abs(tx.qty);
+            let q = Math.abs(parseInt(tx.qty, 10) || 0);
             if (tx.type === 'transfer_in') { invStats[trackAs].inOut += q; invStats[trackAs].rem += q; }
             else if (tx.type === 'transfer_out') { invStats[trackAs].inOut -= q; invStats[trackAs].rem -= q; }
-            else if (tx.type === 'adjustment') { invStats[trackAs].inOut += q; invStats[trackAs].rem += q; }
+            else if (tx.type === 'adjustment') {
+                const signedAdj = parseInt(tx.qty, 10) || 0;
+                invStats[trackAs].inOut += signedAdj;
+                invStats[trackAs].rem += signedAdj;
+            }
             else { 
                 invStats[trackAs].sold += q; 
                 invStats[trackAs].rem -= q; 
@@ -1464,16 +1477,16 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
 
     document.getElementById('desk-history-log').innerHTML = historyHTML ? (deskCountBar + historyHTML) : emptyState;
 
+    const loggedAgentsEl = document.getElementById('desk-logged-agents');
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        const loggedAgentsEl = document.getElementById('desk-logged-agents');
         if (loggedAgentsEl) {
             loggedAgentsEl.innerText = AppState.userNickname || AppState.userDisplayName || 'Agent';
         }
     } else {
         try {
             const names = await fetchDeskAssignedAgentsCached(targetDeskId);
-            document.getElementById('desk-logged-agents').innerText = names.length > 0 ? names.join(', ') : 'None';
-        } catch(e) { document.getElementById('desk-logged-agents').innerText = 'Unknown'; }
+            if (loggedAgentsEl) loggedAgentsEl.innerText = names.length > 0 ? names.join(', ') : 'None';
+        } catch(e) { if (loggedAgentsEl) loggedAgentsEl.innerText = 'Unknown'; }
     }
 }
 
@@ -1584,7 +1597,8 @@ export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
         });
 
         // --- OFFLINE MODE: MERGE LOCAL TRANSACTIONS ---
-        let offlineTxs = JSON.parse(localStorage.getItem('amolnama_offline_txs') || '[]');
+        const parsedOffline = safeStorageGetJson('amolnama_offline_txs', []);
+        let offlineTxs = Array.isArray(parsedOffline) ? parsedOffline : [];
         if (typeof window.renderOfflineBanner === 'function') window.renderOfflineBanner(offlineTxs.length);
         
         if (offlineTxs.length > 0) {
@@ -1640,7 +1654,8 @@ export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
                 
                 // FALLBACK FOR QUOTA EXCEEDED / NO INTERNET
                 AppState.transactions = []; AppState.trashTransactions = [];
-                let offlineTxs = JSON.parse(localStorage.getItem('amolnama_offline_txs') || '[]');
+                const parsedOfflineErr = safeStorageGetJson('amolnama_offline_txs', []);
+                let offlineTxs = Array.isArray(parsedOfflineErr) ? parsedOfflineErr : [];
                 if (typeof window.renderOfflineBanner === 'function') window.renderOfflineBanner(offlineTxs.length);
                 
                 if (offlineTxs.length > 0) {
@@ -1739,12 +1754,16 @@ export async function openHistoricalSession(sessionId) {
             }
 
             let normTrackAs = getNormalizedTrackAs(tx.trackAs);
-            if (AppState.globalInventoryGroups.includes(normTrackAs)) {
+            if (normTrackAs && AppState.globalInventoryGroups.includes(normTrackAs) && invStats[normTrackAs] && tx.name !== 'Physical Cash' && tx.name !== 'ERS Flexiload') {
                 let trackAs = normTrackAs;
-                let q = Math.abs(tx.qty);
+                let q = Math.abs(parseInt(tx.qty, 10) || 0);
                 if (tx.type === 'transfer_in') { invStats[trackAs].inOut += q; invStats[trackAs].rem += q; }
                 else if (tx.type === 'transfer_out') { invStats[trackAs].inOut -= q; invStats[trackAs].rem -= q; }
-                else if (tx.type === 'adjustment') { invStats[trackAs].inOut += q; invStats[trackAs].rem += q; }
+                else if (tx.type === 'adjustment') {
+                    const signedAdj = parseInt(tx.qty, 10) || 0;
+                    invStats[trackAs].inOut += signedAdj;
+                    invStats[trackAs].rem += signedAdj;
+                }
                 else { 
                     invStats[trackAs].sold += q; 
                     invStats[trackAs].rem -= q; 
@@ -1865,11 +1884,11 @@ export async function openHistoricalSession(sessionId) {
                         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px;">
                             <div style="min-width: 0; background: var(--surface-color); padding: 10px; border-radius: 8px; border: 1px solid var(--border-color);">
                                 <div style="font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">System Expected</div>
-                                <div class="tabular-nums" style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); overflow-wrap: anywhere;">${eodData.expectedClosing.cash} Tk</div>
+                                <div class="tabular-nums" style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); overflow-wrap: anywhere;">${eodData.expectedClosing?.cash ?? 0} Tk</div>
                             </div>
                             <div style="min-width: 0; background: var(--surface-color); padding: 10px; border-radius: 8px; border: 1px solid var(--border-color);">
                                 <div style="font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">Actual Counted</div>
-                                <div class="tabular-nums" style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); overflow-wrap: anywhere;">${eodData.actualClosing.cash} Tk</div>
+                                <div class="tabular-nums" style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); overflow-wrap: anywhere;">${eodData.actualClosing?.cash ?? 0} Tk</div>
                             </div>
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background: var(--surface-color); border-radius: 8px; border: 1px solid var(--border-color); margin-bottom: 12px;">

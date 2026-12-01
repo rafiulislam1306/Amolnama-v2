@@ -3,7 +3,7 @@ import { auth, db } from '../config/firebase.js';
 import { setPersistence, browserLocalPersistence, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut, EmailAuthProvider, linkWithCredential, signInWithEmailAndPassword, updatePassword, updateEmail } from "firebase/auth";
 import { doc, updateDoc, serverTimestamp } from "firebase/firestore";
 import { showAppAlert, showFlashMessage, openModal, closeModal, markInputError, clearInputError } from '../utils/ui-helpers.js';
-import { formatUserIdentifier } from '../utils/helpers.js';
+import { formatUserIdentifier, safeStorageGetJson } from '../utils/helpers.js';
 import { AppState, resetAppState } from '../core/state.js';
 import { initUserData } from '../core/app-init.js';
 import { getTxListenerUnsubscribe, setTxListenerUnsubscribe } from './reports.js';
@@ -21,11 +21,11 @@ import { ReadCache } from '../utils/read-cache.js';
 let isSwitchingAccount = false;
 
 function getCleanPhoneNumber(phone) {
-    let clean = phone.replace(/[\s\-\(\)\+]/g, '');
+    let clean = String(phone || '').replace(/[\s\-\(\)\+]/g, '');
     if (clean.startsWith('880')) {
         clean = clean.substring(2);
     }
-    if (!clean.startsWith('0')) {
+    if (clean && !clean.startsWith('0')) {
         clean = '0' + clean;
     }
     return clean;
@@ -122,8 +122,10 @@ export async function signInWithPhoneAndPin() {
 
     const virtualEmail = getPhoneVirtualEmail(cleanPhone);
     const signinBtn = document.getElementById('btn-phone-signin');
-    signinBtn.disabled = true;
-    signinBtn.innerText = "SIGNING IN...";
+    if (signinBtn) {
+        signinBtn.disabled = true;
+        signinBtn.innerText = "SIGNING IN...";
+    }
 
     try {
         await signInWithEmailAndPassword(auth, virtualEmail, pin);
@@ -143,8 +145,10 @@ export async function signInWithPhoneAndPin() {
         if (errorEl) errorEl.innerText = msg;
         showAppAlert("Sign-In Failed", msg);
     } finally {
-        signinBtn.disabled = false;
-        signinBtn.innerText = "SIGN IN WITH PIN";
+        if (signinBtn) {
+            signinBtn.disabled = false;
+            signinBtn.innerText = "SIGN IN WITH PIN";
+        }
     }
 }
 
@@ -279,8 +283,10 @@ export async function linkPhoneAndPin() {
 
     const virtualEmail = getPhoneVirtualEmail(cleanPhone);
     const saveBtn = document.getElementById('btn-save-phone-pin');
-    saveBtn.disabled = true;
-    saveBtn.innerText = "SAVING...";
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerText = "SAVING...";
+    }
 
     try {
         const credential = EmailAuthProvider.credential(virtualEmail, pin);
@@ -328,8 +334,10 @@ export async function linkPhoneAndPin() {
         if (errorEl) errorEl.innerText = msg;
         showAppAlert("Linking Failed", msg);
     } finally {
-        saveBtn.disabled = false;
-        saveBtn.innerText = "SAVE & LINK TO ACCOUNT";
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.innerText = "SAVE & LINK TO ACCOUNT";
+        }
     }
 }
 
@@ -542,7 +550,7 @@ export function openProfileHub() {
     if (navigator.onLine) {
         let isOfflineSession = false;
         if (AppState.currentSessionId) {
-            const cachedSession = JSON.parse(localStorage.getItem('amolnama_cache_session_' + AppState.currentSessionId) || 'null');
+            const cachedSession = safeStorageGetJson('amolnama_cache_session_' + AppState.currentSessionId, null);
             if (cachedSession && cachedSession.isOfflineGenerated) {
                 isOfflineSession = true;
             }

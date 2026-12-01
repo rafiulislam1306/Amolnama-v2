@@ -1,4 +1,5 @@
 // src/utils/ui-helpers.js
+import { safeStorageGetJson } from './helpers.js';
 
 let alertConfirmCallback = null;
 const modalOpenerMap = new Map();
@@ -136,8 +137,10 @@ export function showAppAlert(title, message, isConfirm = false, confirmCallback 
 }
 
 export function executeAlertConfirm() {
+    const cb = alertConfirmCallback;
+    alertConfirmCallback = null;
     closeModal('modal-app-alert');
-    if (alertConfirmCallback) alertConfirmCallback();
+    if (typeof cb === 'function') cb();
 }
 
 export function setButtonLoading(btn, isLoading, loadingText = 'Saving...') {
@@ -229,6 +232,9 @@ export function openModal(modalId) {
 
 export function closeModal(modalId) { 
     if (typeof document === 'undefined') return;
+    if (modalId === 'modal-app-alert') {
+        alertConfirmCallback = null;
+    }
     const overlay = document.getElementById(modalId);
     if (!overlay) return;
     overlay.classList.remove('active');
@@ -275,8 +281,10 @@ export function initNetworkStatus() {
 
     function updateNetworkStatus() {
         if (typeof document === 'undefined' || !document.body) return;
-        const offlineTxs = JSON.parse(localStorage.getItem('amolnama_offline_txs') || '[]');
-        const offlineSessions = JSON.parse(localStorage.getItem('amolnama_offline_sessions') || '[]');
+        const rawTxs = safeStorageGetJson('amolnama_offline_txs', []);
+        const rawSessions = safeStorageGetJson('amolnama_offline_sessions', []);
+        const offlineTxs = Array.isArray(rawTxs) ? rawTxs : [];
+        const offlineSessions = Array.isArray(rawSessions) ? rawSessions : [];
         const count = offlineTxs.length + offlineSessions.length;
 
         // Hide static index.html red banner since we are using our unified dynamic banner
@@ -357,6 +365,8 @@ export function setupBottomSheetDrag() {
     document.querySelectorAll('.bottom-sheet, .modal-content').forEach(sheet => {
         // Exclude full-screen modals and popups that shouldn't be swipe-closed
         if (sheet.closest('#modal-app-alert, #modal-auth, #modal-settings, #modal-desk-select, #modal-close-desk, #modal-nicknames, #modal-trash, #modal-audit, #modal-recycle-tracker, #modal-call-rates, #modal-manage-rates, #modal-package-form')) return; 
+        if (sheet.dataset && sheet.dataset.dragBound) return;
+        if (sheet.dataset) sheet.dataset.dragBound = '1';
 
         let startY = 0;
         let currentY = 0;
@@ -668,17 +678,20 @@ export function initCustomDropdowns() {
         });
     });
 
-    // Close dropdowns if tapping outside
-    document.addEventListener('click', () => {
-        document.querySelectorAll('.custom-options.open').forEach(el => {
-            el.classList.remove('open', 'open-up');
-            const prev = el.previousElementSibling;
-            if (prev) {
-                prev.classList.remove('open', 'open-up');
-                prev.setAttribute('aria-expanded', 'false');
-            }
+    // Close dropdowns if tapping outside (bind once per document/listener target to avoid memory leaks)
+    if (document._amolnamaDropdownCloseBoundFor !== document.addEventListener) {
+        document._amolnamaDropdownCloseBoundFor = document.addEventListener;
+        document.addEventListener('click', () => {
+            document.querySelectorAll('.custom-options.open').forEach(el => {
+                el.classList.remove('open', 'open-up');
+                const prev = el.previousElementSibling;
+                if (prev) {
+                    prev.classList.remove('open', 'open-up');
+                    prev.setAttribute('aria-expanded', 'false');
+                }
+            });
         });
-    });
+    }
 }
 
 export function refreshCustomDropdowns(selectOrIds) {

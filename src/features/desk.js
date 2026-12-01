@@ -2,7 +2,7 @@
 import { collection, doc, setDoc, getDoc, getDocs, updateDoc, query, where, orderBy, limit, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
-import { getStrictDate, formatLocalISODate, escapeHtml, escapeJsSingleQuote } from '../utils/helpers.js';
+import { getStrictDate, formatLocalISODate, escapeHtml, escapeJsSingleQuote, generateTxId, safeStorageGetJson, safeStorageSet } from '../utils/helpers.js';
 import { isSessionForDate, txBelongsToDeskOnDate, findOrphanedDeskTransactions } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal } from '../utils/ui-helpers.js';
 import { getInventoryChange, getPhysicalItems, getNormalizedTrackAs } from './inventory.js';
@@ -219,7 +219,7 @@ export async function performLazyAutoClose() {
                     if (lastSession.openingBalances?.inventory) {
                         Object.entries(lastSession.openingBalances.inventory).forEach(([k, v]) => {
                             let normKey = getNormalizedTrackAs(k);
-                            carryOverInv[normKey] = (carryOverInv[normKey] || 0) + v;
+                            if (normKey) carryOverInv[normKey] = (carryOverInv[normKey] || 0) + (parseInt(v, 10) || 0);
                         });
                     }
                     if (lastSession.status === 'open') carryOverCash = parseFloat(lastSession.openingBalances?.cash) || 0;
@@ -298,10 +298,11 @@ export async function performLazyAutoClose() {
 // ==========================================
 //    SHIFT & FLOOR MANAGEMENT
 // ==========================================
-export async function loadFloorMap() {
+export async function loadFloorMap(_hasRetried = false) {
     const container = document.getElementById('desk-list-container');
+    if (!container || !AppState.currentUser) return;
     container.innerHTML = '<div class="spinner" style="margin: 0 auto;"></div>';
-    document.getElementById('modal-desk-select').classList.add('active');
+    document.getElementById('modal-desk-select')?.classList.add('active');
 
     try {
         const desksSnapshot = await getDocs(collection(db, 'desks'));
@@ -314,11 +315,11 @@ export async function loadFloorMap() {
         const safeDrawerName = escapeJsSingleQuote(myDrawerName);
         let foundPersonal = false;
 
-        if (desksSnapshot.empty) {
+        if (desksSnapshot.empty && !_hasRetried) {
             await setDoc(doc(db, 'desks', 'desk_1'), { name: 'Desk 1', status: 'closed', currentSessionId: null });
             await setDoc(doc(db, 'desks', 'desk_2'), { name: 'Desk 2', status: 'closed', currentSessionId: null });
             await setDoc(doc(db, 'desks', 'desk_3'), { name: 'Desk 3', status: 'closed', currentSessionId: null });
-            await loadFloorMap(); return;
+            await loadFloorMap(true); return;
         }
 
         desksSnapshot.forEach(docSnap => {
@@ -473,7 +474,7 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
                         if (deskHint.canSkipHistoryScan) {
                             Object.entries(deskHint.carryOverInv || {}).forEach(([k, v]) => {
                                 const normKey = getNormalizedTrackAs(k);
-                                carryOverInv[normKey] = (carryOverInv[normKey] || 0) + v;
+                                if (normKey) carryOverInv[normKey] = (carryOverInv[normKey] || 0) + (parseInt(v, 10) || 0);
                             });
                             resolvedFromDeskSnapshot = true;
                         } else if (deskHint.pointerSessionId) {
@@ -516,7 +517,7 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
                     if (lastSession.openingBalances?.inventory) {
                         Object.entries(lastSession.openingBalances.inventory).forEach(([k, v]) => {
                             let normKey = getNormalizedTrackAs(k);
-                            carryOverInv[normKey] = (carryOverInv[normKey] || 0) + v;
+                            if (normKey) carryOverInv[normKey] = (carryOverInv[normKey] || 0) + (parseInt(v, 10) || 0);
                         });
                     }
                     const rolloverTxs = await fetchDeskTransactionsForRollover(deskId, lastSessionId, lastSession.dateStr);
@@ -615,15 +616,21 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
         };
 
         // 2. Cache it locally so it survives reloads
-        localStorage.setItem('amolnama_cache_desk_' + deskId, JSON.stringify({
+        safeStorageSet('amolnama_cache_desk_' + deskId, {
             status: 'open', currentSessionId: offlineSessionId, name: deskName
-        }));
-        localStorage.setItem('amolnama_cache_session_' + offlineSessionId, JSON.stringify(sessionPayload));
+        });
+        safeStorageSet('amolnama_cache_session_' + offlineSessionId, sessionPayload);
 
-        // 3. Queue it for sync
-        let offlineSessions = JSON.parse(localStorage.getItem('amolnama_offline_sessions') || '[]');
-        offlineSessions.push({ id: offlineSessionId, data: sessionPayload });
-        localStorage.setItem('amolnama_offline_sessions', JSON.stringify(offlineSessions));
+        // 3. Queue it for sync (deduplicated by session id)
+        const parsedOfflineSessions = safeStorageGetJson('amolnama_offline_sessions', []);
+        let offlineSessions = Array.isArray(parsedOfflineSessions) ? parsedOfflineSessions : [];
+        const existingIdx = offlineSessions.findIndex(s => s && s.id === offlineSessionId);
+        if (existingIdx > -1) {
+            offlineSessions[existingIdx] = { id: offlineSessionId, data: sessionPayload };
+        } else {
+            offlineSessions.push({ id: offlineSessionId, data: sessionPayload });
+        }
+        safeStorageSet('amolnama_offline_sessions', offlineSessions);
 
         document.getElementById('modal-desk-select')?.classList.remove('active');
         if (!silent) {
@@ -777,12 +784,12 @@ export async function renderLiveFloorTab() {
                 dateStr: todayStr
             }));
 
-            let liveCash = parseFloat(session.openingBalances.cash) || 0;
+            let liveCash = parseFloat(session.openingBalances?.cash) || 0;
             let liveInv = {};
             if (session.openingBalances?.inventory) {
                 Object.entries(session.openingBalances.inventory).forEach(([k, v]) => {
                     let normKey = getNormalizedTrackAs(k);
-                    liveInv[normKey] = (liveInv[normKey] || 0) + v;
+                    if (normKey) liveInv[normKey] = (liveInv[normKey] || 0) + (parseInt(v, 10) || 0);
                 });
             }
             let liveServicesCount = 0;
@@ -794,7 +801,7 @@ export async function renderLiveFloorTab() {
                 let change = getInventoryChange(tx);
                 if (change !== 0) {
                     let normKey = getNormalizedTrackAs(tx.trackAs);
-                    liveInv[normKey] = (liveInv[normKey] || 0) + change;
+                    if (normKey) liveInv[normKey] = (liveInv[normKey] || 0) + change;
                 } else {
                     let txCategory = tx.cat;
                     if (!txCategory) {
@@ -1009,7 +1016,7 @@ export async function initiateCloseDesk() {
         if (sessionData.openingBalances?.inventory) {
             Object.entries(sessionData.openingBalances.inventory).forEach(([k, v]) => {
                 let normKey = getNormalizedTrackAs(k);
-                expectedInv[normKey] = (expectedInv[normKey] || 0) + v;
+                if (normKey) expectedInv[normKey] = (expectedInv[normKey] || 0) + (parseInt(v, 10) || 0);
             });
         }
 
@@ -1027,7 +1034,7 @@ export async function initiateCloseDesk() {
             let change = getInventoryChange(tx);
             if (change !== 0) {
                 let normKey = getNormalizedTrackAs(tx.trackAs);
-                expectedInv[normKey] = (expectedInv[normKey] || 0) + change;
+                if (normKey) expectedInv[normKey] = (expectedInv[normKey] || 0) + change;
             }
         });
 

@@ -3,7 +3,7 @@ import { doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, refreshCustomDropdowns, setButtonLoading, markInputError, clearInputError, scrollPillIntoView } from '../utils/ui-helpers.js';
-import { escapeHtml } from '../utils/helpers.js';
+import { escapeHtml, safeStorageGetJson, safeStorageSet } from '../utils/helpers.js';
 
 // Default static fallback packages (64 rows grouped under 15 packages)
 const DEFAULT_RATES_DATABASE = [
@@ -723,23 +723,23 @@ async function loadRatesFromCloud() {
     if (hasInitialized) return;
     try {
         const ratesDoc = await getDoc(doc(db, 'global', 'rates'));
-        if (ratesDoc.exists() && ratesDoc.data().packages) {
+        if (ratesDoc.exists() && Array.isArray(ratesDoc.data().packages)) {
             activeRatesList = ratesDoc.data().packages;
-            localStorage.setItem('amolnama_cache_rates', JSON.stringify(activeRatesList));
+            safeStorageSet('amolnama_cache_rates', activeRatesList);
             hasInitialized = true;
         } else {
             activeRatesList = JSON.parse(JSON.stringify(DEFAULT_RATES_DATABASE)); // deep clone
             if (['admin', 'owner'].includes(AppState.currentUserRole)) {
                 await setDoc(doc(db, 'global', 'rates'), { packages: activeRatesList }, { merge: true });
             }
-            localStorage.setItem('amolnama_cache_rates', JSON.stringify(activeRatesList));
+            safeStorageSet('amolnama_cache_rates', activeRatesList);
             hasInitialized = true;
         }
     } catch (err) {
         console.warn("Offline/Read error: loading rates from localStorage cache", err);
-        const cachedRates = localStorage.getItem('amolnama_cache_rates');
-        if (cachedRates) {
-            activeRatesList = JSON.parse(cachedRates);
+        const cachedRates = safeStorageGetJson('amolnama_cache_rates', null);
+        if (Array.isArray(cachedRates) && cachedRates.length > 0) {
+            activeRatesList = cachedRates;
             hasInitialized = true;
         } else {
             activeRatesList = JSON.parse(JSON.stringify(DEFAULT_RATES_DATABASE));
@@ -1255,17 +1255,20 @@ export async function savePackageData() {
         const customType = customEl.value.trim();
         const callType = selectType === 'Custom' ? customType : selectType;
         
-        const fnf = parseInt(row.querySelector('.edit-rate-fnf').value, 10) || 0;
+        const fnfEl = row.querySelector('.edit-rate-fnf');
+        clearInputError(fnfEl);
+        const fnf = parseInt(fnfEl?.value, 10) || 0;
         const baseVal = parseFloat(baseEl.value);
         const taxVal = parseFloat(taxEl.value);
         const pulse = row.querySelector('.edit-rate-pulse').value.trim();
         const slot = row.querySelector('.edit-rate-timeslot').value.trim();
         const note = row.querySelector('.edit-rate-note').value.trim();
         
-        if (!callType || isNaN(baseVal) || baseVal < 0 || isNaN(taxVal) || taxVal < 0) {
+        if (!callType || !Number.isFinite(baseVal) || baseVal < 0 || !Number.isFinite(taxVal) || taxVal < 0 || fnf < 0) {
             if (!callType && selectType === 'Custom') markInputError(customEl);
-            if (isNaN(baseVal) || baseVal < 0) markInputError(baseEl);
-            if (isNaN(taxVal) || taxVal < 0) markInputError(taxEl);
+            if (!Number.isFinite(baseVal) || baseVal < 0) markInputError(baseEl);
+            if (!Number.isFinite(taxVal) || taxVal < 0) markInputError(taxEl);
+            if (fnf < 0) markInputError(fnfEl);
             isValid = false;
             return;
         }
@@ -1287,11 +1290,12 @@ export async function savePackageData() {
         return;
     }
     
-    // Remove old records matching this package name
-    activeRatesList = activeRatesList.filter(item => item.packageName !== packageName);
-    
-    // Add the new grouped rates
-    activeRatesList.push(...newRates);
+    const prevRatesSnapshot = [...activeRatesList];
+    const nextRatesList = [
+        ...activeRatesList.filter(item => item.packageName !== packageName),
+        ...newRates
+    ];
+    activeRatesList = nextRatesList;
     
     const saveBtn = document.querySelector('#modal-package-form button[onclick*="savePackageData"]');
     isSavingPackage = true;
@@ -1300,10 +1304,11 @@ export async function savePackageData() {
     try {
         // Save to Firestore settings
         await setDoc(doc(db, 'global', 'rates'), { packages: activeRatesList }, { merge: true });
-        localStorage.setItem('amolnama_cache_rates', JSON.stringify(activeRatesList));
+        safeStorageSet('amolnama_cache_rates', activeRatesList);
         showFlashMessage("Package saved successfully!");
         closePackageForm();
     } catch (err) {
+        activeRatesList = prevRatesSnapshot;
         console.error("Error saving call rates to Firestore", err);
         showAppAlert("Database Error", "Could not save package rates to the database. Check connection.");
     } finally {
@@ -1325,19 +1330,24 @@ export async function deletePackage() {
         `Are you sure you want to permanently delete the package "${packageName}" and all its call rates?`,
         true,
         async () => {
+            if (isSavingPackage) return;
+            isSavingPackage = true;
             const deleteBtn = document.getElementById('btn-delete-package');
             setButtonLoading(deleteBtn, true, 'Deleting...');
+            const prevRatesSnapshot = [...activeRatesList];
             activeRatesList = activeRatesList.filter(item => item.packageName !== packageName);
             
             try {
                 await setDoc(doc(db, 'global', 'rates'), { packages: activeRatesList }, { merge: true });
-                localStorage.setItem('amolnama_cache_rates', JSON.stringify(activeRatesList));
+                safeStorageSet('amolnama_cache_rates', activeRatesList);
                 showFlashMessage("Package deleted successfully!");
                 closePackageForm();
             } catch (err) {
+                activeRatesList = prevRatesSnapshot;
                 console.error("Error deleting call rates from Firestore", err);
                 showAppAlert("Database Error", "Could not delete package. Check connection.");
             } finally {
+                isSavingPackage = false;
                 setButtonLoading(deleteBtn, false);
             }
         },

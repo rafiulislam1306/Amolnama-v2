@@ -1,7 +1,7 @@
 // src/features/transactions.js
 import { collection, doc, addDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, getDoc, getDocs, query, where, writeBatch } from "firebase/firestore";
 import { db } from '../config/firebase.js';
-import { generateReceiptNo, getStrictDate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote } from '../utils/helpers.js';
+import { generateReceiptNo, generateTxId, getStrictDate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, safeStorageSet } from '../utils/helpers.js';
 import { getDeterministicSessionId, isSessionForDate, txBelongsToDeskOnDate } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, setButtonLoading, refreshCustomDropdowns, markInputError, clearInputError } from '../utils/ui-helpers.js';
 import { AppState } from '../core/state.js';
@@ -60,8 +60,8 @@ export function saveErs(paymentMethod) {
     if (isSaving) return;
     isSaving = true;
 
-    const amount = parseInt(AppState.ui.currentErsAmount);
-    if (amount <= 0) { 
+    const amount = parseInt(AppState.ui.currentErsAmount, 10);
+    if (!Number.isFinite(amount) || amount <= 0) { 
         isSaving = false;
         showAppAlert("Invalid Input", "Please enter a valid amount."); 
         return; 
@@ -69,6 +69,15 @@ export function saveErs(paymentMethod) {
     if (isViewingHistoricalDate()) {
         isSaving = false;
         showAppAlert("Action Blocked", "You cannot process new transactions while viewing a past date. Please return to 'Today'.");
+        return;
+    }
+    if (!AppState.currentUser) {
+        isSaving = false;
+        return;
+    }
+    if (!AppState.currentSessionId) {
+        isSaving = false;
+        showAppAlert("Desk Closed", "You must open your desk and verify your float before making transactions.");
         return;
     }
     addTransactionToCloud('ERS', 'ERS Flexiload', amount, 1, paymentMethod);
@@ -119,8 +128,11 @@ export function selectItem(itemName, price) {
     }
     
     if (isSimOrMnpSale(itemName)) {
+        if (isSaving) return;
+        isSaving = true;
         document.querySelectorAll('.modal-overlay').forEach(modal => modal.classList.remove('active'));
         addTransactionToCloud('Item', itemName, price, 1, (price > 0 && AppState.isMfs) ? "MFS" : "Cash");
+        setTimeout(() => { isSaving = false; }, 300);
         return;
     }
     
@@ -246,9 +258,9 @@ export function instantSaveItem(itemName, price) {
   }
 
   if (isSimOrMnpSale(itemName)) {
-      isSaving = false;
       document.querySelectorAll('.modal-overlay').forEach(modal => modal.classList.remove('active'));
       addTransactionToCloud('Item', itemName, price, 1, (price > 0 && AppState.isMfs) ? "MFS" : "Cash");
+      setTimeout(() => { isSaving = false; }, 300);
       return;
   }
 
@@ -288,6 +300,15 @@ export function addTransactionToCloud(type, name, amount, qty, payment, cashAmt 
         return;
     }
 
+    const safeAmount = Number(amount);
+    const safeQty = parseInt(qty, 10);
+    if (!Number.isFinite(safeAmount) || safeAmount < 0 || !Number.isFinite(safeQty) || safeQty <= 0) {
+        showAppAlert("Invalid Input", "Transaction amount or quantity is invalid.");
+        return;
+    }
+    amount = safeAmount;
+    qty = safeQty;
+
     if (payment === 'Cash') { cashAmt = amount; mfsAmt = 0; }
     if (payment === 'MFS') { cashAmt = 0; mfsAmt = amount; }
 
@@ -304,7 +325,7 @@ export function addTransactionToCloud(type, name, amount, qty, payment, cashAmt 
 
     const auditMeta = getImpersonationAuditMeta(AppState);
     const tx = {
-        id: Date.now(), receiptNo: generateReceiptNo(), type: type, name: name, trackAs: trackAs, cat: cat, amount: amount, qty: qty,
+        id: generateTxId(), receiptNo: generateReceiptNo(), type: type, name: name, trackAs: trackAs, cat: cat, amount: amount, qty: qty,
         payment: payment, cashAmt: cashAmt, mfsAmt: mfsAmt, isDeleted: false,
         time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
         dateStr: todayStr,
@@ -340,11 +361,12 @@ export function addTransactionToCloud(type, name, amount, qty, payment, cashAmt 
             AppState.transactions[localTxIndex].isOffline = true;
         }
 
-        let offlineTxs = JSON.parse(localStorage.getItem('amolnama_offline_txs') || '[]');
+        const parsedOffline = safeStorageGetJson('amolnama_offline_txs', []);
+        let offlineTxs = Array.isArray(parsedOffline) ? parsedOffline : [];
         const safeTx = { ...tx };
         delete safeTx.timestamp; // Remove Firebase serverTimestamp
         offlineTxs.push(safeTx);
-        localStorage.setItem('amolnama_offline_txs', JSON.stringify(offlineTxs));
+        safeStorageSet('amolnama_offline_txs', offlineTxs);
         
         showFlashMessage("Saved Offline (Pending Sync)");
         
@@ -365,7 +387,8 @@ window.syncOfflineTransactions = async function() {
     
     // Multi-tab concurrency guard using localStorage
     const syncLockKey = 'amolnama_sync_lock';
-    const syncLockTime = parseInt(localStorage.getItem(syncLockKey) || '0');
+    let syncLockTime = 0;
+    try { syncLockTime = parseInt(localStorage.getItem(syncLockKey) || '0', 10) || 0; } catch (_) {}
     const now = Date.now();
     if (syncLockTime && (now - syncLockTime < 15000)) {
         // Already syncing in another tab (lock valid for 15s)
@@ -373,16 +396,18 @@ window.syncOfflineTransactions = async function() {
     }
     
     isSyncing = true;
-    localStorage.setItem(syncLockKey, String(Date.now()));
+    safeStorageSet(syncLockKey, String(Date.now()));
     
     // Periodically update the lock during long syncs
     const lockUpdater = setInterval(() => {
-        localStorage.setItem(syncLockKey, String(Date.now()));
+        safeStorageSet(syncLockKey, String(Date.now()));
     }, 5000);
 
     try {
-        let offlineSessions = JSON.parse(localStorage.getItem('amolnama_offline_sessions') || '[]');
-        let offlineTxs = JSON.parse(localStorage.getItem('amolnama_offline_txs') || '[]');
+        const rawSessions = safeStorageGetJson('amolnama_offline_sessions', []);
+        const rawTxs = safeStorageGetJson('amolnama_offline_txs', []);
+        let offlineSessions = Array.isArray(rawSessions) ? rawSessions : [];
+        let offlineTxs = Array.isArray(rawTxs) ? rawTxs : [];
         
         if (offlineSessions.length === 0 && offlineTxs.length === 0) return;
 
@@ -396,16 +421,18 @@ window.syncOfflineTransactions = async function() {
         // 1. Sync Sessions First
         for (let i = offlineSessions.length - 1; i >= 0; i--) {
             const sess = offlineSessions[i];
+            if (!sess || !sess.id || !sess.data) continue;
             try {
                 const dataToSync = { ...sess.data, openedAt: serverTimestamp() };
                 await setDoc(doc(db, 'sessions', sess.id), dataToSync);
                 
                 // Re-read latest offlineSessions in case another operation/tab modified it
-                offlineSessions = JSON.parse(localStorage.getItem('amolnama_offline_sessions') || '[]');
-                const idx = offlineSessions.findIndex(s => s.id === sess.id);
+                const latestSessions = safeStorageGetJson('amolnama_offline_sessions', []);
+                offlineSessions = Array.isArray(latestSessions) ? latestSessions : [];
+                const idx = offlineSessions.findIndex(s => s && s.id === sess.id);
                 if (idx > -1) {
                     offlineSessions.splice(idx, 1);
-                    localStorage.setItem('amolnama_offline_sessions', JSON.stringify(offlineSessions));
+                    safeStorageSet('amolnama_offline_sessions', offlineSessions);
                 }
             } catch (e) {
                 console.error("Failed to sync session:", e);
@@ -425,12 +452,14 @@ window.syncOfflineTransactions = async function() {
         // 2. Sync Transactions
         for (let i = offlineTxs.length - 1; i >= 0; i--) {
             // Re-read current list to ensure index safety and prevent array mutation conflicts
-            offlineTxs = JSON.parse(localStorage.getItem('amolnama_offline_txs') || '[]');
+            const latestTxs = safeStorageGetJson('amolnama_offline_txs', []);
+            offlineTxs = Array.isArray(latestTxs) ? latestTxs : [];
             if (i >= offlineTxs.length) {
                 i = offlineTxs.length - 1;
                 if (i < 0) break;
             }
             const tx = offlineTxs[i];
+            if (!tx) continue;
             
             // Re-inject a fresh serverTimestamp since we stripped it when saving locally
             tx.timestamp = serverTimestamp();
@@ -439,11 +468,12 @@ window.syncOfflineTransactions = async function() {
                 await addDoc(collection(db, 'transactions'), tx);
                 
                 // Success: remove it by matching unique transaction ID
-                offlineTxs = JSON.parse(localStorage.getItem('amolnama_offline_txs') || '[]');
-                const idx = offlineTxs.findIndex(t => t.id === tx.id);
+                const refreshedTxs = safeStorageGetJson('amolnama_offline_txs', []);
+                offlineTxs = Array.isArray(refreshedTxs) ? refreshedTxs : [];
+                const idx = offlineTxs.findIndex(t => t && t.id === tx.id);
                 if (idx > -1) {
                     offlineTxs.splice(idx, 1);
-                    localStorage.setItem('amolnama_offline_txs', JSON.stringify(offlineTxs));
+                    safeStorageSet('amolnama_offline_txs', offlineTxs);
                 }
                 successCount++;
                 if (typeof window.renderOfflineBanner === 'function') window.renderOfflineBanner(offlineTxs.length);
@@ -467,7 +497,7 @@ window.syncOfflineTransactions = async function() {
         }
     } finally {
         clearInterval(lockUpdater);
-        localStorage.removeItem(syncLockKey);
+        try { localStorage.removeItem(syncLockKey); } catch (_) {}
         isSyncing = false;
     }
 }
@@ -722,14 +752,14 @@ export async function saveTxEdit() {
         const newQty = rawQty === '' ? NaN : parseInt(rawQty, 10);
         const rawAmt = String(amtEl?.value ?? '').trim();
         const newAmountRaw = rawAmt === '' ? NaN : Number(rawAmt);
-        const newAmount = Number.isNaN(newAmountRaw) ? NaN : Math.round(newAmountRaw * 100) / 100;
+        const newAmount = !Number.isFinite(newAmountRaw) ? NaN : Math.round(newAmountRaw * 100) / 100;
              
-        if (Number.isNaN(newQty) || newQty <= 0) {
+        if (!Number.isFinite(newQty) || newQty <= 0) {
             markInputError(qtyEl);
             showAppAlert("Invalid Edit", "Quantities must be 1 or greater.");
             return;
         }
-        if (Number.isNaN(newAmount) || newAmount < 0) {
+        if (!Number.isFinite(newAmount) || newAmount < 0) {
             markInputError(amtEl);
             showAppAlert("Invalid Edit", "Please enter a valid non-negative Total Tk amount.");
             return;
@@ -764,8 +794,8 @@ export async function saveTxEdit() {
             const rawMfs = String(mfsEl?.value ?? '').trim();
             finalCash = rawCash === '' ? 0 : Number(rawCash);
             finalMfs = rawMfs === '' ? 0 : Number(rawMfs);
-            if (Number.isNaN(finalCash) || Number.isNaN(finalMfs) || finalCash < 0 || finalMfs < 0) {
-                markInputError(finalCash < 0 || Number.isNaN(finalCash) ? cashEl : mfsEl);
+            if (!Number.isFinite(finalCash) || !Number.isFinite(finalMfs) || finalCash < 0 || finalMfs < 0) {
+                markInputError(!Number.isFinite(finalCash) || finalCash < 0 ? cashEl : mfsEl);
                 showAppAlert("Invalid Split", "Cash and MFS portions cannot be negative.");
                 return;
             }
