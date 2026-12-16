@@ -13,6 +13,13 @@ const INITIAL_STATE = {
     realUserNickname: '',
     isImpersonating: false,
     impersonatingUid: null,
+    impersonationStartedAt: null,
+    // Approval gate (P0-1): default true so grandfathered/existing sessions
+    // are never locked out before their user doc loads; app-init sets the
+    // real values from Firestore (approved === false / disabled blocks).
+    isApproved: true,
+    realUserApproved: true,
+    sessionLocked: false,
     lastError: null,
     
     currentDeskId: null,

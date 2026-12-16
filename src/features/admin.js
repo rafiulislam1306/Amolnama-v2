@@ -1,18 +1,151 @@
 // src/features/admin.js
-import { collection, doc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, query, where, serverTimestamp, writeBatch } from "firebase/firestore";
+import { collection, doc, setDoc, getDoc, getDocs, updateDoc, query, where, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
-import { getStrictDate, formatToGBDate, generateReceiptNo, generateTxId, formatLocalISODate, escapeHtml, escapeJsSingleQuote, formatUserIdentifier } from '../utils/helpers.js';
+import { getStrictDate, formatToGBDate, generateReceiptNo, generateTxId, escapeHtml, escapeJsSingleQuote, formatUserIdentifier, isApprovedUser, safeImageUrl, sanitizePhoneForTel, num, roundMoney, generateUuid, getBusinessISODate } from '../utils/helpers.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, refreshCustomDropdowns, setButtonLoading, markInputError, clearInputError, scrollPillIntoView } from '../utils/ui-helpers.js';
 import { getPhysicalItems, getInventoryChange, getNormalizedTrackAs } from './inventory.js';
 import { DEFAULT_LOW_STOCK_THRESHOLD, normalizeThreshold, parseOptionalItemThreshold } from '../utils/stock-alerts.js';
-import { canStartImpersonation } from '../utils/impersonation.js';
+import { canStartImpersonation, requireRealRole, getRealRole, getImpersonationAuditMeta, DEFAULT_AVATAR_SVG } from '../utils/impersonation.js';
 import { ReadCache, invalidateUserCaches, invalidateDeskCaches } from '../utils/read-cache.js';
 
 let isSaving = false;
 let cachedUsersForManagement = [];
 let activeUserRoleFilter = 'all';
 let activeAdminCatalogCategory = 'all';
+
+// ==========================================
+//   PRIVILEGE GUARDS + AUDIT (P1-4/P2-5)
+// ==========================================
+// Every privileged admin action checks the REAL signed-in role, never the
+// effective/impersonated role: acting as a floor agent must not strip an
+// admin of admin tools, and acting as an admin must never grant them.
+// (Client guards are UX/defense-in-depth; Firestore rules are the barrier.)
+function guardRealRole(roles = ['admin', 'owner'], message = 'Admin clearance required.') {
+    if (requireRealRole(AppState, roles)) return true;
+    showAppAlert('Access Denied', message);
+    return false;
+}
+
+function realActor() {
+    return {
+        uid: AppState.realUser?.uid || AppState.currentUser?.uid || '',
+        name: AppState.realUserNickname || AppState.realUserDisplayName || AppState.realUser?.displayName || AppState.userNickname || AppState.userDisplayName || 'Admin'
+    };
+}
+
+/**
+ * Best-effort audit trail for admin changes (P2-5): audit_logs/{uuid}
+ * { action, byUid, byName, at, details, ...impersonation meta }.
+ * Never blocks or fails the action it describes.
+ */
+export async function writeAuditLog(action, details = {}) {
+    try {
+        const actor = realActor();
+        if (!actor.uid) return false;
+        await setDoc(doc(db, 'audit_logs', generateUuid()), {
+            action: String(action || 'admin_action'),
+            byUid: actor.uid,
+            byName: actor.name,
+            byRole: getRealRole(AppState),
+            at: serverTimestamp(),
+            dateStr: getStrictDate(),
+            details: details && typeof details === 'object' ? details : { value: String(details) },
+            ...(getImpersonationAuditMeta(AppState) || {})
+        });
+        return true;
+    } catch (err) {
+        console.warn('Audit log write failed (non-blocking):', err?.code || err);
+        return false;
+    }
+}
+
+/** Commits batch operations in chunks under Firestore's 500-op limit. */
+async function commitChunked(ops, chunkSize = 400) {
+    for (let i = 0; i < ops.length; i += chunkSize) {
+        const batch = writeBatch(db);
+        ops.slice(i, i + chunkSize).forEach(op => op(batch));
+        await batch.commit();
+    }
+}
+
+/**
+ * Deletes transaction docs with a trash_audit tombstone per doc (snapshot +
+ * who/when/why) so admin bulk deletes are recoverable/auditable. If the
+ * tombstone write is rejected (e.g. rules not yet deployed), falls back to
+ * plain deletes rather than breaking the admin's shift, and records the
+ * fallback in audit_logs.
+ */
+async function deleteTxDocsWithTombstones(txDocs, reason) {
+    const docs = Array.isArray(txDocs) ? txDocs : [];
+    if (docs.length === 0) return 0;
+    const actor = realActor();
+    const tombstoneOps = [];
+    docs.forEach(d => {
+        const data = typeof d.data === 'function' ? d.data() : (d.data || {});
+        tombstoneOps.push(batch => batch.set(doc(db, 'trash_audit', generateUuid()), {
+            txId: d.id,
+            deletedByUid: actor.uid,
+            deletedByName: actor.name,
+            deletedAt: serverTimestamp(),
+            reason: String(reason || 'admin_delete'),
+            snapshot: data,
+            ...(getImpersonationAuditMeta(AppState) || {})
+        }));
+        tombstoneOps.push(batch => batch.delete(doc(db, 'transactions', d.id)));
+    });
+    try {
+        await commitChunked(tombstoneOps, 400); // 200 docs per batch (2 ops each)
+    } catch (err) {
+        console.warn('Tombstone delete failed, falling back to plain delete:', err?.code || err);
+        await commitChunked(docs.map(d => batch => batch.delete(doc(db, 'transactions', d.id))));
+        await writeAuditLog('tx_delete_tombstone_fallback', { reason, count: docs.length, error: err?.code || 'unknown' });
+    }
+    return docs.length;
+}
+
+/**
+ * Hierarchy protection for user-config changes (P2-4). Pure and exported
+ * for tests. `users` is the loaded staff list (may be empty when unknown;
+ * last-admin checks then only use what is known).
+ */
+export function validateUserConfigChange({ actorUid, actorRole, targetUid, targetCurrentRole = 'user', newRole = 'user', users = [], newApproved = true, newDisabled = false, targetCurrentlyApproved = true }) {
+    const fail = (reason) => ({ ok: false, reason });
+    if (!['admin', 'owner'].includes(actorRole)) return fail('Only Center Admins and the System Owner can manage users and roles.');
+    const validRoles = ['user', 'manager', 'center_manager', 'admin', 'owner'];
+    if (!validRoles.includes(newRole)) return fail('Invalid role.');
+    // Only the owner creates/promotes another owner.
+    if (newRole === 'owner' && targetCurrentRole !== 'owner' && actorRole !== 'owner') {
+        return fail('Only the System Owner can promote someone to System Owner.');
+    }
+    // Only the owner changes an existing owner's role/approval state.
+    if (targetCurrentRole === 'owner' && actorRole !== 'owner'
+        && (newRole !== 'owner' || newApproved === false || newDisabled === true)) {
+        return fail('Only the System Owner can demote, disable, or unapprove a System Owner.');
+    }
+    const isSelf = actorUid && targetUid && actorUid === targetUid;
+    if (isSelf && !['admin', 'owner'].includes(newRole)) {
+        return fail('You cannot demote yourself below Center Admin. Ask another admin or the owner.');
+    }
+    if (isSelf && (newApproved === false || newDisabled === true)) {
+        return fail('You cannot disable or unapprove your own account.');
+    }
+    const list = Array.isArray(users) ? users : [];
+    const countsAsAdmin = (role, approved, disabled) => ['admin', 'owner'].includes(role) && approved !== false && disabled !== true;
+    if (countsAsAdmin(targetCurrentRole, targetCurrentlyApproved, false)
+        && !countsAsAdmin(newRole, newApproved, newDisabled)
+        && list.length > 0) {
+        const remaining = list.filter(u => u && u.id !== targetUid
+            && countsAsAdmin(u.role || 'user', u.approved, u.disabled === true)).length;
+        if (remaining === 0) return fail('This is the last approved admin/owner. Promote someone else first.');
+    }
+    if (targetCurrentRole === 'owner' && newRole !== 'owner' && list.length > 0) {
+        const remainingOwners = list.filter(u => u && u.id !== targetUid && (u.role || 'user') === 'owner'
+            && u.approved !== false && u.disabled !== true).length;
+        if (remainingOwners === 0) return fail('This is the last System Owner. Promote another owner first.');
+    }
+    return { ok: true, reason: '' };
+}
 
 // ==========================================
 //   ADMIN CATALOG & INVENTORY SETTINGS
@@ -28,7 +161,7 @@ function syncCatalogDraftFromDom() {
                 const nameVal = row.querySelector('.i-name')?.value ?? AppState.globalCatalog[key].name;
                 AppState.globalCatalog[key].name = nameVal;
                 AppState.globalCatalog[key].display = nameVal;
-                AppState.globalCatalog[key].price = parseFloat(row.querySelector('.i-price')?.value) || 0;
+                AppState.globalCatalog[key].price = Math.min(1000000, Math.max(0, roundMoney(row.querySelector('.i-price')?.value)));
                 AppState.globalCatalog[key].cat = row.querySelector('.i-cat')?.value || AppState.globalCatalog[key].cat;
                 AppState.globalCatalog[key].trackAs = row.querySelector('.i-track')?.value ?? AppState.globalCatalog[key].trackAs;
                 const lowStockEl = row.querySelector('.i-low-stock');
@@ -143,8 +276,9 @@ export function filterAdminCatalog() {
     }
 }
 
-export function toggleAddForm() { 
-    const f = document.getElementById('admin-add-form'); 
+export function toggleAddForm() {
+    if (!guardRealRole()) return;
+    const f = document.getElementById('admin-add-form');
     if (!f) return;
     f.style.display = f.style.display === 'none' ? 'block' : 'none'; 
 }
@@ -169,6 +303,7 @@ export function renderInventoryGroupsAdmin() {
 }
 
 export function addInventoryGroup() {
+    if (!guardRealRole()) return;
     const input = document.getElementById('new-inv-group-name');
     if (!input) return;
     clearInputError(input);
@@ -190,6 +325,7 @@ export function addInventoryGroup() {
 }
 
 export function removeInventoryGroup(index) {
+    if (!guardRealRole()) return;
     if (!Number.isInteger(index) || index < 0 || index >= AppState.globalInventoryGroups.length) return;
     showAppAlert("Confirm Removal", "Remove this physical item from the Master List? Menu buttons tied to it will need to be reassigned.", true, () => {
         if (index < 0 || index >= AppState.globalInventoryGroups.length) return;
@@ -224,10 +360,7 @@ function populateTrackAsDropdowns() {
 }
 
 export function openSettings() {
-    if (AppState.currentUserRole !== 'admin') { 
-        showAppAlert("Access Denied", "Admin clearance required."); 
-        return; 
-    }
+    if (!guardRealRole()) return;
     const container = document.getElementById('settings-list-container');
     container.innerHTML = '';
     const searchInput = document.getElementById('admin-search');
@@ -248,7 +381,7 @@ export function openSettings() {
     populateAdminTransferSection();
     
     const agentsCountInput = document.getElementById('admin-transfer-agents-count');
-    if (agentsCountInput) agentsCountInput.value = AppState.globalTransferAgentsCount || 6;
+    if (agentsCountInput) agentsCountInput.value = num(AppState.globalTransferAgentsCount, 6) || 6;
 
     const currentGlobalThreshold = normalizeThreshold(AppState.globalLowStockThreshold, DEFAULT_LOW_STOCK_THRESHOLD);
     const lowStockInput = document.getElementById('admin-low-stock-threshold');
@@ -275,7 +408,7 @@ export function openSettings() {
         { id: 'free-action', title: 'Free Actions', color: 'var(--text-secondary)' }
     ];
 
-    const activeItems = Object.entries(AppState.globalCatalog).map(([key, item]) => ({key, ...item})).filter(i => i.isActive).sort((a, b) => (a.order || 0) - (b.order || 0));
+    const activeItems = Object.entries(AppState.globalCatalog).map(([key, item]) => ({key, ...item})).filter(i => i.isActive).sort((a, b) => num(a.order) - num(b.order));
 
     categories.forEach(cat => {
         const catItems = activeItems.filter(i => i.cat === cat.id);
@@ -306,7 +439,7 @@ export function openSettings() {
                     <div class="admin-row-body">
                         <div style="min-width: 0;">
                             <label class="admin-label">Price (${userCurrency})</label>
-                            <input type="number" class="settings-input i-price" style="padding: 10px 12px; width: 100%; box-sizing: border-box; border-radius: 12px;" value="${escapeHtml(item.price)}">
+                            <input type="number" class="settings-input i-price" style="padding: 10px 12px; width: 100%; box-sizing: border-box; border-radius: 12px;" value="${num(item.price)}">
                         </div>
                         <div style="min-width: 0;">
                             <label class="admin-label">Category</label>
@@ -327,7 +460,7 @@ export function openSettings() {
                         </div>
                         <div style="min-width: 0;">
                             <label class="admin-label">Low-Stock Alert (&lt; Qty)</label>
-                            <input type="number" min="0" step="1" inputmode="numeric" class="settings-input i-low-stock" style="padding: 10px 12px; width: 100%; box-sizing: border-box; border-radius: 12px;" placeholder="Default (${currentGlobalThreshold})" value="${item.lowStockThreshold !== undefined && item.lowStockThreshold !== null ? escapeHtml(item.lowStockThreshold) : ''}">
+                            <input type="number" min="0" step="1" inputmode="numeric" class="settings-input i-low-stock" style="padding: 10px 12px; width: 100%; box-sizing: border-box; border-radius: 12px;" placeholder="Default (${currentGlobalThreshold})" value="${item.lowStockThreshold !== undefined && item.lowStockThreshold !== null ? num(item.lowStockThreshold) : ''}">
                         </div>
                         <div style="grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--border-color);">
                             <input type="checkbox" class="i-manager-only" id="mgr_${safeKey}" ${item.managerOnly ? 'checked' : ''} style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--danger-text);">
@@ -372,7 +505,8 @@ function setupDragAndDrop(row) {
     handle.addEventListener('touchend', () => { if(!draggedEl) return; draggedEl.style.opacity = '1'; draggedEl.style.boxShadow = 'none'; draggedEl = null; });
 }
 
-export function removeRow(btn) { 
+export function removeRow(btn) {
+    if (!guardRealRole()) return;
     showAppAlert("Delete Item", "Are you sure you want to delete this menu button?", true, () => {
         const row = btn.closest('.admin-row');
         if (row) {
@@ -384,6 +518,7 @@ export function removeRow(btn) {
 }
 
 export function addNewItem() {
+    if (!guardRealRole()) return;
     const nameInput = document.getElementById('new-item-name');
     const priceInput = document.getElementById('new-item-price');
     const lowStockInput = document.getElementById('new-item-low-stock');
@@ -392,12 +527,12 @@ export function addNewItem() {
     clearInputError(lowStockInput);
 
     const nameVal = nameInput ? nameInput.value.trim() : '';
-    const priceVal = parseFloat(priceInput ? priceInput.value : '');
+    const priceVal = priceInput && priceInput.value !== '' ? roundMoney(priceInput.value) : NaN;
     const catVal = document.getElementById('new-item-category').value;
     const trackVal = document.getElementById('new-item-track').value;
     const lowStockVal = parseOptionalItemThreshold(lowStockInput ? lowStockInput.value : '');
 
-    if (!nameVal || isNaN(priceVal) || priceVal < 0) {
+    if (!nameVal || isNaN(priceVal) || priceVal < 0 || priceVal > 1000000) {
         if (!nameVal) markInputError(nameInput);
         if (isNaN(priceVal) || priceVal < 0) markInputError(priceInput);
         showAppAlert("Error", "Please enter a valid name and non-negative price.");
@@ -428,6 +563,7 @@ export function addNewItem() {
 
 export async function saveSettings() {
     if (!AppState.currentUser) return;
+    if (!guardRealRole()) return;
 
     const thresholdInput = document.getElementById('admin-low-stock-threshold');
     clearInputError(thresholdInput);
@@ -458,19 +594,27 @@ export async function saveSettings() {
     try {
         const agentsCountInput = document.getElementById('admin-transfer-agents-count');
         if (agentsCountInput) {
-            AppState.globalTransferAgentsCount = parseInt(agentsCountInput.value, 10) || 6;
+            AppState.globalTransferAgentsCount = Math.min(50, Math.max(1, parseInt(agentsCountInput.value, 10) || 6));
         }
         AppState.globalLowStockThreshold = nextGlobalThreshold;
 
-        if (['admin', 'owner'].includes(AppState.currentUserRole)) {
-            await setDoc(doc(db, 'global', 'settings'), {
-                catalog: AppState.globalCatalog,
-                inventoryGroups: AppState.globalInventoryGroups,
-                transferAgentsCount: AppState.globalTransferAgentsCount,
-                lowStockThreshold: AppState.globalLowStockThreshold
-            }, { merge: true });
-            ReadCache.invalidate('global_settings');
-        }
+        await setDoc(doc(db, 'global', 'settings'), {
+            catalog: AppState.globalCatalog,
+            inventoryGroups: AppState.globalInventoryGroups,
+            transferAgentsCount: AppState.globalTransferAgentsCount,
+            lowStockThreshold: AppState.globalLowStockThreshold,
+            lastModifiedByUid: realActor().uid,
+            lastModifiedByName: realActor().name,
+            updatedAt: serverTimestamp()
+        }, { merge: true });
+        ReadCache.invalidate('global_settings');
+        await writeAuditLog('catalog_settings_update', {
+            itemCount: Object.keys(AppState.globalCatalog || {}).length,
+            activeItemCount: Object.values(AppState.globalCatalog || {}).filter(i => i && i.isActive).length,
+            inventoryGroups: [...(AppState.globalInventoryGroups || [])],
+            transferAgentsCount: AppState.globalTransferAgentsCount,
+            lowStockThreshold: AppState.globalLowStockThreshold
+        });
         localStorage.setItem('amolnama_cache_global', JSON.stringify({
             catalog: AppState.globalCatalog,
             inventoryGroups: AppState.globalInventoryGroups,
@@ -607,13 +751,26 @@ export function renderUsersList(usersOverride = null) {
         const currentNick = u.nickname || '';
         const currentRole = u.role || 'user';
         const canPerformCashActions = Boolean(u.canPerformCashActions);
+        const isPending = u.approved === false && u.disabled !== true;
+        const isDisabled = u.disabled === true;
+        const isApproved = isApprovedUser(u);
+        const avatarUrl = safeImageUrl(typeof u.photoURL === 'string' ? u.photoURL : '', DEFAULT_AVATAR_SVG);
+        const telHref = u.linkedPhone ? sanitizePhoneForTel(u.linkedPhone) : '';
+        const approvalBadgeHTML = isDisabled
+            ? '<span style="font-size:0.7rem;font-weight:800;padding:3px 8px;border-radius:999px;background:var(--danger-bg);color:var(--danger-text);border:1px solid var(--danger-border);">Disabled</span>'
+            : isPending
+                ? '<span style="font-size:0.7rem;font-weight:800;padding:3px 8px;border-radius:999px;background:var(--warning-bg);color:var(--warning-text);border:1px solid var(--warning-border);">Pending Approval</span>'
+                : '';
+        const approveActionHTML = !isApproved
+            ? `<button type="button" class="user-impersonate-btn" onclick="approveUser('${safeUidJs}', this)">Approve</button>`
+            : '';
 
         let impersonateActionHTML = '';
         if (AppState.isImpersonating && uid === activeUid) {
             impersonateActionHTML = `<span class="user-active-indicator">Active Now</span>`;
         } else if (AppState.isImpersonating && uid === realUid) {
             impersonateActionHTML = `<button type="button" class="user-impersonate-btn is-return" onclick="Amolnama.exitImpersonation()">Return to Admin</button>`;
-        } else if (canStartImpersonation({ realUserRole: effectiveAdminRole, realUid, targetUid: uid })) {
+        } else if (isApproved && canStartImpersonation({ realUserRole: effectiveAdminRole, realUid, targetUid: uid })) {
             impersonateActionHTML = `<button type="button" class="user-impersonate-btn" onclick="Amolnama.impersonateUser('${safeUidJs}')">Log In As</button>`;
         }
 
@@ -623,15 +780,17 @@ export function renderUsersList(usersOverride = null) {
                 <option value="manager" ${currentRole === 'manager' ? 'selected' : ''}>Floor Manager (Observer)</option>
                 <option value="center_manager" ${currentRole === 'center_manager' ? 'selected' : ''}>Center Manager</option>
                 <option value="admin" ${currentRole === 'admin' ? 'selected' : ''}>Center Admin</option>
-                <option value="owner" ${currentRole === 'owner' ? 'selected' : ''}>System Owner (Observer)</option>
+                <option value="owner" ${currentRole === 'owner' ? 'selected' : ''} ${effectiveAdminRole !== 'owner' && currentRole !== 'owner' ? 'disabled' : ''}>System Owner (Observer)</option>
             </select>
         `;
 
         html += `
-            <div id="user_card_${safeUidAttr}" class="user-mgmt-card" data-init-nick="${escapeHtml(currentNick)}" data-init-role="${escapeHtml(currentRole)}" data-init-cash="${canPerformCashActions ? '1' : '0'}">
+            <div id="user_card_${safeUidAttr}" class="user-mgmt-card" data-init-nick="${escapeHtml(currentNick)}" data-init-role="${escapeHtml(currentRole)}" data-init-cash="${canPerformCashActions ? '1' : '0'}" data-init-approved="${isApproved ? '1' : '0'}" data-init-disabled="${isDisabled ? '1' : '0'}">
                 <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
-                    <div style="font-size: 0.9rem; font-weight: 800; color: var(--info-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1;">${escapeHtml(userIdentifier)}</div>
+                    <img src="${escapeHtml(avatarUrl)}" alt="" style="width:34px;height:34px;border-radius:50%;object-fit:cover;flex-shrink:0;">
+                    <div style="font-size: 0.9rem; font-weight: 800; color: var(--info-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1;">${escapeHtml(userIdentifier)}${telHref ? ` <a href="tel:${escapeHtml(telHref)}" style="font-size:0.78rem;font-weight:700;">${escapeHtml(u.linkedPhone)}</a>` : ''}</div>
                     <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                        ${approvalBadgeHTML}
                         <span class="user-dirty-badge">Unsaved</span>
                         <span class="tabular-nums" style="font-size: 0.72rem; color: var(--text-secondary); font-weight: 700;">UID: ${escapeHtml(uid.substring(0, 6))}</span>
                     </div>
@@ -655,7 +814,16 @@ export function renderUsersList(usersOverride = null) {
                         <input type="checkbox" id="cash_perm_${safeUidAttr}" ${canPerformCashActions ? 'checked' : ''} style="width: 18px; height: 18px; accent-color: var(--success-text); cursor: pointer;">
                     </label>
                 </div>
+                <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;">
+                    <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.82rem;font-weight:700;cursor:pointer;">
+                        <input type="checkbox" id="approved_${safeUidAttr}" ${u.approved !== false ? 'checked' : ''} style="width:18px;height:18px;accent-color:var(--success-text);cursor:pointer;"> Approved
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.82rem;font-weight:700;color:var(--danger-text);cursor:pointer;">
+                        <input type="checkbox" id="disabled_${safeUidAttr}" ${isDisabled ? 'checked' : ''} style="width:18px;height:18px;accent-color:var(--danger-text);cursor:pointer;"> Disabled
+                    </label>
+                </div>
                 <div class="user-card-actions">
+                    ${approveActionHTML}
                     ${impersonateActionHTML}
                     <button type="button" class="user-save-btn" onclick="saveUserConfig('${safeUidJs}', 'nick_${safeUidJs}', 'role_${safeUidJs}', this)">Save User</button>
                 </div>
@@ -672,16 +840,21 @@ export function renderUsersList(usersOverride = null) {
         const nickEl = document.getElementById(`nick_${uid}`);
         const roleEl = document.getElementById(`role_${uid}`);
         const permEl = document.getElementById(`cash_perm_${uid}`);
+        const approvedEl = document.getElementById(`approved_${uid}`);
+        const disabledEl = document.getElementById(`disabled_${uid}`);
         if (!card) return;
 
         const updateDirty = () => {
             const curNick = (nickEl?.value || '').trim();
             const curRole = roleEl?.value || 'user';
             const curCash = Boolean(permEl?.checked && curRole === 'manager');
+            const curApproved = Boolean(approvedEl?.checked) && !disabledEl?.checked;
             const isDirty = (
                 curNick !== (card.getAttribute('data-init-nick') || '') ||
                 curRole !== (card.getAttribute('data-init-role') || 'user') ||
-                (curCash ? '1' : '0') !== (card.getAttribute('data-init-cash') || '0')
+                (curCash ? '1' : '0') !== (card.getAttribute('data-init-cash') || '0') ||
+                (curApproved ? '1' : '0') !== (card.getAttribute('data-init-approved') || '1') ||
+                (disabledEl?.checked ? '1' : '0') !== (card.getAttribute('data-init-disabled') || '0')
             );
             card.classList.toggle('is-dirty', isDirty);
         };
@@ -689,6 +862,8 @@ export function renderUsersList(usersOverride = null) {
         nickEl?.addEventListener('input', updateDirty);
         roleEl?.addEventListener('change', updateDirty);
         permEl?.addEventListener('change', updateDirty);
+        approvedEl?.addEventListener('change', updateDirty);
+        disabledEl?.addEventListener('change', updateDirty);
     });
 
     if (typeof window.initCustomDropdowns === 'function') window.initCustomDropdowns();
@@ -696,11 +871,7 @@ export function renderUsersList(usersOverride = null) {
 }
 
 export async function openNicknameManager() {
-  const effectiveAdminRole = AppState.realUser ? AppState.realUserRole : AppState.currentUserRole;
-  if (effectiveAdminRole !== 'admin') { 
-    showAppAlert("Access Denied", "Only Center Admins can manage users and roles."); 
-    return; 
-  }
+  if (!guardRealRole(['admin', 'owner'], 'Only Center Admins and the System Owner can manage users and roles.')) return;
   const searchInput = document.getElementById('users-search');
   if (searchInput) searchInput.value = '';
   const clearBtn = document.getElementById('users-search-clear');
@@ -735,25 +906,73 @@ export async function openNicknameManager() {
 }
 
 export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = null) {
-    const effectiveAdminRole = AppState.realUser ? AppState.realUserRole : AppState.currentUserRole;
-    if (effectiveAdminRole !== 'admin') {
-        showAppAlert("Access Denied", "Only Center Admins can manage users and roles.");
-        return;
-    }
+    if (!guardRealRole(['admin', 'owner'], 'Only Center Admins and the System Owner can manage users and roles.')) return;
     const nickEl = document.getElementById(nickInputId);
     const roleEl = document.getElementById(roleSelectId);
-    const newNick = nickEl ? nickEl.value.trim() : '';
+    const newNick = nickEl ? nickEl.value.trim().slice(0, 60) : '';
     const newRole = roleEl ? roleEl.value : 'user';
     const permCheckbox = document.getElementById('cash_perm_' + uid);
     const canPerformCashActions = Boolean(permCheckbox && permCheckbox.checked && newRole === 'manager');
+    const approvedCheckbox = document.getElementById('approved_' + uid);
+    const disabledCheckbox = document.getElementById('disabled_' + uid);
+    const cachedTarget = cachedUsersForManagement.find(u => u.id === uid) || null;
+    // Absent checkboxes (older cached DOM) preserve the current state;
+    // grandfathered docs (no approved field) count as approved.
+    const newDisabled = disabledCheckbox ? Boolean(disabledCheckbox.checked) : cachedTarget?.disabled === true;
+    const newApproved = approvedCheckbox ? Boolean(approvedCheckbox.checked) && !newDisabled
+        : isApprovedUser(cachedTarget || {});
 
     setButtonLoading(btnEl, true, 'Saving...');
 
     try {
-        await updateDoc(doc(db, 'users', uid), { 
-            nickname: newNick, 
+        // Resolve the target's CURRENT role/approval for hierarchy checks;
+        // prefer a fresh read, fall back to the loaded list.
+        let targetCurrent = cachedTarget;
+        try {
+            const targetSnap = await getDoc(doc(db, 'users', uid));
+            if (targetSnap.exists()) targetCurrent = { id: uid, ...targetSnap.data() };
+        } catch (_) { /* offline: cached list is the best available */ }
+        const actor = realActor();
+        const verdict = validateUserConfigChange({
+            actorUid: actor.uid,
+            actorRole: getRealRole(AppState),
+            targetUid: uid,
+            targetCurrentRole: targetCurrent?.role || 'user',
+            newRole,
+            users: cachedUsersForManagement,
+            newApproved,
+            newDisabled,
+            targetCurrentlyApproved: isApprovedUser(targetCurrent || {})
+        });
+        if (!verdict.ok) {
+            showAppAlert('Not Allowed', verdict.reason);
+            return;
+        }
+
+        const wasApproved = isApprovedUser(targetCurrent || {});
+        const update = {
+            nickname: newNick,
             role: newRole,
-            canPerformCashActions: canPerformCashActions
+            canPerformCashActions: canPerformCashActions,
+            approved: newApproved,
+            disabled: newDisabled,
+            updatedByUid: actor.uid,
+            updatedByName: actor.name,
+            updatedAt: serverTimestamp()
+        };
+        if (newApproved && !wasApproved) {
+            update.approvedAt = serverTimestamp();
+            update.approvedByUid = actor.uid;
+            update.approvedByName = actor.name;
+        } else if (!newApproved) {
+            update.approvedAt = null;
+        }
+        await updateDoc(doc(db, 'users', uid), update);
+        await writeAuditLog('user_config_update', {
+            targetUid: uid,
+            targetName: targetCurrent?.nickname || targetCurrent?.displayName || targetCurrent?.email || '',
+            before: { role: targetCurrent?.role || 'user', approved: wasApproved, disabled: targetCurrent?.disabled === true, nickname: targetCurrent?.nickname || '' },
+            after: { role: newRole, approved: newApproved, disabled: newDisabled, nickname: newNick, canPerformCashActions }
         });
         invalidateUserCaches();
         showFlashMessage("User updated successfully!");
@@ -765,7 +984,9 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
                 ...cachedUsersForManagement[cachedIdx],
                 nickname: newNick,
                 role: newRole,
-                canPerformCashActions
+                canPerformCashActions,
+                approved: newApproved,
+                disabled: newDisabled
             };
         }
 
@@ -774,13 +995,21 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
             card.setAttribute('data-init-nick', newNick);
             card.setAttribute('data-init-role', newRole);
             card.setAttribute('data-init-cash', canPerformCashActions ? '1' : '0');
+            card.setAttribute('data-init-approved', newApproved ? '1' : '0');
+            card.setAttribute('data-init-disabled', newDisabled ? '1' : '0');
             card.classList.remove('is-dirty');
         }
         
+        if (uid === AppState.realUser?.uid) {
+            AppState.realUserRole = newRole;
+            AppState.realUserNickname = newNick;
+            AppState.realUserApproved = newApproved;
+        }
         if (uid === AppState.currentUser?.uid) {
             AppState.userNickname = newNick;
             AppState.currentUserRole = newRole;
             AppState.canPerformCashActions = canPerformCashActions;
+            AppState.isApproved = newApproved;
 
             const floorMgrCashBar = document.getElementById('floor-manager-cash-bar');
             if (floorMgrCashBar) {
@@ -807,7 +1036,7 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
 
             const hubAdmin = document.getElementById('hub-admin-section');
             if (hubAdmin) {
-                hubAdmin.style.display = newRole === 'admin' ? 'flex' : 'none';
+                hubAdmin.style.display = ['admin', 'owner'].includes(newRole) ? 'flex' : 'none';
             }
         }
         
@@ -826,11 +1055,59 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
     }
 }
 
-export async function saveAdminNickname(uid, inputId) {
-    // Keep legacy helper for compatibility, delegates to config
-    const newNick = document.getElementById(inputId).value.trim();
+/**
+ * One-tap approval for pending/disabled accounts (P0-1). Exported for
+ * main.js to bind into window.Amolnama; also attached to window directly
+ * below so the button works even before that binding lands.
+ */
+export async function approveUser(uid, btnEl = null) {
+    if (!guardRealRole(['admin', 'owner'], 'Only Center Admins and the System Owner can approve users.')) return false;
+    const targetUid = String(uid || '').trim();
+    if (!targetUid) return false;
+    setButtonLoading(btnEl, true, 'Approving...');
     try {
-        await updateDoc(doc(db, 'users', uid), { nickname: newNick });
+        const actor = realActor();
+        await updateDoc(doc(db, 'users', targetUid), {
+            approved: true,
+            approvedAt: serverTimestamp(),
+            approvedByUid: actor.uid,
+            approvedByName: actor.name,
+            disabled: false,
+            updatedByUid: actor.uid,
+            updatedByName: actor.name,
+            updatedAt: serverTimestamp()
+        });
+        invalidateUserCaches();
+        await writeAuditLog('user_approved', { targetUid });
+        const cachedIdx = cachedUsersForManagement.findIndex(u => u.id === targetUid);
+        if (cachedIdx > -1) {
+            cachedUsersForManagement[cachedIdx] = { ...cachedUsersForManagement[cachedIdx], approved: true, disabled: false };
+        }
+        showFlashMessage('User approved! They can now use the app.');
+        renderUsersList();
+        renderUserManagementAdmin();
+        return true;
+    } catch (e) {
+        console.error('Approve user failed:', e?.code || e);
+        showAppAlert('Error', 'Could not approve this user. Please try again.');
+        return false;
+    } finally {
+        setButtonLoading(btnEl, false);
+    }
+}
+
+if (typeof window !== 'undefined') {
+    window.approveUser = approveUser;
+    if (window.Amolnama) window.Amolnama.approveUser = approveUser;
+}
+
+export async function saveAdminNickname(uid, inputId) {
+    if (!guardRealRole(['admin', 'owner'], 'Only Center Admins and the System Owner can manage users and roles.')) return;
+    // Keep legacy helper for compatibility, delegates to config
+    const newNick = document.getElementById(inputId).value.trim().slice(0, 60);
+    try {
+        await updateDoc(doc(db, 'users', uid), { nickname: newNick, updatedByUid: realActor().uid, updatedAt: serverTimestamp() });
+        await writeAuditLog('user_nickname_update', { targetUid: uid, nickname: newNick });
         showFlashMessage("Nickname saved!");
         
         if (uid === AppState.currentUser.uid) {
@@ -839,7 +1116,7 @@ export async function saveAdminNickname(uid, inputId) {
             if (rName) rName.innerText = AppState.userNickname || AppState.userDisplayName;
         }
         if (AppState.currentDeskId && window.renderDeskDashboard) window.renderDeskDashboard(AppState.currentDeskId);
-        if (document.getElementById('tab-floor').classList.contains('active') && window.renderLiveFloorTab) window.renderLiveFloorTab();
+        if (document.getElementById('tab-floor')?.classList.contains('active') && window.renderLiveFloorTab) window.renderLiveFloorTab();
         renderUserManagementAdmin();
     } catch(e) { showAppAlert("Error", "Error saving nickname."); }
 }
@@ -847,6 +1124,7 @@ export async function saveAdminNickname(uid, inputId) {
 export async function renderUserManagementAdmin() {
     const container = document.getElementById('admin-user-management-list');
     if (!container) return;
+    if (!requireRealRole(AppState, ['admin', 'owner'])) { container.innerHTML = ''; return; }
     container.innerHTML = '<div class="spinner" style="width: 24px; height: 24px; border-width: 3px; margin: 0 auto; border-top-color: var(--warning-text);"></div>';
 
     const agentSelect = document.getElementById('admin-delete-data-agent');
@@ -865,7 +1143,9 @@ export async function renderUserManagementAdmin() {
             return nameA.localeCompare(nameB);
         });
 
-        let html = ''; 
+        cachedUsersForManagement = users;
+        let html = '';
+        let pendingHtml = '';
         let activeCount = 0;
         let agentSelectHTML = '<option value="">-- Select Agent --</option>';
 
@@ -876,9 +1156,22 @@ export async function renderUserManagementAdmin() {
             
             agentSelectHTML += `<option value="${escapeHtml(uid)}">${escapeHtml(displayName)} (${escapeHtml(formattedContact)})</option>`;
 
+            if (!isApprovedUser(u)) {
+                const badge = u.disabled === true ? 'Disabled' : 'Pending Approval';
+                pendingHtml += `
+                    <div style="background: var(--warning-bg); border: 1px solid var(--warning-border); padding: 12px 14px; border-radius: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                        <div style="min-width: 0; flex: 1;">
+                            <strong style="color: var(--text-primary); font-size: 0.95rem; font-weight: 800; display: block; overflow-wrap: anywhere;">${escapeHtml(displayName)}</strong>
+                            <div style="font-size: 0.8rem; color: var(--warning-text); font-weight: 700; overflow-wrap: anywhere;">${badge} · ${escapeHtml(formattedContact)}</div>
+                        </div>
+                        <button type="button" class="btn-outline" style="padding: 6px 14px; font-size: 0.8rem; height: 34px; border-color: var(--success-border); color: var(--success-text); border-radius: 10px; font-weight: 800;" onclick="approveUser('${escapeJsSingleQuote(uid)}', this)">Approve</button>
+                    </div>
+                `;
+            }
+
             if (u.assignedDeskId) {
                 activeCount++;
-                const deskName = u.assignedDeskId.replace('_', ' ').toUpperCase();
+                const deskName = String(u.assignedDeskId).replace('_', ' ').toUpperCase();
 
                 html += `
                     <div style="background: var(--surface-color); border: 1px solid var(--border-color); padding: 12px 14px; border-radius: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; box-shadow: 0 1px 4px rgba(0,0,0,0.02);">
@@ -902,21 +1195,31 @@ export async function renderUserManagementAdmin() {
             refreshCustomDropdowns(agentSelect);
         }
 
-        container.innerHTML = activeCount > 0 ? html : `
+        container.innerHTML = pendingHtml + (activeCount > 0 ? html : `
             <div class="empty-state" style="padding: 24px 12px; opacity: 0.8;">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 44px; height: 44px; margin-bottom: 8px; color: var(--text-secondary);"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
                 <p style="font-size: 0.95rem; font-weight: 700; color: var(--text-secondary);">No agents currently locked to a desk</p>
             </div>
-        `;
+        `);
     } catch (e) { container.innerHTML = '<p style="color: var(--danger-text); font-size: 0.85rem; font-weight: 600; text-align: center; padding: 20px;">Offline: Cannot fetch active floor locks.</p>'; }
 }
 
+function targetRoleFromCache(uid) {
+    return cachedUsersForManagement.find(u => u.id === uid)?.role || 'user';
+}
+
 export function kickAgent(uid) {
-    if (AppState.currentUserRole !== 'admin') { showAppAlert("Access Denied", "Admin clearance required."); return; }
+    if (!guardRealRole()) return;
+    if (uid === realActor().uid) { showAppAlert("Not Allowed", "You cannot kick yourself. Use Release Desk instead."); return; }
+    if (targetRoleFromCache(uid) === 'owner' && getRealRole(AppState) !== 'owner') {
+        showAppAlert("Not Allowed", "Only the System Owner can kick a System Owner."); return;
+    }
     showAppAlert("Kick Agent", "Kick this agent from their desk? Their sales data will remain intact.", true, async () => {
+        if (!guardRealRole()) return;
         try {
-            await setDoc(doc(db, 'users', uid), { assignedDeskId: null, assignedDate: null }, { merge: true });
+            await setDoc(doc(db, 'users', uid), { assignedDeskId: null, assignedDate: null, lastModifiedByUid: realActor().uid, updatedAt: serverTimestamp() }, { merge: true });
             invalidateDeskCaches();
+            await writeAuditLog('agent_kicked', { targetUid: uid });
             showFlashMessage("Agent Kicked Successfully!");
             renderUserManagementAdmin();
         } catch(e) { showAppAlert("Error", "Error kicking agent."); }
@@ -924,14 +1227,20 @@ export function kickAgent(uid) {
 }
 
 export function nukeAgent(uid, agentName) {
-    if (AppState.currentUserRole !== 'admin') { showAppAlert("Access Denied", "Admin clearance required."); return; }
+    if (!guardRealRole()) return;
+    if (uid === realActor().uid) { showAppAlert("Not Allowed", "You cannot nuke your own account's data."); return; }
+    if (['admin', 'owner'].includes(targetRoleFromCache(uid)) && getRealRole(AppState) !== 'owner') {
+        showAppAlert("Not Allowed", "Only the System Owner can nuke an admin or owner account's data."); return;
+    }
     showAppAlert("Burn Notice", `WARNING: You are about to kick ${agentName} AND permanently delete EVERY transaction they made today. Proceed?`, true, async () => {
+        if (!guardRealRole()) return;
         try {
-            await setDoc(doc(db, 'users', uid), { assignedDeskId: null, assignedDate: null }, { merge: true });
+            await setDoc(doc(db, 'users', uid), { assignedDeskId: null, assignedDate: null, lastModifiedByUid: realActor().uid, updatedAt: serverTimestamp() }, { merge: true });
             const targetDateStr = getStrictDate();
             const txSnap = await getDocs(query(collection(db, 'transactions'), where('agentId', '==', uid), where('dateStr', '==', targetDateStr)));
-            await Promise.all(txSnap.docs.map(t => deleteDoc(doc(db, 'transactions', t.id))));
+            const deleted = await deleteTxDocsWithTombstones(txSnap.docs, 'nuke_agent_today');
             invalidateDeskCaches();
+            await writeAuditLog('agent_nuked', { targetUid: uid, targetName: String(agentName || ''), dateStr: targetDateStr, deletedCount: deleted });
             showFlashMessage(`Agent Nixed & Data Erased!`);
             renderUserManagementAdmin();
         } catch(e) { showAppAlert("Error", "Error executing Burn Notice."); }
@@ -939,7 +1248,7 @@ export function nukeAgent(uid, agentName) {
 }
 
 export function deleteAgentDateData() {
-    if (AppState.currentUserRole !== 'admin') { showAppAlert("Access Denied", "Admin clearance required."); return; }
+    if (!guardRealRole()) return;
 
     const agentSelect = document.getElementById('admin-delete-data-agent');
     const dateInput = document.getElementById('admin-delete-data-date');
@@ -981,7 +1290,8 @@ export function deleteAgentDateData() {
                     return;
                 }
 
-                await Promise.all(txSnap.docs.map(t => deleteDoc(doc(db, 'transactions', t.id))));
+                const deleted = await deleteTxDocsWithTombstones(txSnap.docs, 'delete_agent_date_data');
+                await writeAuditLog('agent_date_data_deleted', { targetUid: uid, targetName: agentName, dateStr, deletedCount: deleted });
                 ReadCache.invalidate(`historical_txs:${dateStr}`);
                 showFlashMessage(`Deleted ${txSnap.size} transaction(s) for ${agentName} on ${dateStr}!`);
                 
@@ -1001,54 +1311,61 @@ export function deleteAgentDateData() {
 }
 
 export function resetMyDeskLock() {
+    if (!AppState.currentUser) return;
     showAppAlert("Release Desk", "Release your desk assignment? You will be sent back to the floor map.", true, async () => {
         try {
-            await setDoc(doc(db, 'users', AppState.currentUser.uid), { assignedDeskId: null, assignedDate: null }, { merge: true });
+            await setDoc(doc(db, 'users', AppState.currentUser.uid), { assignedDeskId: null, assignedDate: null, lastModifiedByUid: realActor().uid, updatedAt: serverTimestamp() }, { merge: true });
             window.location.reload();
         } catch(e) { showAppAlert("Error", "Could not release desk lock."); }
     });
 }
 
 export function forceCloseAllDesks() {
-    if (AppState.currentUserRole !== 'admin') { showAppAlert("Access Denied", "Admin clearance required."); return; }
+    if (!guardRealRole()) return;
     showAppAlert("Force Close All", "FORCE CLOSE ALL DESKS? This will instantly log out every agent on the floor.", true, async () => {
+        if (!guardRealRole()) return;
         try {
             const snap = await getDocs(collection(db, 'desks'));
-            await Promise.all(snap.docs.map(d => setDoc(doc(db, 'desks', d.id), { status: 'closed', currentSessionId: null }, { merge: true })));
+            await commitChunked(snap.docs.map(d => batch => batch.set(doc(db, 'desks', d.id), { status: 'closed', currentSessionId: null, updatedByUid: realActor().uid, updatedAt: serverTimestamp() }, { merge: true })));
             const sSnap = await getDocs(query(collection(db, 'sessions'), where('status', '==', 'open')));
-            await Promise.all(sSnap.docs.map(s => updateDoc(doc(db, 'sessions', s.id), { status: 'closed', closedBy: 'Admin Override' })));
+            await commitChunked(sSnap.docs.map(sess => batch => batch.update(doc(db, 'sessions', sess.id), { status: 'closed', closedBy: 'Admin Override', closedByUid: realActor().uid })));
+            await writeAuditLog('force_close_all_desks', { deskCount: snap.size, sessionCount: sSnap.size });
             window.location.reload();
         } catch(e) { showAppAlert("Error", "Could not force close desks."); }
     }, "Force Close");
 }
 
 export function nukeTodaysLedger() {
-    if (AppState.currentUserRole !== 'admin') { showAppAlert("Access Denied", "Admin clearance required."); return; }
+    if (!guardRealRole()) return;
     showAppAlert("Delete Ledger", "PERMANENTLY DELETE TODAY'S LEDGER? This cannot be undone!", true, async () => {
+        if (!guardRealRole()) return;
         try {
             const targetDateStr = getStrictDate();
             const snap = await getDocs(query(collection(db, 'transactions'), where('dateStr', '==', targetDateStr)));
-            await Promise.all(snap.docs.map(t => deleteDoc(doc(db, 'transactions', t.id))));
+            const deleted = await deleteTxDocsWithTombstones(snap.docs, 'nuke_todays_ledger');
+            await writeAuditLog('todays_ledger_nuked', { dateStr: targetDateStr, deletedCount: deleted });
             window.location.reload();
         } catch(e) { showAppAlert("Error", "Could not delete the ledger."); }
     }, "Delete Entire Ledger");
 }
 
 export function fixPastManagerDrops() {
-    if (AppState.currentUserRole !== 'admin') { showAppAlert("Access Denied", "Admin clearance required."); return; }
+    if (!guardRealRole()) return;
     showAppAlert("Fix Drops", "Fix past 0 Tk Manager Drops in the database?", true, async () => {
+        if (!guardRealRole()) return;
         try {
             const q = query(collection(db, 'transactions'), where('type', '==', 'adjustment'));
             const snap = await getDocs(q);
-            let count = 0;
-            
-            for (const docSnap of snap.docs) {
-                let tx = docSnap.data();
-                if (tx.name === 'Physical Cash' && tx.amount === 0 && tx.cashAmt !== 0) {
-                    await updateDoc(doc(db, 'transactions', docSnap.id), { amount: Math.abs(tx.cashAmt), qty: 1 });
-                    count++;
+            const ops = [];
+            snap.docs.forEach(docSnap => {
+                const tx = docSnap.data();
+                if (tx.name === 'Physical Cash' && num(tx.amount) === 0 && num(tx.cashAmt) !== 0) {
+                    ops.push(batch => batch.update(doc(db, 'transactions', docSnap.id), { amount: roundMoney(Math.abs(num(tx.cashAmt))), qty: 1 }));
                 }
-            }
+            });
+            await commitChunked(ops);
+            const count = ops.length;
+            await writeAuditLog('fix_past_manager_drops', { fixedCount: count });
             showAppAlert("Success", `Successfully fixed ${count} past manager drop(s)! Reloading...`, false, () => {
                 window.location.reload();
             }, "Got it");
@@ -1063,12 +1380,14 @@ export function fixPastManagerDrops() {
 // ==========================================
 
 export function openAuditModal() {
+    if (!guardRealRole()) return;
     openModal('modal-audit');
-    document.getElementById('audit-date').value = formatLocalISODate(new Date());
+    document.getElementById('audit-date').value = getBusinessISODate();
     fetchAuditLogs();
 }
 
 export async function fetchAuditLogs() {
+    if (!requireRealRole(AppState, ['admin', 'owner'])) return;
     const dateEl = document.getElementById('audit-date');
     const val = dateEl ? dateEl.value : '';
     if (!val) return;
@@ -1102,7 +1421,7 @@ export async function fetchAuditLogs() {
             if (s.status !== 'closed' && s.status !== 'pending' && s.status !== 'closed_by_system') return;
 
             closedCount++;
-            const varianceNum = Number(s.variance || 0);
+            const varianceNum = roundMoney(s.variance);
             let badgeClass = 'is-balanced';
             let vText = 'Balanced';
             if (varianceNum < 0) {
@@ -1120,14 +1439,14 @@ export async function fetchAuditLogs() {
             cardsHtml += `
                 <div class="admin-form-card" style="padding: 16px; margin-bottom: 0;">
                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom: 12px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
-                        <h4 style="margin:0; color:var(--text-primary); font-size: 1.05rem; font-weight: 800; min-width: 0; overflow-wrap: anywhere;">${escapeHtml((s.deskId || 'Unknown').replace('_',' ').toUpperCase())}</h4>
+                        <h4 style="margin:0; color:var(--text-primary); font-size: 1.05rem; font-weight: 800; min-width: 0; overflow-wrap: anywhere;">${escapeHtml(String(s.deskId || 'Unknown').replace('_',' ').toUpperCase())}</h4>
                         <span style="font-size:0.78rem; color:var(--text-secondary); font-weight: 600; min-width: 0; overflow-wrap: anywhere;">Closed by: ${escapeHtml(s.closedBy || 'Unknown')}</span>
                     </div>
                     <div class="tabular-nums" style="display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 12px;">
-                        <div style="min-width: 0; overflow-wrap: anywhere;">Morning Open: <strong style="color: var(--text-primary);">${s.openingBalances?.cash || 0} Tk</strong></div>
-                        <div style="min-width: 0; overflow-wrap: anywhere;">Mid-Day Drop: <strong style="color: var(--accent-color);">${s.managerDrop || 0} Tk</strong></div>
-                        <div style="min-width: 0; overflow-wrap: anywhere;">Expected Cash: <strong style="color: var(--success-text);">${s.expectedClosing?.cash || 0} Tk</strong></div>
-                        <div style="min-width: 0; overflow-wrap: anywhere;">Actual Count: <strong style="color: var(--text-primary);">${s.actualClosing?.cash || 0} Tk</strong></div>
+                        <div style="min-width: 0; overflow-wrap: anywhere;">Morning Open: <strong style="color: var(--text-primary);">${num(s.openingBalances?.cash)} Tk</strong></div>
+                        <div style="min-width: 0; overflow-wrap: anywhere;">Mid-Day Drop: <strong style="color: var(--accent-color);">${num(s.managerDrop)} Tk</strong></div>
+                        <div style="min-width: 0; overflow-wrap: anywhere;">Expected Cash: <strong style="color: var(--success-text);">${num(s.expectedClosing?.cash)} Tk</strong></div>
+                        <div style="min-width: 0; overflow-wrap: anywhere;">Actual Count: <strong style="color: var(--text-primary);">${num(s.actualClosing?.cash)} Tk</strong></div>
                     </div>
                     <div style="padding-top: 10px; border-top: 1px dashed var(--border-color); display: flex; justify-content: center;">
                         <span class="audit-status-badge ${badgeClass}">${vText}</span>
@@ -1165,7 +1484,7 @@ export async function fetchAuditLogs() {
 }
 
 export async function healTodaysOpeningStock() {
-    if (AppState.currentUserRole !== 'admin') { showAppAlert("Access Denied", "Admin clearance required."); return; }
+    if (!guardRealRole()) return;
     if (!navigator.onLine) { showAppAlert("Offline", "You must be online to heal the database."); return; }
 
     showAppAlert("Sync Today's Stock", "This will securely recalculate today's starting stock from your last open day (e.g., Thursday) WITHOUT deleting any live transactions. Proceed?", true, async () => {
@@ -1222,7 +1541,7 @@ export async function healTodaysOpeningStock() {
                                 if (s.openingBalances?.inventory) {
                                     Object.entries(s.openingBalances.inventory).forEach(([k, v]) => {
                                         let normKey = getNormalizedTrackAs(k);
-                                        if (normKey) trueOpeningInv[normKey] = (trueOpeningInv[normKey] || 0) + (parseInt(v, 10) || 0);
+                                        if (normKey) trueOpeningInv[normKey] = (trueOpeningInv[normKey] || 0) + Math.trunc(num(v));
                                     });
                                 }
                             }
@@ -1248,6 +1567,7 @@ export async function healTodaysOpeningStock() {
                 }
             }
             
+            await writeAuditLog('heal_todays_opening_stock', { dateStr: todayStr, sessionCount: todaysSessionsSnap.size });
             showFlashMessage("Stock Recalculated Successfully!");
             setTimeout(() => window.location.reload(), 1500);
             
@@ -1259,7 +1579,7 @@ export async function healTodaysOpeningStock() {
 }
 
 export async function runLedgerDiagnostic() {
-    if (AppState.currentUserRole !== 'admin') { showAppAlert("Access Denied", "Admin clearance required."); return; }
+    if (!guardRealRole()) return;
     if (!AppState.currentDeskId || AppState.currentDeskId === 'sandbox') {
         showAppAlert("Error", "Please join a live desk first to run its diagnostic.");
         return;
@@ -1282,7 +1602,7 @@ export async function runLedgerDiagnostic() {
             let tStr = (s.openedAt && typeof s.openedAt.toMillis === 'function') ? new Date(s.openedAt.toMillis()).toLocaleTimeString() : 'MISSING_TIMESTAMP';
             log += `> Session: ${d.id}\n`;
             log += `  Status: ${s.status} | Opened: ${tStr}\n`;
-            log += `  Opening Cash: ${s.openingBalances?.cash || 0}\n`;
+            log += `  Opening Cash: ${num(s.openingBalances?.cash)}\n`;
             log += `  Opening Inventory Keys: ${Object.keys(s.openingBalances?.inventory || {}).length}\n`;
             log += `  Raw Inv Data: ${JSON.stringify(s.openingBalances?.inventory || {})}\n\n`;
         });
@@ -1292,12 +1612,12 @@ export async function runLedgerDiagnostic() {
         
         let txs = [];
         txSnap.forEach(d => txs.push({docId: d.id, ...d.data()}));
-        txs.sort((a,b) => a.id - b.id); 
+        txs.sort((a,b) => num(a.id) - num(b.id)); 
 
         log += `Total TX Count: ${txs.length}\n`;
         txs.forEach(t => {
             let delStr = t.isDeleted ? '[DELETED] ' : '';
-            log += `  ${t.time} | ${delStr}${t.type} | ${t.name} (Qty: ${t.qty}) | Amt: ${t.amount}\n`;
+            log += `  ${t.time} | ${delStr}${t.type} | ${t.name} (Qty: ${num(t.qty)}) | Amt: ${num(t.amount)}\n`;
         });
 
         const textArea = document.createElement("textarea");
@@ -1316,7 +1636,7 @@ export async function runLedgerDiagnostic() {
 }
 
 export async function healDeskTransfers() {
-    if (AppState.currentUserRole !== 'admin') { showAppAlert("Access Denied", "Admin clearance required."); return; }
+    if (!guardRealRole()) return;
     if (!navigator.onLine) { showAppAlert("Offline", "You must be online to heal the database."); return; }
 
     showAppAlert("Heal Transfers", "This will search today's transactions and re-align any desk-to-desk transfers that were sent to outdated or ghost sessions. Proceed?", true, async () => {
@@ -1349,7 +1669,7 @@ export async function healDeskTransfers() {
             ));
 
             let fixedCount = 0;
-            const batch = writeBatch(db);
+            const ops = [];
 
             txSnap.docs.forEach(docSnap => {
                 const tx = docSnap.data();
@@ -1363,14 +1683,16 @@ export async function healDeskTransfers() {
                         updates.agentId = activeSession.openedByUid;
                     }
                     if (Object.keys(updates).length > 0) {
-                        batch.update(doc(db, 'transactions', docSnap.id), updates);
+                        const txDocId = docSnap.id;
+                        ops.push(batch => batch.update(doc(db, 'transactions', txDocId), updates));
                         fixedCount++;
                     }
                 }
             });
 
             if (fixedCount > 0) {
-                await batch.commit();
+                await commitChunked(ops);
+                await writeAuditLog('heal_desk_transfers', { dateStr: todayStr, fixedCount });
                 showFlashMessage(`Healed ${fixedCount} transfer(s)!`);
                 setTimeout(() => window.location.reload(), 1500);
             } else {
@@ -1385,7 +1707,7 @@ export async function healDeskTransfers() {
 }
 
 export async function healDuplicateSessions() {
-    if (!['admin', 'owner'].includes(AppState.currentUserRole)) { showAppAlert("Access Denied", "Admin clearance required."); return; }
+    if (!guardRealRole()) return;
     if (!navigator.onLine) { showAppAlert("Offline", "You must be online to heal the database."); return; }
 
     showAppAlert("Heal Sessions & Orphaned Transactions", "This will merge duplicate sessions and re-link any of today's transactions that were stamped with a stale or mismatched session ID back to their desk's active drawer. Proceed?", true, async () => {
@@ -1422,7 +1744,7 @@ export async function healDuplicateSessions() {
             let mergedTxCount = 0;
             let deletedSessionCount = 0;
             const primarySessionByDesk = new Map();
-            const batch = writeBatch(db);
+            const ops = [];
 
             // 2. Pick the canonical primary session per desk & merge any duplicate sessions
             for (const [deskId, sessions] of deskSessionsMap.entries()) {
@@ -1461,19 +1783,22 @@ export async function healDuplicateSessions() {
                                 mergedOpeningBalances.inventory = secData.openingBalances.inventory;
                                 balancesUpdated = true;
                             }
-                            if ((!mergedOpeningBalances.cash || parseFloat(mergedOpeningBalances.cash) === 0) && secData.openingBalances.cash && parseFloat(secData.openingBalances.cash) > 0) {
+                            if ((!mergedOpeningBalances.cash || num(mergedOpeningBalances.cash) === 0) && secData.openingBalances.cash && num(secData.openingBalances.cash) > 0) {
                                 mergedOpeningBalances.cash = secData.openingBalances.cash;
                                 balancesUpdated = true;
                             }
                         }
-                        batch.delete(doc(db, 'sessions', secSnap.id));
+                        const secId = secSnap.id; ops.push(batch => batch.delete(doc(db, 'sessions', secId)));
                         deletedSessionCount++;
                     });
 
                     if (balancesUpdated) {
-                        batch.update(doc(db, 'sessions', primarySession.id), { openingBalances: mergedOpeningBalances });
+                        const primaryId = primarySession.id;
+                        const balancesCopy = mergedOpeningBalances;
+                        ops.push(batch => batch.update(doc(db, 'sessions', primaryId), { openingBalances: balancesCopy }));
                     }
-                    batch.update(doc(db, 'desks', deskId), { currentSessionId: primarySession.id });
+                    const primaryDeskSessionId = primarySession.id;
+                    ops.push(batch => batch.update(doc(db, 'desks', deskId), { currentSessionId: primaryDeskSessionId }));
                 }
             }
 
@@ -1484,7 +1809,8 @@ export async function healDuplicateSessions() {
                 if (!tx.deskId) return;
                 const canonicalSessionId = primarySessionByDesk.get(tx.deskId);
                 if (canonicalSessionId && tx.sessionId !== canonicalSessionId) {
-                    batch.update(doc(db, 'transactions', docSnap.id), { sessionId: canonicalSessionId });
+                    const txDocId = docSnap.id;
+                    ops.push(batch => batch.update(doc(db, 'transactions', txDocId), { sessionId: canonicalSessionId }));
                     mergedTxCount++;
                 }
             });
@@ -1494,7 +1820,8 @@ export async function healDuplicateSessions() {
                 return;
             }
 
-            await batch.commit();
+            await commitChunked(ops);
+            await writeAuditLog('heal_duplicate_sessions', { dateStr: todayStr, mergedTxCount, deletedSessionCount });
             showFlashMessage(`Healed ${mergedTxCount} orphaned tx(s) & ${deletedSessionCount} duplicate session(s)!`);
             setTimeout(() => window.location.reload(), 1500);
 
@@ -1506,6 +1833,7 @@ export async function healDuplicateSessions() {
 }
 
 export async function populateAdminTransferSection() {
+    if (!requireRealRole(AppState, ['admin', 'owner'])) return;
     const srcSelect = document.getElementById('admin-transfer-source');
     const destSelect = document.getElementById('admin-transfer-dest');
     const itemSelect = document.getElementById('admin-transfer-item');
@@ -1545,7 +1873,7 @@ export async function populateAdminTransferSection() {
         for (const docSnap of uniqueDesks.values()) {
             let deskData = docSnap.data();
             let sid = docSnap.id;
-            let displayName = deskData.deskId.replace('_', ' ').toUpperCase();
+            let displayName = String(deskData.deskId || '').replace('_', ' ').toUpperCase();
             
             try {
                 const deskSnap = await getDoc(doc(db, 'desks', deskData.deskId));
@@ -1582,7 +1910,7 @@ export async function getDeskSessionStock(deskId, sessionId, itemName) {
         let stock = 0;
         if (sessionData.openingBalances?.inventory) {
             Object.entries(sessionData.openingBalances.inventory).forEach(([k, v]) => {
-                if (getNormalizedTrackAs(k) === normTarget) stock += v;
+                if (getNormalizedTrackAs(k) === normTarget) stock += num(v);
             });
         }
 
@@ -1611,6 +1939,7 @@ export async function executeAdminDrawerTransfer() {
         showAppAlert("Session Expired", "Please sign in again.");
         return;
     }
+    if (!guardRealRole()) return;
     if (isSaving) return;
 
     const srcSelect = document.getElementById('admin-transfer-source');
@@ -1633,11 +1962,14 @@ export async function executeAdminDrawerTransfer() {
     if (!srcVal) { markInputError(srcSelect); showAppAlert("Error", "Please select source drawer."); return; }
     if (!destVal) { markInputError(destSelect); showAppAlert("Error", "Please select destination drawer."); return; }
     if (srcVal === destVal) { markInputError(destSelect); showAppAlert("Error", "Source and destination drawers cannot be the same."); return; }
-    if (!Number.isFinite(qty) || qty <= 0) { markInputError(qtyInput); showAppAlert("Error", "Please enter a valid quantity."); return; }
-    if (!itemName) { markInputError(itemSelect); showAppAlert("Error", "Please select an item."); return; }
+    if (!Number.isFinite(qty) || qty <= 0 || qty > 10000) { markInputError(qtyInput); showAppAlert("Error", "Please enter a valid quantity (1-10000)."); return; }
+    if (!itemName || !getPhysicalItems().includes(itemName)) { markInputError(itemSelect); showAppAlert("Error", "Please select a valid physical item."); return; }
 
     let [srcDeskId, srcSessionId, srcAgentId] = srcVal.split('|');
     let [destDeskId, destSessionId, destAgentId] = destVal.split('|');
+    if (srcDeskId && destDeskId && srcDeskId === destDeskId) {
+        markInputError(destSelect); showAppAlert("Error", "Source and destination drawers cannot be the same."); return;
+    }
     if (!srcDeskId || !srcSessionId || !destDeskId || !destSessionId) {
         showAppAlert("Error", "Selected source or destination drawer is invalid.");
         return;
@@ -1650,22 +1982,41 @@ export async function executeAdminDrawerTransfer() {
         showFlashMessage("Verifying source stock...");
         let available = await getDeskSessionStock(srcDeskId, srcSessionId, itemName);
         if (available < qty) {
-            showAppAlert("Insufficient Stock", `Source drawer (${srcDeskName}) only has ${available}x ${itemName} available. Transfer aborted.`);
+            showAppAlert("Insufficient Stock", `Source drawer (${srcDeskName}) only has ${num(available)}x ${itemName} available. Transfer aborted.`);
             return;
         }
 
-        let timeStr = new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'});
+        let timeStr = new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit', timeZone: 'Asia/Dhaka'});
         let dateStr = getStrictDate();
-        let transferGroupId = 'tr_' + generateTxId();
+        // Deterministic ids from one clientTxId: a retried/double-submitted
+        // transfer overwrites the same two docs instead of duplicating stock.
+        const clientTxId = generateUuid();
+        let transferGroupId = 'tr_' + clientTxId;
+        const actor = realActor();
+        const auditMeta = {
+            clientTxId,
+            createdByUid: actor.uid,
+            createdByName: actor.name,
+            // Always stamped (not only while impersonating): the tx is
+            // written on behalf of the drawer agents, and rules require
+            // actedByAdminUid == the real admin for such creates.
+            actedByAdminUid: actor.uid,
+            actedByAdminName: actor.name,
+            ...(getImpersonationAuditMeta(AppState) || {})
+        };
 
-        let senderTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${destDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: srcDeskId, sessionId: srcSessionId, agentId: srcAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, transferGroupId: transferGroupId, timestamp: serverTimestamp() };
-        let receiverTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${srcDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: destDeskId, sessionId: destSessionId, agentId: destAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, isRemoteTransfer: true, transferGroupId: transferGroupId, timestamp: serverTimestamp() };
+        let senderTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${destDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: srcDeskId, sessionId: srcSessionId, agentId: srcAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, transferGroupId: transferGroupId, ...auditMeta, timestamp: serverTimestamp() };
+        let receiverTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${srcDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: destDeskId, sessionId: destSessionId, agentId: destAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, isRemoteTransfer: true, transferGroupId: transferGroupId, ...auditMeta, timestamp: serverTimestamp() };
 
         const batch = writeBatch(db);
-        batch.set(doc(collection(db, 'transactions')), senderTx);
-        batch.set(doc(collection(db, 'transactions')), receiverTx);
+        batch.set(doc(db, 'transactions', `tx_${clientTxId}_out`), senderTx);
+        batch.set(doc(db, 'transactions', `tx_${clientTxId}_in`), receiverTx);
 
         await batch.commit();
+        await writeAuditLog('admin_drawer_transfer', {
+            clientTxId, transferGroupId, itemName, qty,
+            srcDeskId, srcSessionId, destDeskId, destSessionId
+        });
         qtyInput.value = '';
         srcSelect.value = '';
         destSelect.value = '';

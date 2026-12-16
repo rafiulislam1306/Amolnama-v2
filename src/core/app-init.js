@@ -1,8 +1,8 @@
 // src/core/app-init.js
-import { doc, getDoc, setDoc, collection, query, where, getDocs } from "firebase/firestore";
+import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from './state.js';
-import { getStrictDate, formatLocalISODate, formatUserIdentifier, safeStorageGetJson, safeStorageSet } from '../utils/helpers.js';
+import { getStrictDate, getBusinessISODate, formatUserIdentifier, safeStorageGetJson, safeStorageSet, isApprovedUser, safeImageUrl, num } from '../utils/helpers.js';
 import { defaultInventoryGroups, defaultCatalog } from './constants.js';
 import { performLazyAutoClose, loadFloorMap, executeHandleDeskSelect } from '../features/desk.js';
 import { fetchTransactionsForDate } from '../features/reports.js';
@@ -13,8 +13,9 @@ import { isSessionForDate } from '../utils/session-guard.js';
 import {
     canStartImpersonation,
     buildImpersonatedUserProfile,
-    readStoredImpersonationUid,
+    readStoredImpersonation,
     clearStoredImpersonationUid,
+    isImpersonationExpired,
     DEFAULT_AVATAR_SVG,
     renderImpersonationBanner
 } from '../utils/impersonation.js';
@@ -26,15 +27,48 @@ export function updateCurrencyUI() {
         if(!el.innerText.includes('Qty')) el.innerText = userCurrency; 
     }); 
 }
+/**
+ * Blocking screen for accounts awaiting admin approval (or disabled).
+ * Built dynamically so no index.html change is needed. The app behind it
+ * never initializes: no recycle listener, catalog, desk, or rollover runs
+ * for an unapproved account (audit P0-1).
+ */
+export function showPendingApprovalScreen(userData = {}) {
+    if (typeof document === 'undefined' || !document.body) return;
+    document.getElementById('splash-screen')?.classList?.remove('active');
+    document.getElementById('modal-desk-select')?.classList?.remove('active');
+    document.getElementById('modal-pending-approval')?.remove?.();
+    const disabled = userData?.disabled === true;
+    const overlay = document.createElement('div');
+    overlay.id = 'modal-pending-approval';
+    overlay.className = 'modal-overlay active';
+    overlay.style.cssText = 'z-index:10001;display:flex;align-items:center;justify-content:center;background:var(--bg-color,#0e1621);';
+    overlay.innerHTML = `
+        <div style="text-align:center;padding:32px 24px;max-width:360px;width:calc(100% - 40px);color:var(--text-primary,#fff);">
+            <h2 style="margin:0 0 10px;font-size:1.35rem;font-weight:800;">${disabled ? 'Account Disabled' : 'Waiting for Approval'}</h2>
+            <p style="margin:0 0 24px;font-size:0.95rem;line-height:1.55;color:var(--text-secondary,#aaa);">
+                ${disabled
+                    ? 'This account has been disabled by the shop admin. Please contact the Center Admin if this is a mistake.'
+                    : 'Your account has been created. A Center Admin needs to approve it before you can use the shop system. Please ask the admin to approve you, then check again.'}
+            </p>
+            <button type="button" data-pending-recheck style="width:100%;padding:14px;border-radius:14px;border:none;background:var(--accent-color,#007bff);color:#fff;font-weight:800;font-size:1rem;cursor:pointer;margin-bottom:12px;">Check Again</button>
+            <button type="button" data-pending-logout style="width:100%;padding:14px;border-radius:14px;border:1px solid var(--border-color,#444);background:transparent;color:var(--text-primary,#fff);font-weight:700;cursor:pointer;">Log Out</button>
+        </div>`;
+    overlay.querySelector('[data-pending-recheck]').addEventListener('click', () => window.location.reload());
+    overlay.querySelector('[data-pending-logout]').addEventListener('click', () => {
+        if (typeof window.logout === 'function') window.logout();
+        else if (window.Amolnama && typeof window.Amolnama.logout === 'function') window.Amolnama.logout();
+    });
+    overlay.addEventListener('click', (e) => e.stopPropagation());
+    document.body.appendChild(overlay);
+}
+
+export function hidePendingApprovalScreen() {
+    document.getElementById('modal-pending-approval')?.remove?.();
+}
+
 export async function initUserData(onComplete) {
-    if(!AppState.currentUser) return;
-    
-    // Start background Recycle SIM listener immediately on login
-    try {
-        initRecycleListener();
-    } catch(recycleErr) {
-        console.warn("Failed to init background recycle listener:", recycleErr);
-    }
+    if(!AppState.currentUser) { if (onComplete) onComplete(); return; }
 
     try {
         const realUser = AppState.realUser || AppState.currentUser;
@@ -44,37 +78,83 @@ export async function initUserData(onComplete) {
         const todayStr = getStrictDate();
 
         let realUserData = {};
+        let realUserDocKnown = false; // true when Firestore (or cache) actually told us the doc state
         try {
             const realDocSnap = await getDoc(realUserDocRef);
             if (realDocSnap.exists()) {
+                realUserDocKnown = true;
                 realUserData = realDocSnap.data();
                 safeStorageSet('amolnama_cache_user_' + realUser.uid, realUserData);
                 AppState.realUserRole = realUserData.role || 'user';
                 AppState.realUserNickname = realUserData.nickname || '';
                 AppState.realUserDisplayName = realDisplayName;
-                if (!AppState.impersonatingUid && !readStoredImpersonationUid()) {
+                // Grandfathering (P0-1): docs without an `approved` field are
+                // existing staff and stay approved. We never write
+                // approved:false onto an existing doc here.
+                if (isApprovedUser(realUserData) && !AppState.impersonatingUid && !readStoredImpersonation()) {
                     // Only update email and name on normal login (avoid writing the role field to prevent security rules rejections)
                     await setDoc(realUserDocRef, { email: realUser.email || null, displayName: realDisplayName }, { merge: true });
                 }
             } else {
+                // Brand-new account: provisioned UNAPPROVED. An admin must
+                // approve it in user management before anything initializes.
+                realUserDocKnown = true;
                 AppState.realUserRole = 'user';
                 AppState.realUserNickname = '';
                 AppState.realUserDisplayName = realDisplayName;
-                // Write role: 'user' on initial profile creation
-                await setDoc(realUserDocRef, { email: realUser.email || null, displayName: realDisplayName, role: 'user', canPerformCashActions: false }, { merge: true });
+                realUserData = { email: realUser.email || null, displayName: realDisplayName, role: 'user', canPerformCashActions: false, approved: false, approvedAt: null };
+                await setDoc(realUserDocRef, { ...realUserData, createdAt: serverTimestamp() }, { merge: true });
+                safeStorageSet('amolnama_cache_user_' + realUser.uid, realUserData);
             }
         } catch (err) {
             console.warn("Offline Mode: Loading user data from cache", err);
             AppState.lastError = "User Init: " + (err.message || String(err));
-            realUserData = safeStorageGetJson('amolnama_cache_user_' + realUser.uid, {});
-            if (!realUserData || typeof realUserData !== 'object') realUserData = {};
+            const cached = safeStorageGetJson('amolnama_cache_user_' + realUser.uid, null);
+            if (cached && typeof cached === 'object' && Object.keys(cached).length > 0) {
+                realUserDocKnown = true;
+                realUserData = cached;
+            } else {
+                // Unknown offline (no cache): let the shell load so an
+                // existing staff member is not locked out by a network
+                // blip. Firestore rules remain the real gate for data.
+                realUserData = {};
+            }
             AppState.realUserRole = realUserData.role || 'user';
             AppState.realUserNickname = realUserData.nickname || '';
             AppState.realUserDisplayName = realDisplayName;
         }
 
-        // Verify whether an authorized Center Admin impersonation session is requested
-        const requestedTargetUid = AppState.impersonatingUid || readStoredImpersonationUid();
+        // --- APPROVAL GATE (P0-1): before recycle listener, catalog,
+        // rollover/auto-close, or desk routing. ---
+        AppState.realUserApproved = !realUserDocKnown || isApprovedUser(realUserData);
+        AppState.isApproved = AppState.realUserApproved;
+        if (!AppState.realUserApproved) {
+            AppState.isImpersonating = false;
+            AppState.impersonatingUid = null;
+            AppState.impersonationStartedAt = null;
+            clearStoredImpersonationUid();
+            AppState.currentUser = realUser;
+            AppState.currentUserRole = AppState.realUserRole;
+            AppState.userDisplayName = AppState.realUserDisplayName;
+            AppState.userNickname = AppState.realUserNickname;
+            showPendingApprovalScreen(realUserData);
+            return; // finally{} still runs onComplete so the splash hides
+        }
+        hidePendingApprovalScreen();
+
+        // Verify whether an authorized Admin/Owner impersonation session is
+        // requested and still inside its 30-minute window (P1-1). Expired
+        // stored records are cleared by readStoredImpersonation().
+        const storedImpersonation = readStoredImpersonation();
+        let requestedTargetUid = AppState.impersonatingUid || storedImpersonation?.uid || null;
+        let impersonationStartedAt = AppState.impersonationStartedAt || storedImpersonation?.startedAt || null;
+        if (requestedTargetUid && isImpersonationExpired(impersonationStartedAt)) {
+            requestedTargetUid = null;
+            impersonationStartedAt = null;
+            AppState.impersonatingUid = null;
+            AppState.impersonationStartedAt = null;
+            clearStoredImpersonationUid();
+        }
         let userData = realUserData;
 
         if (canStartImpersonation({
@@ -97,10 +177,24 @@ export async function initUserData(onComplete) {
                 }
             }
 
-            if (targetUserData) {
+            if (targetUserData && !isApprovedUser(targetUserData)) {
+                // Never act as a pending/disabled account: that would bypass
+                // the approval gate through the admin's session.
+                AppState.isImpersonating = false;
+                AppState.impersonatingUid = null;
+                AppState.impersonationStartedAt = null;
+                clearStoredImpersonationUid();
+                AppState.currentUser = realUser;
+                AppState.userDisplayName = AppState.realUserDisplayName;
+                AppState.userNickname = AppState.realUserNickname;
+                AppState.currentUserRole = AppState.realUserRole;
+                AppState.canPerformCashActions = Boolean(realUserData.canPerformCashActions);
+                showAppAlert("Account Not Approved", "That account is pending approval or disabled, so you cannot act as it. Approve it in user management first.");
+            } else if (targetUserData) {
                 const profile = buildImpersonatedUserProfile(requestedTargetUid, targetUserData);
                 AppState.isImpersonating = true;
                 AppState.impersonatingUid = requestedTargetUid;
+                AppState.impersonationStartedAt = impersonationStartedAt;
                 AppState.currentUser = profile.user;
                 AppState.userDisplayName = profile.displayName;
                 AppState.userNickname = profile.nickname;
@@ -110,6 +204,7 @@ export async function initUserData(onComplete) {
             } else {
                 AppState.isImpersonating = false;
                 AppState.impersonatingUid = null;
+                AppState.impersonationStartedAt = null;
                 clearStoredImpersonationUid();
                 AppState.currentUser = realUser;
                 AppState.userDisplayName = AppState.realUserDisplayName;
@@ -127,6 +222,16 @@ export async function initUserData(onComplete) {
             AppState.userNickname = AppState.realUserNickname;
             AppState.currentUserRole = AppState.realUserRole;
             AppState.canPerformCashActions = Boolean(realUserData.canPerformCashActions);
+        }
+
+        AppState.isApproved = true; // effective user passed the gate above
+
+        // Background Recycle SIM listener starts only for approved users,
+        // after the effective (possibly impersonated) identity is known.
+        try {
+            initRecycleListener();
+        } catch(recycleErr) {
+            console.warn("Failed to init background recycle listener:", recycleErr);
         }
 
         // 2. Fetch global catalog & inventory groups BEFORE auto-close (cached 10m to save reads on account switches)
@@ -151,7 +256,7 @@ export async function initUserData(onComplete) {
                 AppState.globalInventoryGroups = defaultInventoryGroups;
                 AppState.globalTransferAgentsCount = 6;
                 AppState.globalLowStockThreshold = DEFAULT_LOW_STOCK_THRESHOLD;
-                if (['admin', 'owner'].includes(AppState.currentUserRole)) {
+                if (['admin', 'owner'].includes(AppState.realUserRole)) {
                     await setDoc(doc(db, 'global', 'settings'), {
                         catalog: AppState.globalCatalog,
                         inventoryGroups: AppState.globalInventoryGroups,
@@ -192,7 +297,7 @@ export async function initUserData(onComplete) {
         const toggleInput = document.getElementById('admin-report-toggle');
         if (toggleInput && !isCenterReportRole) toggleInput.checked = false;
 
-        const resolvedPhoto = AppState.currentUser.photoURL || DEFAULT_AVATAR_SVG;
+        const resolvedPhoto = safeImageUrl(AppState.currentUser.photoURL, DEFAULT_AVATAR_SVG);
         const rPhoto = document.getElementById('report-user-photo');
         if (rPhoto) rPhoto.src = resolvedPhoto;
         const hPhoto = document.getElementById('header-user-photo');
@@ -229,7 +334,7 @@ export async function initUserData(onComplete) {
         if (typeof window.renderAppUI === 'function') window.renderAppUI();
         
         const datePicker = document.getElementById('report-date-picker');
-        if (datePicker) datePicker.value = formatLocalISODate(new Date());
+        if (datePicker) datePicker.value = getBusinessISODate(); // Asia/Dhaka, agrees with getStrictDate()
         
         // --- ROUTING LOGIC ---
         if (['manager', 'owner'].includes(AppState.currentUserRole)) {
@@ -273,7 +378,7 @@ export async function initUserData(onComplete) {
 
                         safeStorageSet('amolnama_cache_session_' + AppState.currentSessionId, sData);
                         if (sData.openingBalances) {
-                            AppState.currentOpeningCash = parseFloat(sData.openingBalances.cash) || 0;
+                            AppState.currentOpeningCash = num(sData.openingBalances.cash);
                             AppState.currentOpeningInv = sData.openingBalances.inventory || {}; 
                         }
                         document.getElementById('modal-desk-select').classList.remove('active');
@@ -285,7 +390,7 @@ export async function initUserData(onComplete) {
                 } else {
                     AppState.currentDeskId = null;
                     AppState.currentSessionDate = '';
-                    await setDoc(doc(db, 'users', AppState.currentUser.uid), { assignedDeskId: null, assignedDate: null }, { merge: true });
+                    await setDoc(doc(db, 'users', AppState.currentUser.uid), { assignedDeskId: null, assignedDate: null, lastModifiedByUid: realUser.uid, updatedAt: serverTimestamp() }, { merge: true });
                     await loadFloorMap();
                 }
             } catch (err) {
@@ -299,7 +404,7 @@ export async function initUserData(onComplete) {
                     AppState.viewingDeskId = AppState.currentDeskId;
                     document.getElementById('header-title').innerText = `${AppState.currentDeskName}`;
                     if (sData && sData.openingBalances) {
-                        AppState.currentOpeningCash = parseFloat(sData.openingBalances.cash) || 0;
+                        AppState.currentOpeningCash = num(sData.openingBalances.cash);
                         AppState.currentOpeningInv = sData.openingBalances.inventory || {}; 
                     }
                     document.getElementById('modal-desk-select').classList.remove('active');
