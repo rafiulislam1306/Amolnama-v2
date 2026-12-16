@@ -129,7 +129,7 @@ test('canStartImpersonation allows only verified Center Admin targeting another 
     assert.equal(canStartImpersonation({ realUserRole: 'admin', realUid: 'adm_1', targetUid: 'adm_1' }), false);
 
     // Non-admin roles strictly rejected
-    assert.equal(canStartImpersonation({ realUserRole: 'owner', realUid: 'own_1', targetUid: 'usr_2' }), false);
+    assert.equal(canStartImpersonation({ realUserRole: 'owner', realUid: 'own_1', targetUid: 'usr_2' }), true); // owner may impersonate (audit P1-1)
     assert.equal(canStartImpersonation({ realUserRole: 'center_manager', realUid: 'cm_1', targetUid: 'usr_2' }), false);
     assert.equal(canStartImpersonation({ realUserRole: 'manager', realUid: 'mgr_1', targetUid: 'usr_2' }), false);
     assert.equal(canStartImpersonation({ realUserRole: 'user', realUid: 'usr_1', targetUid: 'usr_2' }), false);
@@ -190,7 +190,10 @@ test('getImpersonationAuditMeta returns admin metadata only while impersonating'
     });
     assert.deepEqual(meta, {
         actedByAdminUid: 'adm_1',
-        actedByAdminName: 'Chief'
+        actedByAdminName: 'Chief',
+        realUid: 'adm_1',
+        realName: 'Chief',
+        impersonationStartedAt: null
     });
 });
 
@@ -198,7 +201,7 @@ test('sessionStorage impersonation helpers store, read, and clear cleanly', () =
     setupDomGlobals();
     assert.equal(readStoredImpersonationUid(), null);
     writeStoredImpersonationUid('uid_agent_9');
-    assert.equal(sessionStorage.getItem(IMPERSONATION_STORAGE_KEY), 'uid_agent_9');
+    assert.equal(JSON.parse(sessionStorage.getItem(IMPERSONATION_STORAGE_KEY)).uid, 'uid_agent_9'); // expiry-stamped storage (audit P1-1)
     assert.equal(readStoredImpersonationUid(), 'uid_agent_9');
     clearStoredImpersonationUid();
     assert.equal(readStoredImpersonationUid(), null);

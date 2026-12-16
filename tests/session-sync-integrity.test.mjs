@@ -324,7 +324,7 @@ test('Suite: Overnight Session Guard & Center-to-Drawer Reconciliation', async (
 
         // Firestore rules protect canPerformCashActions and agentId immutability
         assert.ok(rulesSrc.includes("'canPerformCashActions'"));
-        assert.ok(rulesSrc.includes("request.resource.data.agentId == resource.data.agentId"));
+        assert.ok(rulesSrc.includes("unchanged(['agentId']) || isAdminOrOwner()")); // agentId immutable except admin heal
     });
 
     await t.test('6. High-volume stress test: buildAvailableStockMap matches getAvailableStock across 1,500 mixed transactions in <50ms', () => {

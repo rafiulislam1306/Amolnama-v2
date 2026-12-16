@@ -1,5 +1,14 @@
 # Amolnama POS (v2) — Comprehensive UI/UX Assessment & Implementation Report
 
+> **⚠️ SUPERSEDED (2026-12-16).** This report assessed only the UI/UX layer
+> and explicitly excluded Firestore rules, schemas, session rollover, and
+> transaction math. A later full audit of the whole codebase found critical
+> security and data-integrity issues outside that scope, and the
+> `upgrade/perfect-audit-fixes` branch implements the fixes. Do not treat
+> this report as a current assessment of app health or safety; see
+> `README.md` for the current security model and rollout procedure. Kept
+> for historical reference.
+
 **Project**: Amolnama-v2 UI/UX Polish & Modernization  
 **Date**: November 2026  
 **Auditor / Implementer**: UI/UX Architecture & Implementation Team  

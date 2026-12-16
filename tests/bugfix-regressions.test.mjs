@@ -110,7 +110,7 @@ test('Suite: Bugfix & Security Regression Verification', async (t) => {
         const swCode = readSrc('public', 'sw.js');
 
         assert.match(postbuildCode, /__BUILD_HASH__/);
-        assert.match(swCode, /Promise\.allSettled/);
+        assert.match(swCode, /Promise\.all\(CORE_ASSETS\.map/);
         assert.match(swCode, /withBase\(['"]\/manifest\.json['"]\)/);
     });
 

@@ -1,5 +1,15 @@
 # Project: Amolnama-v2 UI/UX Polish & Modernization
 
+> **Status: historical / superseded.** This plan covered the UI/UX polish
+> phase only (milestones M1–M5, delivered and assessed in
+> `UI_UX_ASSESSMENT_REPORT.md`). It has been superseded as the governing
+> plan by the full-codebase audit upgrade on branch
+> `upgrade/perfect-audit-fixes`, which covers security (Firestore rules,
+> XSS/CSP), data integrity, CI gates, and cleanup — areas this document
+> explicitly put out of scope. See `README.md` for the current architecture,
+> security model, and rollout/rollback procedure. Kept for reference; do
+> not plan new work from this file.
+
 ## Architecture
 The application is a Vanilla JavaScript POS web application bundled via Vite with CSS tokens defined in `src/style.css` and HTML structure in `index.html`. 
 All changes are strictly bounded to the user interface and user experience layers (styling, visual hierarchy, viewport responsiveness, tactile micro-interactions, form ergonomics, loading feedback, accessibility, and contrast compliance). Backend Firestore schemas, transaction integrity, authentication flows, and business rules remain completely untouched.
@@ -28,11 +38,11 @@ All changes are strictly bounded to the user interface and user experience layer
 ## Milestones
 | # | Name | Scope | Dependencies | Status |
 |---|------|-------|-------------|--------|
-| M1 | Design System & Styling Foundation | CSS tokens, dark mode header fix, `:disabled` styles, ERS CTA differentiation, WCAG contrast | none | PLANNED |
-| M2 | App Shell & Viewport Responsiveness | ERS desktop constraint, floor responsive grid, fullscreen modal bounds, bottom nav manager grid, floor empty state | M1 | PLANNED |
-| M3 | Interactive Controls & Form Ergonomics | Accessible custom dropdowns, sheet drag exclusions, inputmode, Enter-submit, Unicode cleanup, quantity slider | M1 | PLANNED |
-| M4 | Async Feedback & View Polish | Submission loading states, date picker SVG preservation, transaction card chevron affordance | M1, M2, M3 | PLANNED |
-| M5 | Verification & UI/UX Assessment Report | Automated test suite execution, Vite production build, regression check, deliverable report | M1, M2, M3, M4 | PLANNED |
+| M1 | Design System & Styling Foundation | CSS tokens, dark mode header fix, `:disabled` styles, ERS CTA differentiation, WCAG contrast | none | DONE (historical) |
+| M2 | App Shell & Viewport Responsiveness | ERS desktop constraint, floor responsive grid, fullscreen modal bounds, bottom nav manager grid, floor empty state | M1 | DONE (historical) |
+| M3 | Interactive Controls & Form Ergonomics | Accessible custom dropdowns, sheet drag exclusions, inputmode, Enter-submit, Unicode cleanup, quantity slider | M1 | DONE (historical) |
+| M4 | Async Feedback & View Polish | Submission loading states, date picker SVG preservation, transaction card chevron affordance | M1, M2, M3 | DONE (historical) |
+| M5 | Verification & UI/UX Assessment Report | Automated test suite execution, Vite production build, regression check, deliverable report | M1, M2, M3, M4 | DONE (historical) |
 
 ## Interface Contracts
 ### Styling Tokens (`src/style.css`)

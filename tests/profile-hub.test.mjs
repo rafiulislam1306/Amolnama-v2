@@ -117,7 +117,7 @@ const adminJs = fs.readFileSync(path.join(rootDir, 'src', 'features', 'admin.js'
 test('Profile Hub & Sub-Modals Suite', async (t) => {
     await t.test('1. Static HTML/CSS/JS accessibility, border discipline & global exports', () => {
         // Header profile trigger keyboard semantics & broken image fallback
-        assert.match(indexHtml, /class="header-profile-trigger"[^>]*role="button"[^>]*tabindex="0"/);
+        assert.match(indexHtml, /<button type="button" class="header-profile-button"[^>]*aria-label="Open Profile Hub"/); // semantic button (audit P2-16)
         assert.match(indexHtml, /id="header-user-photo"[^>]*referrerpolicy="no-referrer"/);
 
         // Profile Hub menu rows are semantic <button type="button"> elements
@@ -126,7 +126,7 @@ test('Profile Hub & Sub-Modals Suite', async (t) => {
         const hubSection = indexHtml.slice(hubStart, hubEnd);
         assert.doesNotMatch(hubSection, /<div[^>]*class="hub-menu-row"/);
         const buttonRows = hubSection.match(/<button\s+type="button"[^>]*class="hub-menu-row[^"]*"/g) || [];
-        assert.equal(buttonRows.length, 7, 'Profile Hub should render all 7 action/toggle items as semantic buttons');
+        assert.equal(buttonRows.length, 8, 'Profile Hub should render all 8 action/toggle items as semantic buttons (incl. Install App, audit P2-14)');
         assert.match(hubSection, /id="hub-recycle-attention-badge"/);
         assert.match(hubSection, /id="hub-copy-session-btn"/);
         assert.match(hubSection, /id="hub-theme-toggle"/);

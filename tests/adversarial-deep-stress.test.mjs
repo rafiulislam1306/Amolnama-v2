@@ -466,7 +466,7 @@ test('Adversarial Deep Stress Test Suite (Challenger 1 Verification)', async (t)
             const regex = new RegExp(`<input[^>]*id="${id}"[^>]*>`, 'i');
             const match = html.match(regex);
             assert.ok(match, `Numeric element #${id} exists`);
-            assert.match(match[0], /inputmode="numeric"/, `#${id} has inputmode="numeric"`);
+            assert.match(match[0], /inputmode="(numeric|decimal)"/, `#${id} has numeric/decimal inputmode (decimal for money, audit P3-14)`);
         }
     });
 
@@ -493,7 +493,7 @@ test('Adversarial Deep Stress Test Suite (Challenger 1 Verification)', async (t)
         const css = fs.readFileSync(path.resolve('src/style.css'), 'utf-8');
         assert.match(css, /--spring-physics:\s*cubic-bezier/);
         assert.match(css, /--bg-rgb:\s*240,\s*242,\s*245/);
-        assert.match(css, /--accent-rgb:\s*51,\s*144,\s*236/);
+        assert.match(css, /--accent-rgb:\s*11,\s*111,\s*164/);
 
         // WCAG relative luminance helper
         function lum(hex) {
@@ -532,6 +532,10 @@ test('Adversarial Deep Stress Test Suite (Challenger 1 Verification)', async (t)
         assert.ok(transfersJs.includes("type: 'transfer_in'"));
         assert.ok(transactionsJs.includes("type === 'Item'"));
         assert.ok(transactionsJs.includes("type === 'ERS'"));
-        assert.ok(transactionsJs.includes("addDoc(collection(db, 'transactions')"));
+        // Deterministic idempotent writes (audit P1-6): clientTxId + setDoc
+        // at tx_<clientTxId>, never random-id addDoc for transactions.
+        assert.ok(transactionsJs.includes("setDoc(doc(db, 'transactions', docId), tx)"));
+        assert.ok(transactionsJs.includes('clientTxId'));
+        assert.ok(!transactionsJs.includes("addDoc(collection(db, 'transactions')"));
     });
 });

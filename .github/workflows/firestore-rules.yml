@@ -1,0 +1,83 @@
+name: Deploy Firestore & Storage rules (MANUAL ONLY)
+
+# Prepared for the audit-upgrade rollout. This workflow NEVER runs on
+# push/PR: it can only be started by hand from the Actions tab, requires
+# typing DEPLOY to confirm, and targets the `production-rules`
+# environment (configure required reviewers for that environment in
+# repo Settings -> Environments before first use).
+#
+# One-time setup before first manual run:
+#   1. Create a Firebase service account with the
+#      "Firebase Rules Admin" (firebaserules.admin) role, or use an
+#      existing deploy service account.
+#   2. Add its JSON key as the repo/environment secret
+#      FIREBASE_SERVICE_ACCOUNT.
+#      (Legacy alternative: a FIREBASE_TOKEN from `firebase login:ci`;
+#      deprecated by Firebase, prefer the service account.)
+#   3. Verify the project id input below matches .firebaserc.
+#
+# Deploying rules is a production change: review firestore.rules and
+# storage.rules on the exact commit being deployed first, and keep the
+# previous rules version handy for rollback (Firebase console ->
+# Firestore -> Rules -> history).
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type DEPLOY to confirm deploying rules to production'
+        required: true
+        type: string
+      project:
+        description: 'Firebase project id'
+        required: true
+        default: 'amolnama-new'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "firestore-rules"
+  cancel-in-progress: false
+
+jobs:
+  deploy-rules:
+    name: Deploy rules
+    if: inputs.confirm == 'DEPLOY'
+    runs-on: ubuntu-latest
+    environment: production-rules
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - name: Install dependencies (exact lockfile)
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Test
+        run: npm test
+      - name: Authenticate to Firebase
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::error::Secret FIREBASE_SERVICE_ACCOUNT is not set. See the setup notes at the top of this workflow."
+            exit 1
+          fi
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-sa.json"
+          chmod 600 "$RUNNER_TEMP/firebase-sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-sa.json" >> "$GITHUB_ENV"
+      - name: Deploy Firestore + Storage rules
+        run: >-
+          npx --yes firebase-tools@latest deploy
+          --only firestore:rules,storage
+          --project "${{ inputs.project }}"
+          --non-interactive
+      - name: Clean up credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/firebase-sa.json"

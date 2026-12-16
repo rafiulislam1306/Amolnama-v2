@@ -205,7 +205,7 @@ test('Suite: Adversarial UI/UX & Layout Stress Testing', async (t) => {
         // Check that financial-date-label HTML template literal includes the SVG
         assert.match(
             reportsCode,
-            /financialLabel\.innerHTML\s*=\s*`<svg[^>]*>[\s\S]*?<\/svg>\s*\$\{dateLabel\}`/,
+            /financialLabel\.innerHTML\s*=\s*`<svg[^>]*>[\s\S]*?<\/svg>\s*\$\{escapeHtml\(dateLabel\)\}`/,
             'financialLabel.innerHTML must embed the SVG calendar icon alongside ${dateLabel}'
         );
 
@@ -374,7 +374,7 @@ test('Suite: Adversarial UI/UX & Layout Stress Testing', async (t) => {
         // Check tokens in :root
         assert.match(styleCss, /--spring-physics:\s*cubic-bezier\(0\.175,\s*0\.885,\s*0\.32,\s*1\.275\);/, '--spring-physics token must exist in :root');
         assert.match(styleCss, /--bg-rgb:\s*240,\s*242,\s*245;/, '--bg-rgb token must exist in :root');
-        assert.match(styleCss, /--accent-rgb:\s*51,\s*144,\s*236;/, '--accent-rgb token must exist in :root');
+        assert.match(styleCss, /--accent-rgb:\s*11,\s*111,\s*164;/, '--accent-rgb token must exist in :root');
 
         // Check button:disabled styling
         assert.match(styleCss, /button:disabled[^}]*opacity:\s*0\.5\s*!important;/, 'Disabled buttons must have opacity: 0.5 !important');

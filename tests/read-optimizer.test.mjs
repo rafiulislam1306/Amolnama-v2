@@ -201,7 +201,7 @@ test('Static contracts: core modules use ReadCache, active-only recycle stream, 
     // recycle.js
     assert.ok(!recycleSrc.includes("query(collection(db, 'recycle_sims'))"), 'recycle.js must not stream the entire unbounded recycle_sims collection');
     assert.ok(recycleSrc.includes("where('status', 'in', ACTIVE_RECYCLE_STATUSES)"), 'recycle.js must stream only active statuses on login');
-    assert.ok(recycleSrc.includes('limit(100)'), 'recycle.js must cap lazy archive fetches');
+    assert.ok(recycleSrc.includes('limit(101)'), 'recycle.js must cap lazy archive fetches (101 detects truncation, audit P2-11)');
 
     // app-init.js
     assert.ok(appInitSrc.includes("'global_settings'"), 'app-init.js must cache global/settings across switches');
