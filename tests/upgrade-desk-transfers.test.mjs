@@ -56,22 +56,31 @@ test('computeExpectedClosing: opening + tx cash/mfs/inventory, deleted ignored',
     assert.equal(expected.inventory['SIM Kit'], 12);
 });
 
-test('canUserPerformCashActions: open session alone no longer grants cash (P1-4)', () => {
+test('canUserPerformCashActions: pre-upgrade rule — open desk grants cash', () => {
     const reset = () => {
         AppState.currentUserRole = 'user';
         AppState.canPerformCashActions = false;
         AppState.currentSessionId = 'sess_desk_1_16_12_2026';
     };
     reset();
-    assert.equal(transfers.canUserPerformCashActions(), false, 'floor agent with open session');
+    assert.equal(transfers.canUserPerformCashActions(), true, 'floor agent with open session (old rule)');
+    AppState.currentSessionId = null;
+    assert.equal(transfers.canUserPerformCashActions(), false, 'floor agent without desk');
     AppState.canPerformCashActions = true;
-    assert.equal(transfers.canUserPerformCashActions(), true, 'explicit permission');
+    assert.equal(transfers.canUserPerformCashActions(), false, 'permission alone does not grant agent cash (old rule)');
     for (const role of ['manager', 'center_manager', 'admin', 'owner']) {
         reset();
         AppState.currentUserRole = role;
-        assert.equal(transfers.canUserPerformCashActions(), true, `${role} backward compat`);
+        AppState.currentSessionId = null;
+        const expected = role === 'admin';
+        assert.equal(transfers.canUserPerformCashActions(), expected, `${role} without desk (old rule)`);
         assert.equal(transfers.isPrivilegedRole(role), true);
     }
+    reset();
+    AppState.currentUserRole = 'manager';
+    AppState.currentSessionId = null;
+    AppState.canPerformCashActions = true;
+    assert.equal(transfers.canUserPerformCashActions(), true, 'manager with explicit permission');
     assert.equal(transfers.isPrivilegedRole('user'), false);
     reset();
 });

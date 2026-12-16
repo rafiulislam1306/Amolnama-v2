@@ -86,9 +86,9 @@ test('approval gate grandfathers missing approved field, blocks false/disabled',
     assert.equal(isApprovedUser({ disabled: true }), false);
 });
 
-test('impersonation allowed for admin and owner only, never self', () => {
+test('impersonation allowed for Center Admin only, never self (old rule)', () => {
     assert.equal(canStartImpersonation({ realUserRole: 'admin', realUid: 'a1', targetUid: 'u2' }), true);
-    assert.equal(canStartImpersonation({ realUserRole: 'owner', realUid: 'o1', targetUid: 'u2' }), true);
+    assert.equal(canStartImpersonation({ realUserRole: 'owner', realUid: 'o1', targetUid: 'u2' }), false);
     assert.equal(canStartImpersonation({ realUserRole: 'owner', realUid: 'o1', targetUid: 'o1' }), false);
     assert.equal(canStartImpersonation({ realUserRole: 'center_manager', realUid: 'c1', targetUid: 'u2' }), false);
     assert.equal(canStartImpersonation({ realUserRole: 'user', realUid: 'u1', targetUid: 'u2' }), false);
@@ -213,7 +213,7 @@ test('offline queue partition separates own entries from other users', () => {
     assert.deepEqual(partitionOfflineQueue(null, 'me'), { own: [], others: [] });
 });
 
-test('hierarchy: only owner promotes/demotes owner, no self-demotion, last admin protected', () => {
+test('hierarchy (old rule): Center Admin manages all roles incl. owner; owner cannot; self/last-admin safety kept', () => {
     const users = [
         { id: 'adm1', role: 'admin' },
         { id: 'own1', role: 'owner' },
@@ -221,13 +221,13 @@ test('hierarchy: only owner promotes/demotes owner, no self-demotion, last admin
     ];
     const base = { users, newApproved: true, newDisabled: false, targetCurrentlyApproved: true };
 
-    // Admin cannot create an owner
-    assert.equal(validateUserConfigChange({ ...base, actorUid: 'adm1', actorRole: 'admin', targetUid: 'usr1', targetCurrentRole: 'user', newRole: 'owner' }).ok, false);
-    // Owner can
-    assert.equal(validateUserConfigChange({ ...base, actorUid: 'own1', actorRole: 'owner', targetUid: 'usr1', targetCurrentRole: 'user', newRole: 'owner' }).ok, true);
-    // Admin cannot demote/disable the owner
-    assert.equal(validateUserConfigChange({ ...base, actorUid: 'adm1', actorRole: 'admin', targetUid: 'own1', targetCurrentRole: 'owner', newRole: 'user' }).ok, false);
-    assert.equal(validateUserConfigChange({ ...base, actorUid: 'adm1', actorRole: 'admin', targetUid: 'own1', targetCurrentRole: 'owner', newRole: 'owner', newDisabled: true }).ok, false);
+    // Admin can create an owner (pre-upgrade rule)
+    assert.equal(validateUserConfigChange({ ...base, actorUid: 'adm1', actorRole: 'admin', targetUid: 'usr1', targetCurrentRole: 'user', newRole: 'owner' }).ok, true);
+    // Owner cannot manage users at all (observer)
+    assert.equal(validateUserConfigChange({ ...base, actorUid: 'own1', actorRole: 'owner', targetUid: 'usr1', targetCurrentRole: 'user', newRole: 'owner' }).ok, false);
+    // Admin can demote/disable the owner (pre-upgrade rule)
+    assert.equal(validateUserConfigChange({ ...base, actorUid: 'adm1', actorRole: 'admin', targetUid: 'own1', targetCurrentRole: 'owner', newRole: 'user' }).ok, true);
+    assert.equal(validateUserConfigChange({ ...base, actorUid: 'adm1', actorRole: 'admin', targetUid: 'own1', targetCurrentRole: 'owner', newRole: 'owner', newDisabled: true }).ok, true);
     // Self-demotion below admin blocked; self-disable blocked
     assert.equal(validateUserConfigChange({ ...base, actorUid: 'adm1', actorRole: 'admin', targetUid: 'adm1', targetCurrentRole: 'admin', newRole: 'manager' }).ok, false);
     assert.equal(validateUserConfigChange({ ...base, actorUid: 'adm1', actorRole: 'admin', targetUid: 'adm1', targetCurrentRole: 'admin', newRole: 'admin', newDisabled: true }).ok, false);
@@ -236,9 +236,11 @@ test('hierarchy: only owner promotes/demotes owner, no self-demotion, last admin
     // Non-admin actor rejected
     assert.equal(validateUserConfigChange({ ...base, actorUid: 'usr1', actorRole: 'user', targetUid: 'usr1', targetCurrentRole: 'user', newRole: 'admin' }).ok, false);
 
-    // Last approved admin/owner cannot be demoted (owner demoting self when sole privileged)
-    const solo = [{ id: 'own1', role: 'owner' }, { id: 'usr1', role: 'user' }];
-    assert.equal(validateUserConfigChange({ ...base, users: solo, actorUid: 'own1', actorRole: 'owner', targetUid: 'own1', targetCurrentRole: 'owner', newRole: 'admin' }).ok, false); // last owner
+    // Last approved admin/owner cannot be demoted (kept safety)
+    const solo = [{ id: 'adm1', role: 'admin' }, { id: 'usr1', role: 'user' }];
+    assert.equal(validateUserConfigChange({ ...base, users: solo, actorUid: 'adm1', actorRole: 'admin', targetUid: 'adm1', targetCurrentRole: 'admin', newRole: 'owner' }).ok, true); // still privileged
+    const solo2 = [{ id: 'adm1', role: 'admin' }, { id: 'adm2', role: 'admin' }];
+    assert.equal(validateUserConfigChange({ ...base, users: solo2, actorUid: 'adm1', actorRole: 'admin', targetUid: 'adm2', targetCurrentRole: 'admin', newRole: 'user' }).ok, true); // adm1 remains
     const soloAdmin = [{ id: 'adm1', role: 'admin' }, { id: 'adm2', role: 'admin', approved: false }];
     assert.equal(validateUserConfigChange({ ...base, users: soloAdmin, actorUid: 'adm1', actorRole: 'admin', targetUid: 'adm2', targetCurrentRole: 'admin', newRole: 'user', targetCurrentlyApproved: false }).ok, true);
 });

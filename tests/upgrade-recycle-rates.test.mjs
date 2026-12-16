@@ -48,7 +48,7 @@ test('recycle offline queues ONE recycle_sale entry; permission errors roll back
 });
 
 test('recycle guards, archive warning, debounce, Dhaka dates, tel sanitize', () => {
-    assert.match(recycle, /RECYCLE_DELETE_ROLES = \['admin', 'owner', 'manager', 'center_manager'\]/);
+    assert.match(recycle, /RECYCLE_DELETE_ROLES = \['admin', 'owner'\]/); // old rule restored
     assert.match(recycle, /requireApprovedLoggedIn\(\)/);
     assert.match(recycle, /limit\(101\)/);
     assert.match(recycle, /Archive shows latest 100/);

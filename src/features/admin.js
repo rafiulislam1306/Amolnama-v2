@@ -22,7 +22,9 @@ let activeAdminCatalogCategory = 'all';
 // effective/impersonated role: acting as a floor agent must not strip an
 // admin of admin tools, and acting as an admin must never grant them.
 // (Client guards are UX/defense-in-depth; Firestore rules are the barrier.)
-function guardRealRole(roles = ['admin', 'owner'], message = 'Admin clearance required.') {
+// Pre-upgrade rule restored 2026-12-16: admin tools are Center Admin only
+// (System Owner is an observer and does not get admin tools).
+function guardRealRole(roles = ['admin'], message = 'Admin clearance required.') {
     if (requireRealRole(AppState, roles)) return true;
     showAppAlert('Access Denied', message);
     return false;
@@ -112,21 +114,13 @@ async function deleteTxDocsWithTombstones(txDocs, reason) {
  */
 export function validateUserConfigChange({ actorUid, actorRole, targetUid, targetCurrentRole = 'user', newRole = 'user', users = [], newApproved = true, newDisabled = false, targetCurrentlyApproved = true }) {
     const fail = (reason) => ({ ok: false, reason });
-    if (!['admin', 'owner'].includes(actorRole)) return fail('Only Center Admins and the System Owner can manage users and roles.');
+    if (actorRole !== 'admin') return fail('Only Center Admins can manage users and roles.');
     const validRoles = ['user', 'manager', 'center_manager', 'admin', 'owner'];
     if (!validRoles.includes(newRole)) return fail('Invalid role.');
-    // Only the owner creates/promotes another owner.
-    if (newRole === 'owner' && targetCurrentRole !== 'owner' && actorRole !== 'owner') {
-        return fail('Only the System Owner can promote someone to System Owner.');
-    }
-    // Only the owner changes an existing owner's role/approval state.
-    if (targetCurrentRole === 'owner' && actorRole !== 'owner'
-        && (newRole !== 'owner' || newApproved === false || newDisabled === true)) {
-        return fail('Only the System Owner can demote, disable, or unapprove a System Owner.');
-    }
+    // Pre-upgrade rule: a Center Admin may promote to / change System Owner.
     const isSelf = actorUid && targetUid && actorUid === targetUid;
     if (isSelf && !['admin', 'owner'].includes(newRole)) {
-        return fail('You cannot demote yourself below Center Admin. Ask another admin or the owner.');
+        return fail('You cannot demote yourself below Center Admin. Ask another Center Admin.');
     }
     if (isSelf && (newApproved === false || newDisabled === true)) {
         return fail('You cannot disable or unapprove your own account.');
@@ -139,11 +133,6 @@ export function validateUserConfigChange({ actorUid, actorRole, targetUid, targe
         const remaining = list.filter(u => u && u.id !== targetUid
             && countsAsAdmin(u.role || 'user', u.approved, u.disabled === true)).length;
         if (remaining === 0) return fail('This is the last approved admin/owner. Promote someone else first.');
-    }
-    if (targetCurrentRole === 'owner' && newRole !== 'owner' && list.length > 0) {
-        const remainingOwners = list.filter(u => u && u.id !== targetUid && (u.role || 'user') === 'owner'
-            && u.approved !== false && u.disabled !== true).length;
-        if (remainingOwners === 0) return fail('This is the last System Owner. Promote another owner first.');
     }
     return { ok: true, reason: '' };
 }
@@ -781,7 +770,7 @@ export function renderUsersList(usersOverride = null) {
                 <option value="manager" ${currentRole === 'manager' ? 'selected' : ''}>Floor Manager (Observer)</option>
                 <option value="center_manager" ${currentRole === 'center_manager' ? 'selected' : ''}>Center Manager</option>
                 <option value="admin" ${currentRole === 'admin' ? 'selected' : ''}>Center Admin</option>
-                <option value="owner" ${currentRole === 'owner' ? 'selected' : ''} ${effectiveAdminRole !== 'owner' && currentRole !== 'owner' ? 'disabled' : ''}>System Owner (Observer)</option>
+                <option value="owner" ${currentRole === 'owner' ? 'selected' : ''} >System Owner (Observer)</option>
             </select>
         `;
 
@@ -872,7 +861,7 @@ export function renderUsersList(usersOverride = null) {
 }
 
 export async function openNicknameManager() {
-  if (!guardRealRole(['admin', 'owner'], 'Only Center Admins and the System Owner can manage users and roles.')) return;
+  if (!guardRealRole(['admin'], 'Only Center Admins can manage users and roles.')) return;
   const searchInput = document.getElementById('users-search');
   if (searchInput) searchInput.value = '';
   const clearBtn = document.getElementById('users-search-clear');
@@ -907,7 +896,7 @@ export async function openNicknameManager() {
 }
 
 export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = null) {
-    if (!guardRealRole(['admin', 'owner'], 'Only Center Admins and the System Owner can manage users and roles.')) return;
+    if (!guardRealRole(['admin'], 'Only Center Admins can manage users and roles.')) return;
     const nickEl = document.getElementById(nickInputId);
     const roleEl = document.getElementById(roleSelectId);
     const newNick = nickEl ? nickEl.value.trim().slice(0, 60) : '';
@@ -1037,7 +1026,7 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
 
             const hubAdmin = document.getElementById('hub-admin-section');
             if (hubAdmin) {
-                hubAdmin.style.display = ['admin', 'owner'].includes(newRole) ? 'flex' : 'none';
+                hubAdmin.style.display = newRole === 'admin' ? 'flex' : 'none';
             }
         }
         
@@ -1062,7 +1051,7 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
  * below so the button works even before that binding lands.
  */
 export async function approveUser(uid, btnEl = null) {
-    if (!guardRealRole(['admin', 'owner'], 'Only Center Admins and the System Owner can approve users.')) return false;
+    if (!guardRealRole(['admin'], 'Only Center Admins can approve users.')) return false;
     const targetUid = String(uid || '').trim();
     if (!targetUid) return false;
     setButtonLoading(btnEl, true, 'Approving...');
@@ -1103,7 +1092,7 @@ if (typeof window !== 'undefined') {
 }
 
 export async function saveAdminNickname(uid, inputId) {
-    if (!guardRealRole(['admin', 'owner'], 'Only Center Admins and the System Owner can manage users and roles.')) return;
+    if (!guardRealRole(['admin'], 'Only Center Admins can manage users and roles.')) return;
     // Keep legacy helper for compatibility, delegates to config
     const newNick = document.getElementById(inputId).value.trim().slice(0, 60);
     try {
@@ -1125,7 +1114,7 @@ export async function saveAdminNickname(uid, inputId) {
 export async function renderUserManagementAdmin() {
     const container = document.getElementById('admin-user-management-list');
     if (!container) return;
-    if (!requireRealRole(AppState, ['admin', 'owner'])) { container.innerHTML = ''; return; }
+    if (!requireRealRole(AppState, ['admin'])) { container.innerHTML = ''; return; }
     container.innerHTML = '<div class="spinner" style="width: 24px; height: 24px; border-width: 3px; margin: 0 auto; border-top-color: var(--warning-text);"></div>';
 
     const agentSelect = document.getElementById('admin-delete-data-agent');
@@ -1205,16 +1194,9 @@ export async function renderUserManagementAdmin() {
     } catch (e) { container.innerHTML = '<p style="color: var(--danger-text); font-size: 0.85rem; font-weight: 600; text-align: center; padding: 20px;">Offline: Cannot fetch active floor locks.</p>'; }
 }
 
-function targetRoleFromCache(uid) {
-    return cachedUsersForManagement.find(u => u.id === uid)?.role || 'user';
-}
-
 export function kickAgent(uid) {
     if (!guardRealRole()) return;
     if (uid === realActor().uid) { showAppAlert("Not Allowed", "You cannot kick yourself. Use Release Desk instead."); return; }
-    if (targetRoleFromCache(uid) === 'owner' && getRealRole(AppState) !== 'owner') {
-        showAppAlert("Not Allowed", "Only the System Owner can kick a System Owner."); return;
-    }
     showAppAlert("Kick Agent", "Kick this agent from their desk? Their sales data will remain intact.", true, async () => {
         if (!guardRealRole()) return;
         try {
@@ -1230,9 +1212,6 @@ export function kickAgent(uid) {
 export function nukeAgent(uid, agentName) {
     if (!guardRealRole()) return;
     if (uid === realActor().uid) { showAppAlert("Not Allowed", "You cannot nuke your own account's data."); return; }
-    if (['admin', 'owner'].includes(targetRoleFromCache(uid)) && getRealRole(AppState) !== 'owner') {
-        showAppAlert("Not Allowed", "Only the System Owner can nuke an admin or owner account's data."); return;
-    }
     showAppAlert("Burn Notice", `WARNING: You are about to kick ${agentName} AND permanently delete EVERY transaction they made today. Proceed?`, true, async () => {
         if (!guardRealRole()) return;
         try {
@@ -1388,7 +1367,7 @@ export function openAuditModal() {
 }
 
 export async function fetchAuditLogs() {
-    if (!requireRealRole(AppState, ['admin', 'owner'])) return;
+    if (!requireRealRole(AppState, ['admin'])) return;
     const dateEl = document.getElementById('audit-date');
     const val = dateEl ? dateEl.value : '';
     if (!val) return;
@@ -1834,7 +1813,7 @@ export async function healDuplicateSessions() {
 }
 
 export async function populateAdminTransferSection() {
-    if (!requireRealRole(AppState, ['admin', 'owner'])) return;
+    if (!requireRealRole(AppState, ['admin'])) return;
     const srcSelect = document.getElementById('admin-transfer-source');
     const destSelect = document.getElementById('admin-transfer-dest');
     const itemSelect = document.getElementById('admin-transfer-item');

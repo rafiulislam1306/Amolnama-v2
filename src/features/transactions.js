@@ -19,7 +19,6 @@ let isSyncing = false;
 // Central validation caps (audit P2-7).
 export const MAX_TX_AMOUNT = 999999;
 export const MAX_TX_QTY = 10000;
-const HISTORICAL_PRIVILEGED_ROLES = ['admin', 'owner', 'center_manager'];
 
 function queuedByUid() {
     return AppState.realUser?.uid || AppState.currentUser?.uid || null;
@@ -916,36 +915,19 @@ function normalizeDocIdParam(docId) {
     return String(docId);
 }
 
-// --- Historical mutation lock (audit P1-12) ---
+// --- Historical transactions ---
 export function isHistoricalTx(tx) {
     return Boolean(tx && tx.dateStr && tx.dateStr !== getStrictDate());
 }
 
 /**
- * Gate for edit/delete/restore/permanent-delete of a transaction.
- * Today's transactions pass. Historical ones: only admin/owner/center_manager
- * (manager is blocked), and at commit time a non-empty reason is required via
- * window.prompt. With { promptForReason:false } this is a silent pre-check
- * (e.g. before opening the edit modal) that never prompts.
- * Returns { ok:true, historical, reason } or { ok:false, historical }.
+ * Pre-upgrade rule restored 2026-12-16: historical transactions are not
+ * role-locked and need no correction reason (the usual ownership rules in
+ * isTransactionModifiable still apply). Kept as a helper so callers still
+ * stamp/invalidate closing snapshots for historical changes.
  */
-export function checkHistoricalMutation(tx, actionLabel = 'change', { promptForReason = true } = {}) {
-    if (!isHistoricalTx(tx)) return { ok: true, historical: false, reason: null };
-    if (!HISTORICAL_PRIVILEGED_ROLES.includes(AppState.currentUserRole)) {
-        showAppAlert("Action Blocked", `Transactions from ${tx.dateStr} are locked. Only an Admin, Owner, or Center Manager can ${actionLabel} a historical transaction.`);
-        return { ok: false, historical: true };
-    }
-    if (!promptForReason) return { ok: true, historical: true, reason: null };
-    if (typeof window === 'undefined' || typeof window.prompt !== 'function') {
-        showAppAlert("Action Blocked", "A reason is required to change a historical transaction, but no prompt is available.");
-        return { ok: false, historical: true };
-    }
-    const reason = window.prompt(`This transaction is from ${tx.dateStr} (historical). Enter the reason for this ${actionLabel}:`);
-    if (!reason || !String(reason).trim()) {
-        showFlashMessage("Historical change cancelled: reason required.");
-        return { ok: false, historical: true };
-    }
-    return { ok: true, historical: true, reason: String(reason).trim() };
+export function checkHistoricalMutation(tx) {
+    return { ok: true, historical: isHistoricalTx(tx), reason: null };
 }
 
 function deskSnapshotInvalidationOp(batch, deskId) {
@@ -1733,17 +1715,7 @@ export async function restoreTx(docId, localId) {
     const finalDocId = resolvedDocId || tx?.docId || '';
     if (!finalDocId || !tx) return;
 
-    // Ownership + historical lock re-checked at commit time (P1-12).
-    // (Not isTransactionModifiable: restoring a transfer pair is allowed.)
-    const isPrivilegedRestore = ['admin', 'owner', 'manager', 'center_manager'].includes(AppState.currentUserRole);
-    if (!isPrivilegedRestore && tx.transferGroupId) {
-        showAppAlert("Action Blocked", "Transfer pairs can only be restored by a manager or admin. Please ask your manager.");
-        return;
-    }
-    if (!isPrivilegedRestore && tx.agentId && tx.agentId !== AppState.currentUser.uid) {
-        showAppAlert("Action Blocked", "You can only restore transactions that you created.");
-        return;
-    }
+    // Pre-upgrade rule: anyone may restore a trashed transaction.
     if (tx.isOffline) {
         showAppAlert("Action Blocked", "Offline transactions cannot be modified until they are synced to the live database.");
         return;
@@ -1922,13 +1894,8 @@ export async function emptyTrash() {
     const visibleItems = (AppState.trashTransactions || []).filter(t => t && t.docId);
     if (visibleItems.length === 0) return;
     const hasHistorical = visibleItems.some(t => isHistoricalTx(t));
-    if (hasHistorical && !HISTORICAL_PRIVILEGED_ROLES.includes(AppState.currentUserRole)) {
-        showAppAlert("Action Blocked", "Trash contains historical transactions that your role cannot permanently delete.");
-        return;
-    }
     showAppAlert("Empty Trash", `Are you sure you want to permanently delete ${visibleItems.length} visible item${visibleItems.length === 1 ? '' : 's'} in the trash?`, true, async () => {
         if (isSaving) return;
-        // One reason covers the whole historical empty (P1-12).
         let historicalReason = null;
         if (hasHistorical) {
             const check = checkHistoricalMutation(visibleItems.find(t => isHistoricalTx(t)), 'empty trash');

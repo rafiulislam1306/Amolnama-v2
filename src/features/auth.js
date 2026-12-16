@@ -675,9 +675,9 @@ export async function impersonateUser(targetUid) {
     const effectiveAdminRole = AppState.realUser ? AppState.realUserRole : AppState.currentUserRole;
 
     if (!canStartImpersonation({ realUserRole: effectiveAdminRole, realUid, targetUid: cleanTarget })
-        || !requireRealRole(AppState, ['admin', 'owner'])) {
-        if (!['admin', 'owner'].includes(effectiveAdminRole)) {
-            showAppAlert("Access Denied", "Only Center Admins and the System Owner can log in to another user's account.");
+        || !requireRealRole(AppState, ['admin'])) {
+        if (effectiveAdminRole !== 'admin') {
+            showAppAlert("Access Denied", "Only Center Admins can log in to another user's account.");
         }
         return false;
     }
@@ -933,11 +933,11 @@ export function openProfileHub() {
         }
     }
     
-    // Center Admin and System Owner can manage systems (effective role, so
-    // the section stays hidden while acting as a floor agent).
+    // Pre-upgrade rule restored 2026-12-16: only Center Admin manages
+    // systems (effective role, hidden while acting as a floor agent).
     const adminSection = document.getElementById('hub-admin-section');
     if (adminSection) {
-        adminSection.style.display = ['admin', 'owner'].includes(userRole) ? 'flex' : 'none';
+        adminSection.style.display = userRole === 'admin' ? 'flex' : 'none';
     }
 
     // Show attention count badge on Recycle SIM Tracker if arrived/overdue items await action

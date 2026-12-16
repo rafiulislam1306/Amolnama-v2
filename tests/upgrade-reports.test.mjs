@@ -106,7 +106,7 @@ test('mergeTransactionsForDate: offline tx already in snapshot is not double-cou
     assert.equal(transactions.reduce((sum, tx) => sum + tx.amount, 0), 150);
 });
 
-test('trash visibility: privileged see all deleted, agents own only (P2-12)', () => {
+test('trash visibility: everyone sees all deleted (old rule restored)', () => {
     const raw = [
         { docId: 'a', agentId: 'u1', isDeleted: true, dateStr: '16/12/2026' },
         { docId: 'b', agentId: 'u2', isDeleted: true, dateStr: '16/12/2026' },
@@ -118,7 +118,7 @@ test('trash visibility: privileged see all deleted, agents own only (P2-12)', ()
         { clientTxId: 'q3', agentId: 'u1', isDeleted: true, dateStr: '16/12/2026' }
     ];
     const agent = mergeTransactionsForDate(raw, offline, { targetDateStr: '16/12/2026', uid: 'u1', role: 'user' });
-    assert.deepEqual(agent.trashTransactions.map(tx => tx.docId || tx.clientTxId).sort(), ['a', 'q1', 'q3']);
+    assert.deepEqual(agent.trashTransactions.map(tx => tx.docId || tx.clientTxId).sort(), ['a', 'b', 'q1', 'q3']);
     assert.equal(agent.transactions.length, 1);
 
     for (const role of ['admin', 'owner', 'manager', 'center_manager']) {

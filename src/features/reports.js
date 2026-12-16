@@ -100,21 +100,21 @@ export function dedupeOfflineTransactions(snapshotTxs = [], offlineTxs = []) {
     return result;
 }
 
-// --- Trash visibility (audit P2-12): privileged roles see every deleted tx
-// from the snapshot; agents only their own. Offline-queued deleted entries
-// are only ever shown to the user who queued them on this device.
+// --- Trash visibility (pre-upgrade rule restored 2026-12-16): every
+// signed-in staff member sees every deleted tx. Offline-queued deleted
+// entries are only ever shown to the user who queued them on this device.
 export const PRIVILEGED_ROLES = ['admin', 'owner', 'manager', 'center_manager'];
 export function isPrivilegedRole(role) { return PRIVILEGED_ROLES.includes(role); }
 
 export function mergeTransactionsForDate(rawList = [], offlineTxs = [], { targetDateStr, uid, role } = {}) {
     const transactions = [];
     const trashTransactions = [];
-    const privileged = isPrivilegedRole(role);
+    void role; // trash visibility is not role-filtered (old rule)
     const snapshot = Array.isArray(rawList) ? rawList : [];
     snapshot.forEach(item => {
         const tx = { ...item };
         if (!tx.isDeleted) transactions.push(tx);
-        else if (privileged || (uid && tx.agentId === uid)) trashTransactions.push(tx);
+        else trashTransactions.push(tx);
     });
     const queuedForDate = (Array.isArray(offlineTxs) ? offlineTxs : [])
         .map(entry => (entry && entry.kind === 'recycle_sale' && entry.tx)

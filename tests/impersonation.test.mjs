@@ -129,7 +129,7 @@ test('canStartImpersonation allows only verified Center Admin targeting another 
     assert.equal(canStartImpersonation({ realUserRole: 'admin', realUid: 'adm_1', targetUid: 'adm_1' }), false);
 
     // Non-admin roles strictly rejected
-    assert.equal(canStartImpersonation({ realUserRole: 'owner', realUid: 'own_1', targetUid: 'usr_2' }), true); // owner may impersonate (audit P1-1)
+    assert.equal(canStartImpersonation({ realUserRole: 'owner', realUid: 'own_1', targetUid: 'usr_2' }), false); // pre-upgrade rule restored: owner cannot impersonate
     assert.equal(canStartImpersonation({ realUserRole: 'center_manager', realUid: 'cm_1', targetUid: 'usr_2' }), false);
     assert.equal(canStartImpersonation({ realUserRole: 'manager', realUid: 'mgr_1', targetUid: 'usr_2' }), false);
     assert.equal(canStartImpersonation({ realUserRole: 'user', realUid: 'usr_1', targetUid: 'usr_2' }), false);

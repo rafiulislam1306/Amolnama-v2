@@ -34,15 +34,10 @@ let recycleArchiveHasMore = false;
 
 const MOBILE_REGEX = /^01[3-9]\d{8}$/;
 const RECYCLE_STATUSES = ['applied', 'arrived', 'scheduled', 'completed', 'cancelled'];
-const RECYCLE_DELETE_ROLES = ['admin', 'owner', 'manager', 'center_manager'];
+// Pre-upgrade rule restored 2026-12-16: only Admin/Owner delete recycle entries.
+const RECYCLE_DELETE_ROLES = ['admin', 'owner'];
 const MAX_RECYCLE_NOTE_LENGTH = 500;
 const MAX_RECYCLE_SALE_AMOUNT = 999999;
-
-// Real identity for privileged checks: while impersonating, the acting
-// admin's role governs (audit P1-1/P1-4); otherwise the signed-in role.
-function getRealRole() {
-    return (AppState.realUser ? AppState.realUserRole : null) || AppState.currentUserRole || 'user';
-}
 
 // Recycle records are shared shop data: any approved, signed-in staff member
 // may create/update them (existing workflow), but nobody signed out or
@@ -815,7 +810,7 @@ export function openUpdateRecycleStatusModal(id) {
     
     const deleteBtn = document.getElementById('btn-delete-recycle-sim');
     if (deleteBtn) {
-        deleteBtn.style.display = RECYCLE_DELETE_ROLES.includes(getRealRole()) ? 'block' : 'none';
+        deleteBtn.style.display = RECYCLE_DELETE_ROLES.includes(AppState.currentUserRole) ? 'block' : 'none';
     }
 
     openModal('modal-recycle-status-update');
@@ -1021,8 +1016,8 @@ export async function deleteRecycleSimEntry() {
     if (!sim) return;
 
     if (!requireApprovedLoggedIn()) return;
-    if (!RECYCLE_DELETE_ROLES.includes(getRealRole())) {
-        showAppAlert("Access Denied", "🔒 Only a Manager, Center Manager, Admin or System Owner can delete recycle SIM entries.");
+    if (!RECYCLE_DELETE_ROLES.includes(AppState.currentUserRole)) {
+        showAppAlert("Access Denied", "🔒 Only an Admin or System Owner can delete recycle SIM entries.");
         return;
     }
 

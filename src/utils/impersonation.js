@@ -1,5 +1,5 @@
 // src/utils/impersonation.js
-// Pure helpers for verified Admin/Owner impersonation ("Act As User").
+// Pure helpers for verified Center Admin impersonation ("Act As User").
 //
 // Security (audit P1-1): impersonation is time-boxed to 30 minutes. The
 // sessionStorage record is JSON { uid, startedAt } so a stale tab/reload
@@ -16,13 +16,12 @@ export const DEFAULT_AVATAR_SVG =
     "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23666666'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E";
 
 /**
- * Only a verified Center Admin or System Owner (the REAL signed-in role,
- * never the impersonated/effective role) may impersonate another registered
- * user. Self-impersonation and all other roles are rejected. (Previously
- * owner was inconsistently excluded — audit P1-1.)
+ * Pre-upgrade rule restored 2026-12-16: only a verified Center Admin
+ * (the REAL signed-in role, never the impersonated/effective role) may
+ * impersonate another registered user. Owner and all other roles cannot.
  */
 export function canStartImpersonation({ realUserRole, realUid, targetUid }) {
-    if (realUserRole !== 'admin' && realUserRole !== 'owner') return false;
+    if (realUserRole !== 'admin') return false;
     const cleanReal = String(realUid || '').trim();
     const cleanTarget = String(targetUid || '').trim();
     if (!cleanReal || !cleanTarget) return false;

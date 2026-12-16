@@ -22,15 +22,16 @@ export function isPrivilegedRole(role = AppState.currentUserRole) {
 }
 
 /**
- * Cash actions (manager drop / expense / float / handset cash) require the
- * explicit canPerformCashActions permission OR a privileged role
- * (manager/center_manager/admin/owner, kept for backward compatibility with
- * managers who relied on role alone). An open desk session by itself no
- * longer grants cash actions to floor agents (audit P1-4).
+ * Pre-upgrade role rule, restored per owner decision 2026-12-16:
+ * anyone with an open desk session can do cash actions (floor agents
+ * included); admin always can; a floor manager (observer, no desk)
+ * needs the explicit canPerformCashActions permission.
  */
 export function canUserPerformCashActions() {
-    if (AppState.canPerformCashActions) return true;
-    return isPrivilegedRole();
+    if (AppState.currentSessionId) return true;
+    if (AppState.currentUserRole === 'admin') return true;
+    if (AppState.currentUserRole === 'manager' && AppState.canPerformCashActions) return true;
+    return false;
 }
 
 function realUid() {
@@ -69,18 +70,12 @@ function parseQty(el) {
     return qty;
 }
 
-function requirePrivileged(actionLabel) {
-    if (isPrivilegedRole()) return true;
-    showAppAlert("Access Denied", `Only a manager or admin can ${actionLabel}.`);
-    return false;
-}
-
 export function openManagerCashModal() {
-    if (!canUserPerformCashActions()) {
+    if (AppState.currentUserRole === 'manager' && !AppState.canPerformCashActions) {
         showAppAlert("Access Denied", "You do not have cash action permissions. Contact a Center Admin.");
         return;
     }
-    if (!AppState.currentSessionId && !['admin', 'owner'].includes(AppState.currentUserRole)) {
+    if (!canUserPerformCashActions()) {
         showAppAlert("Error", "Desk not open.");
         return;
     }
@@ -150,10 +145,12 @@ export function openManagerCashModal() {
 }
 
 export async function saveManagerCash() {
-    // Guard INSIDE the save function, not only in the modal opener (P1-4):
-    // window-exposed functions must not trust that the UI gated them.
-    if (!canUserPerformCashActions()) {
+    if (AppState.currentUserRole === 'manager' && !AppState.canPerformCashActions) {
         showAppAlert("Access Denied", "You do not have cash action permissions. Contact a Center Admin.");
+        return;
+    }
+    if (!canUserPerformCashActions()) {
+        showAppAlert("Error", "Desk not open.");
         return;
     }
     if (isViewingHistoricalDate()) {
@@ -172,11 +169,6 @@ export async function saveManagerCash() {
         if (AppState.currentDeskId) {
             await ensureFreshTodaySession({ silent: true });
         }
-        if (!AppState.currentSessionId && !['admin', 'owner'].includes(AppState.currentUserRole)) {
-            showAppAlert("Error", "Desk not open.");
-            return;
-        }
-
         const amtInput = document.getElementById('mgr-cash-amount');
         clearInputError(amtInput);
         const rawAmount = Number(amtInput?.value);
@@ -324,7 +316,6 @@ export async function saveManagerCash() {
 }
 
 export function openMainStockModal() {
-    if (!requirePrivileged('receive main stock')) return;
     if(!AppState.currentSessionId) { showAppAlert("Error", "Desk not open."); return; }
     const qtyInput = document.getElementById('main-stock-qty');
     let selectEl = document.getElementById('main-stock-item');
@@ -344,7 +335,6 @@ export function openMainStockModal() {
 }
 
 export async function saveMainStock() {
-    if (!requirePrivileged('receive main stock')) return;
     if (isViewingHistoricalDate()) {
         showAppAlert("Action Blocked", "You cannot add main stock while viewing a past date. Please return to 'Today'.");
         return;
@@ -402,7 +392,6 @@ export async function saveMainStock() {
 }
 
 export function openReturnStockModal() {
-    if (!requirePrivileged('return stock to main')) return;
     if(!AppState.currentSessionId) { showAppAlert("Error", "Desk not open."); return; }
     const qtyInput = document.getElementById('return-stock-qty');
     let selectEl = document.getElementById('return-stock-item');
@@ -422,7 +411,6 @@ export function openReturnStockModal() {
 }
 
 export async function saveReturnStock() {
-    if (!requirePrivileged('return stock to main')) return;
     if (isViewingHistoricalDate()) {
         showAppAlert("Action Blocked", "You cannot return stock while viewing a past date. Please return to 'Today'.");
         return;
@@ -765,7 +753,6 @@ let targetTransferSessionId = null;
 let targetTransferDeskName = ''; 
 
 export function openTransferModal(targetDesk, targetSession, targetName) {
-    if (!requirePrivileged('force-transfer stock')) return;
     targetTransferDeskId = targetDesk;
     targetTransferSessionId = targetSession;
     targetTransferDeskName = targetDesk.startsWith('personal_') ? (targetName || "Personal Drawer") : targetDesk.replace('_', ' ').toUpperCase();
@@ -786,9 +773,6 @@ export function openTransferModal(targetDesk, targetSession, targetName) {
 }
 
 export function executeTransfer() {
-    // Force transfer is privileged-only, enforced here in the function
-    // itself — not just by hiding the button (audit P1-13).
-    if (!requirePrivileged('force-transfer stock')) return;
     if (isViewingHistoricalDate()) {
         showAppAlert("Action Blocked", "You cannot force-transfer stock while viewing a past date. Please return to 'Today'.");
         return;
