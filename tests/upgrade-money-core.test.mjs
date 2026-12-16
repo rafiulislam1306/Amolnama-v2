@@ -167,7 +167,7 @@ test('drawer cash/mfs: opening + signed amounts, deleted/other-desk ignored', ()
 
 test('transactions source: deterministic writes, queue binding, historical lock', () => {
     const src = fs.readFileSync(path.resolve('src/features/transactions.js'), 'utf-8');
-    assert.ok(src.includes("setDoc(doc(db, 'transactions', docId), tx)"), 'deterministic setDoc');
+    assert.ok(src.includes("writeGuardedTransactions([tx])"), 'deterministic guarded write (P0-4)');
     assert.ok(src.includes('const docId = `tx_${clientTxId}`'), 'tx_<clientTxId> doc id');
     assert.ok(!src.includes("addDoc(collection(db, 'transactions')"), 'no random-id addDoc for transactions');
     assert.ok(src.includes('queuedByUid'), 'offline queue entries are UID-bound');

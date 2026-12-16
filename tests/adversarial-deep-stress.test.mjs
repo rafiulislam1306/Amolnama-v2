@@ -534,7 +534,7 @@ test('Adversarial Deep Stress Test Suite (Challenger 1 Verification)', async (t)
         assert.ok(transactionsJs.includes("type === 'ERS'"));
         // Deterministic idempotent writes (audit P1-6): clientTxId + setDoc
         // at tx_<clientTxId>, never random-id addDoc for transactions.
-        assert.ok(transactionsJs.includes("setDoc(doc(db, 'transactions', docId), tx)"));
+        assert.ok(transactionsJs.includes("writeGuardedTransactions([tx])"), 'deterministic guarded write (P0-4)');
         assert.ok(transactionsJs.includes('clientTxId'));
         assert.ok(!transactionsJs.includes("addDoc(collection(db, 'transactions')"));
     });

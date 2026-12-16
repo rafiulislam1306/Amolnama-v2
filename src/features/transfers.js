@@ -1,5 +1,5 @@
 // src/features/transfers.js
-import { collection, setDoc, getDocs, query, where, doc, getDoc, serverTimestamp, writeBatch } from "firebase/firestore";
+import { collection, getDocs, query, where, doc, getDoc, serverTimestamp } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { generateReceiptNo, generateTxId, generateUuid, roundMoney, num, getStrictDate, isViewingHistoricalDate, escapeHtml } from '../utils/helpers.js';
@@ -9,6 +9,7 @@ import { passStockFirewall, getPhysicalItems, getInventoryChange, getNormalizedT
 import { ensureFreshTodaySession } from './desk.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 import { ReadCache, CACHE_TTL, invalidateDeskCaches } from '../utils/read-cache.js';
+import { writeGuardedTransactions, isStockGuardError } from './stock-guard-write.js';
 
 let isSaving = false;
 
@@ -56,7 +57,9 @@ function stampTx(tx) {
 
 async function writeTx(tx) {
     const stamped = stampTx(tx);
-    await setDoc(doc(db, 'transactions', stamped.docId), stamped);
+    // Guarded atomic write (P0-4): stock/cash floors enforced against the
+    // session guard inside the same Firestore transaction.
+    await writeGuardedTransactions([stamped]);
     return stamped;
 }
 
@@ -310,7 +313,9 @@ export async function saveManagerCash() {
         closeModal('modal-manager-cash');
         showFlashMessage(navigator.onLine ? `${txName} Logged!` : "Offline: Action queued");
     } catch(e) {
-        showAppAlert("Save Failed", "Could not complete cash action. Please try again.");
+        showAppAlert("Save Failed", isStockGuardError(e)
+            ? `Insufficient drawer balance: ${e.message} Nothing was saved. Enter a manager override reason if this must go through.`
+            : "Could not complete cash action. Please try again.");
         console.error(e);
     } finally {
         isSaving = false;
@@ -470,7 +475,9 @@ export async function saveReturnStock() {
         closeModal('modal-return-stock');
         showFlashMessage(navigator.onLine ? `-${qty}x ${itemName} Returned!` : "Offline: Return queued");
     } catch(e) {
-        showAppAlert("Save Failed", "Could not return stock to main inventory.");
+        showAppAlert("Save Failed", isStockGuardError(e)
+            ? `Insufficient stock: ${e.message} Nothing was returned.`
+            : "Could not return stock to main inventory.");
         console.error(e);
     } finally {
         isSaving = false;
@@ -738,16 +745,14 @@ export async function executeDeskTransfer() {
         const receiverTx = stampTx({ id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${AppState.currentDeskName || senderName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: targetDeskId, sessionId: targetSessionId, agentId: targetAgentId || AppState.currentUser.uid, agentName: receiverName, sentByUid: realUid(), sentByName: senderName, isRemoteTransfer: true, transferGroupId: transferGroupId, timestamp: serverTimestamp() });
 
         setButtonLoading(deskTransferBtn, true, 'Sending to Desk...');
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'transactions', senderTx.docId), senderTx);
-        batch.set(doc(db, 'transactions', receiverTx.docId), receiverTx);
-
-        await batch.commit();
+        await writeGuardedTransactions([senderTx, receiverTx]);
         invalidateDeskCaches();
         closeModal('modal-desk-transfer');
         showFlashMessage(`Sent ${qty}x ${itemName} to ${targetDeskName}!`);
     } catch(e) {
-        showAppAlert("Transfer Failed", "Could not securely move the stock. No items were transferred.");
+        showAppAlert("Transfer Failed", isStockGuardError(e)
+            ? `Insufficient stock: ${e.message} No items were transferred.`
+            : "Could not securely move the stock. No items were transferred.");
         console.error(e);
     } finally {
         isSaving = false;
@@ -853,11 +858,7 @@ export function executeTransfer() {
                 showAppAlert("Target Desk Not Open", "The target desk session is not open today. Nothing was transferred.");
                 return;
             }
-            const batch = writeBatch(db);
-            batch.set(doc(db, 'transactions', senderTx.docId), senderTx);
-            batch.set(doc(db, 'transactions', receiverTx.docId), receiverTx);
-
-            await batch.commit();
+            await writeGuardedTransactions([senderTx, receiverTx], { allowNegativeStock: true });
             invalidateDeskCaches();
             closeModal('modal-transfer');
             showFlashMessage(navigator.onLine ? `Sent to ${targetTransferDeskName}!` : "Offline: Queued for sync.");

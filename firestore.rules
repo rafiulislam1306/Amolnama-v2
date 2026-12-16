@@ -112,7 +112,9 @@ service cloud.firestore {
         && optStr(d, 'actedByAdminUid', 128)
         && optStr(d, 'overrideReason', 500)
         && optBool(d, 'isRemoteTransfer')
-        && optBool(d, 'forceTransfer');
+        && optBool(d, 'forceTransfer')
+        && optBool(d, 'stockOversell')
+        && optBool(d, 'needsManagerReview');
     }
     function txCreatorAllowed(d) {
       return (d.agentId == uid() && d.type != 'transfer_in')
@@ -221,7 +223,8 @@ service cloud.firestore {
         && optStr(d, 'deskName', 120)
         && (!('openingBalances' in d) || d.openingBalances is map)
         && (!('expectedClosing' in d) || d.expectedClosing is map)
-        && (!('actualClosing' in d) || d.actualClosing is map);
+        && (!('actualClosing' in d) || d.actualClosing is map)
+        && (!('stockGuard' in d) || d.stockGuard is map);
     }
     match /sessions/{sessionId} {
       allow read: if isApproved();

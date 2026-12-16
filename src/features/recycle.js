@@ -8,6 +8,7 @@ import { getDeterministicSessionId, isSessionForDate } from '../utils/session-gu
 import { passStockFirewall } from './inventory.js';
 import { ensureFreshTodaySession } from './desk.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
+import { createGuardCheck, isStockGuardError } from './stock-guard-write.js';
 import {
     ReadCache,
     CACHE_TTL,
@@ -1304,6 +1305,7 @@ async function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, 
     };
 
     try {
+        const guardCheck = await createGuardCheck(tx, { reconcile: true });
         await runTransaction(db, async (txn) => {
             let simRef = null;
             let previousStatus = null;
@@ -1322,6 +1324,7 @@ async function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, 
                     throw err;
                 }
             }
+            await guardCheck(txn);
             txn.set(doc(db, 'transactions', docId), tx);
             if (simRef) {
                 txn.update(simRef, {
@@ -1381,6 +1384,8 @@ async function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, 
         rollbackOptimistic();
         if (e?.code === 'recycle-not-available') {
             showAppAlert("Already Sold", "This recycle SIM was already sold or cancelled. The sale was not recorded.");
+        } else if (isStockGuardError(e)) {
+            showAppAlert("Insufficient Stock", `Insufficient stock: ${e.message} The sale was not recorded.`);
         } else if (e?.code === 'recycle-not-found') {
             showAppAlert("Entry Missing", "This recycle SIM entry no longer exists. The sale was not recorded.");
         } else if (e?.code === 'permission-denied' || e?.code === 'unauthenticated') {

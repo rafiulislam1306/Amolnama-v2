@@ -8,6 +8,7 @@ import { getPhysicalItems, getInventoryChange, getNormalizedTrackAs } from './in
 import { DEFAULT_LOW_STOCK_THRESHOLD, normalizeThreshold, parseOptionalItemThreshold } from '../utils/stock-alerts.js';
 import { canStartImpersonation, requireRealRole, getRealRole, getImpersonationAuditMeta, DEFAULT_AVATAR_SVG } from '../utils/impersonation.js';
 import { ReadCache, invalidateUserCaches, invalidateDeskCaches } from '../utils/read-cache.js';
+import { writeGuardedTransactions, isStockGuardError } from './stock-guard-write.js';
 
 let isSaving = false;
 let cachedUsersForManagement = [];
@@ -2005,14 +2006,10 @@ export async function executeAdminDrawerTransfer() {
             ...(getImpersonationAuditMeta(AppState) || {})
         };
 
-        let senderTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${destDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: srcDeskId, sessionId: srcSessionId, agentId: srcAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, transferGroupId: transferGroupId, ...auditMeta, timestamp: serverTimestamp() };
-        let receiverTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${srcDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: destDeskId, sessionId: destSessionId, agentId: destAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, isRemoteTransfer: true, transferGroupId: transferGroupId, ...auditMeta, timestamp: serverTimestamp() };
+        let senderTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${destDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: srcDeskId, sessionId: srcSessionId, agentId: srcAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, transferGroupId: transferGroupId, docId: `tx_${clientTxId}_out`, ...auditMeta, timestamp: serverTimestamp() };
+        let receiverTx = { id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${srcDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: destDeskId, sessionId: destSessionId, agentId: destAgentId || AppState.currentUser.uid, agentName: AppState.userNickname || AppState.userDisplayName, isRemoteTransfer: true, transferGroupId: transferGroupId, docId: `tx_${clientTxId}_in`, ...auditMeta, timestamp: serverTimestamp() };
 
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'transactions', `tx_${clientTxId}_out`), senderTx);
-        batch.set(doc(db, 'transactions', `tx_${clientTxId}_in`), receiverTx);
-
-        await batch.commit();
+        await writeGuardedTransactions([senderTx, receiverTx]);
         await writeAuditLog('admin_drawer_transfer', {
             clientTxId, transferGroupId, itemName, qty,
             srcDeskId, srcSessionId, destDeskId, destSessionId
@@ -2034,7 +2031,9 @@ export async function executeAdminDrawerTransfer() {
         await populateAdminTransferSection();
     } catch (e) {
         console.error("Admin transfer failed:", e);
-        showAppAlert("Transfer Failed", "Could not complete transfer in database.");
+        showAppAlert("Transfer Failed", isStockGuardError(e)
+            ? `Insufficient stock: ${e.message} Nothing was transferred.`
+            : "Could not complete transfer in database.");
     } finally {
         isSaving = false;
     }
