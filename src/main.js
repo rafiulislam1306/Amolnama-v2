@@ -2,7 +2,7 @@
 // ==========================================
 //    1. IMPORTS & CONFIGURATION
 // ==========================================
-import { showAppAlert, executeAlertConfirm, showFlashMessage, openModal, closeModal, showTooltip, initNetworkStatus, setupBottomSheetDrag, initCustomDropdowns, markInputError, clearInputError, scrollPillIntoView } from './utils/ui-helpers.js';
+import { showAppAlert, executeAlertConfirm, showFlashMessage, openModal, closeModal, getTopModalId, initDatePickerLabels, showTooltip, initNetworkStatus, setupBottomSheetDrag, initCustomDropdowns, markInputError, clearInputError, scrollPillIntoView } from './utils/ui-helpers.js';
 import { initPWA, installPWA } from './features/pwa.js';
 import { initAuth, signInWithGoogle, logout, openProfileHub, copyActiveSessionId, showPhoneLoginView, hidePhoneLoginView, resetPhoneLoginView, signInWithPhoneAndPin, openLinkPhoneModal, linkPhoneAndPin, togglePinVisibility, initTheme, toggleDarkMode, applyTheme, isDarkModeActive, impersonateUser, exitImpersonation, syncImpersonationBanner } from './features/auth.js';
 import { AppState } from './core/state.js';
@@ -44,6 +44,27 @@ Object.defineProperties(window, {
     isMfs: { get: () => AppState.isMfs, set: (v) => AppState.isMfs = v }
 });
 
+// Global error safety net (P3-6): recoverable, throttled user feedback.
+// Never auto-reloads — unsaved POS input must survive a stray exception.
+let lastGlobalErrorAt = 0;
+function reportGlobalError(kind, err) {
+    const message = (err && err.message) || String(err || '');
+    if (/ResizeObserver loop/i.test(message)) return;
+    console.error(`[Amolnama] ${kind}:`, err);
+    const now = Date.now();
+    if (now - lastGlobalErrorAt < 10000) return;
+    lastGlobalErrorAt = now;
+    try {
+        showFlashMessage('Something went wrong. Your saved data is safe — please try again.');
+    } catch (_) {}
+}
+window.addEventListener('error', (event) => {
+    reportGlobalError('window.onerror', event.error || event.message);
+});
+window.addEventListener('unhandledrejection', (event) => {
+    reportGlobalError('unhandledrejection', event.reason);
+});
+
 initTheme();
 initPWA();
 
@@ -81,6 +102,10 @@ window.Amolnama = {
 
 // Dynamically bind all Amolnama functions to the global window object.
 // This natively replaces the 80+ manual assignments while keeping legacy HTML onclicks working flawlessly.
+// RESIDUAL (P2-22): this bridge + CSP 'unsafe-inline' remain until inline
+// onclick handlers migrate to addEventListener/delegation tab by tab.
+// approveUser/unlockSession are attached to window by admin/auth themselves,
+// so they are deliberately not imported here (a missing export would break boot).
 Object.keys(window.Amolnama).forEach(key => {
     window[key] = window.Amolnama[key];
 });
@@ -125,11 +150,15 @@ initAuth(
 //    UI NAVIGATION & CORE APP LOGIC
 // ==========================================
 export function switchTab(tabId, title) {
-    if (document.getElementById('modal-auth')?.classList.contains('active') || document.getElementById('splash-screen')?.classList.contains('active')) {
+    if (document.getElementById('modal-auth')?.classList.contains('active') || document.getElementById('splash-screen')?.classList.contains('active')
+        || document.getElementById('pending-approval-screen')?.classList.contains('active')
+        || document.getElementById('idle-lock-screen')?.classList.contains('active')
+        || document.getElementById('modal-pending-approval')?.classList.contains('active')
+        || document.getElementById('modal-session-lock')?.classList.contains('active')) {
         return;
     }
     document.querySelectorAll('.modal-overlay').forEach(m => {
-        if (!['modal-auth', 'splash-screen', 'modal-desk-select'].includes(m.id)) {
+        if (!['modal-auth', 'splash-screen', 'modal-desk-select', 'pending-approval-screen', 'idle-lock-screen', 'modal-pending-approval', 'modal-session-lock'].includes(m.id)) {
             m.classList.remove('active');
         }
     });
@@ -144,14 +173,15 @@ export function switchTab(tabId, title) {
         });
     }
     
-    document.querySelectorAll('.nav-item').forEach(btn => btn.classList.remove('active'));
+    document.querySelectorAll('.nav-item').forEach(btn => {
+        btn.classList.remove('active');
+        btn.removeAttribute('aria-current');
+    });
     const navBtns = document.querySelectorAll('.nav-item');
-    if (navBtns.length >= 5) {
-        if (tabId === 'ers') navBtns[0].classList.add('active');
-        else if (tabId === 'store') navBtns[1].classList.add('active');
-        else if (tabId === 'desk') navBtns[2].classList.add('active');
-        else if (tabId === 'floor') navBtns[3].classList.add('active');
-        else if (tabId === 'report') navBtns[4].classList.add('active');
+    const navIndex = { ers: 0, store: 1, desk: 2, floor: 3, report: 4 }[tabId];
+    if (navBtns.length >= 5 && navIndex !== undefined) {
+        navBtns[navIndex].classList.add('active');
+        navBtns[navIndex].setAttribute('aria-current', 'page');
     }
     
     const activeDeskName = (AppState.currentDeskName && AppState.currentDeskName !== 'undefined') ? AppState.currentDeskName : '';
@@ -312,7 +342,7 @@ function clearLedgerFacet(scope, field) {
 window.clearLedgerFacet = clearLedgerFacet;
 
 window.addEventListener('click', (event) => {
-    if (event.target.classList.contains('modal-overlay') && !['modal-auth', 'splash-screen', 'modal-desk-select', 'modal-nicknames', 'modal-app-alert', 'modal-close-desk', 'modal-edit-tx', 'modal-sim-onboarding', 'modal-select-recycle-sim'].includes(event.target.id)) {
+    if (event.target.classList.contains('modal-overlay') && !['modal-auth', 'splash-screen', 'modal-desk-select', 'pending-approval-screen', 'idle-lock-screen', 'modal-pending-approval', 'modal-session-lock', 'modal-nicknames', 'modal-app-alert', 'modal-close-desk', 'modal-edit-tx', 'modal-sim-onboarding', 'modal-select-recycle-sim'].includes(event.target.id)) {
         closeModal(event.target.id);
     }
 });
@@ -335,10 +365,10 @@ window.addEventListener('touchstart', () => {
 document.addEventListener('keydown', (event) => {
     // 1. ESC key: Close top-most active bottom-sheet modal
     if (event.key === 'Escape') {
-        const activeModals = Array.from(document.querySelectorAll('.modal-overlay.active'));
-        if (activeModals.length > 0) {
-            const topModal = activeModals[activeModals.length - 1];
-            if (!['splash-screen', 'modal-auth', 'modal-desk-select'].includes(topModal.id)) {
+        const topModalId = getTopModalId();
+        const topModal = topModalId ? document.getElementById(topModalId) : null;
+        if (topModal) {
+            if (!['splash-screen', 'modal-auth', 'modal-desk-select', 'pending-approval-screen', 'idle-lock-screen', 'modal-pending-approval', 'modal-session-lock'].includes(topModal.id)) {
                 if (topModal.id === 'modal-sim-onboarding') {
                     cancelSimOnboarding();
                 } else if (topModal.id === 'modal-edit-tx') {
@@ -358,14 +388,14 @@ document.addEventListener('keydown', (event) => {
     const activeEl = document.activeElement;
     const activeTag = activeEl?.tagName || '';
     const activeRole = activeEl?.getAttribute?.('role');
-    const isInputFocused = ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag) || activeRole === 'combobox';
+    const isInputFocused = ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag) || activeRole === 'combobox' || activeEl?.isContentEditable === true;
     const hasActiveModal = document.querySelectorAll('.modal-overlay.active').length > 0;
 
     // Block all workspace shortcuts while unauthenticated or while any modal is active
     if (!AppState.currentUser || hasActiveModal) return;
 
-    // 2. '/' or 'Ctrl+F' key: Focus global product search (if no inputs are focused & user can access Store)
-    if ((event.key === '/' || (event.ctrlKey && event.key === 'f')) && 
+    // 2. '/' key: Focus global product search (Ctrl+F stays the browser's find)
+    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey &&
         !isInputFocused &&
         !['manager', 'owner'].includes(AppState.currentUserRole)) {
         const searchInput = document.getElementById('store-search');
@@ -382,8 +412,15 @@ document.addEventListener('keydown', (event) => {
         }
     }
     
-    // 3. 'Ctrl+M' key: Toggle Cash vs MFS mode instantly
-    if (event.ctrlKey && event.key.toLowerCase() === 'm') {
+    // 3. '?' key: discoverable shortcut help
+    if (event.key === '?' && !isInputFocused && !event.ctrlKey && !event.metaKey) {
+        showFlashMessage('Shortcuts: / search · Ctrl+M Cash/MFS · digits type ERS · C clears · Ctrl+Enter Cash · Ctrl+Shift+Enter MFS');
+        event.preventDefault();
+        return;
+    }
+
+    // 4. 'Ctrl+M' key: Toggle Cash vs MFS mode instantly (not while typing)
+    if (event.ctrlKey && !event.metaKey && !isInputFocused && event.key.toLowerCase() === 'm') {
         if (typeof toggleMFS === 'function') {
             toggleMFS();
         } else if (typeof window.toggleMFS === 'function') {
@@ -396,8 +433,18 @@ document.addEventListener('keydown', (event) => {
         return;
     }
 
-    // 4. Desktop numeric keypad shortcuts for active ERS tab (with no modal or input focused)
+    // 5. Desktop numeric keypad shortcuts for active ERS tab (with no modal or input focused).
+    // Plain Enter deliberately does NOT save (asymmetric Cash default, P2-20):
+    // Ctrl+Enter = Cash, Ctrl+Shift+Enter = MFS. C/Delete clear only here, never while typing.
     const isErsActive = document.getElementById('tab-ers')?.classList.contains('active');
+
+    if (isErsActive && !hasActiveModal && !isInputFocused && event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Enter') {
+        if ((parseInt(AppState.ui.currentErsAmount, 10) || 0) > 0) {
+            event.preventDefault();
+            saveErs(event.shiftKey ? 'MFS' : 'Cash');
+        }
+        return;
+    }
 
     if (isErsActive && !hasActiveModal && !isInputFocused && !event.ctrlKey && !event.metaKey && !event.altKey) {
         if (/^[0-9]$/.test(event.key)) {
@@ -409,11 +456,6 @@ document.addEventListener('keydown', (event) => {
         } else if (event.key === 'Delete' || event.key.toLowerCase() === 'c') {
             event.preventDefault();
             ersClear();
-        } else if (event.key === 'Enter') {
-            if ((parseInt(AppState.ui.currentErsAmount, 10) || 0) > 0) {
-                event.preventDefault();
-                saveErs('Cash');
-            }
         }
     }
 });
@@ -422,6 +464,8 @@ if (typeof document !== 'undefined') {
     document.addEventListener('DOMContentLoaded', () => {
         setupBottomSheetDrag();
         initCustomDropdowns();
+        initDatePickerLabels();
+        initErsDigitObserver();
     });
 
     const handleSessionFreshnessCheck = () => {
@@ -435,3 +479,29 @@ if (typeof document !== 'undefined') {
     window.addEventListener('focus', handleSessionFreshnessCheck);
 }
 initNetworkStatus();
+
+// Keep .ers-display[data-digits] in sync so CSS can auto-shrink long amounts
+// instead of truncating them (P1-21). Covers ERS amount and qty display.
+function syncDisplayDigits(el) {
+    if (!el) return;
+    const digits = String(el.textContent || '').replace(/[^0-9]/g, '').length;
+    el.dataset.digits = String(Math.max(1, Math.min(12, digits)));
+}
+let ersDigitObserver = null;
+function initErsDigitObserver() {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const displays = ['ers-display', 'qty-display']
+        .map(id => document.getElementById(id)).filter(Boolean);
+    displays.forEach(syncDisplayDigits);
+    if (ersDigitObserver || displays.length === 0) return;
+    ersDigitObserver = new MutationObserver((mutations) => {
+        mutations.forEach(mutation => {
+            const el = mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement;
+            if (el && el.classList && el.classList.contains('ers-display')) syncDisplayDigits(el);
+        });
+    });
+    displays.forEach(el => ersDigitObserver.observe(el, { childList: true, characterData: true, subtree: true }));
+}
+if (typeof document !== 'undefined' && document.readyState !== 'loading') {
+    initErsDigitObserver();
+}

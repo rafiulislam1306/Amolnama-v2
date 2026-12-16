@@ -2,20 +2,29 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="description" content="Amolnama POS — daily ledger, ERS, store sales and desk cash for mobile retail shops.">
+    <!-- CSP: 'unsafe-inline' is still required by legacy inline onclick handlers and the pre-paint theme script.
+         frame-ancestors is ignored in a meta CSP; it must be sent as an HTTP header (firebase.json). -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; img-src 'self' data: blob: https:; worker-src 'self' blob:; manifest-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; frame-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'">
     <title>Amolnama</title>
-    <link rel="manifest" href="/manifest.json">
-    <meta name="theme-color" content="#007bff">
-    <link rel="apple-touch-icon" href="/icon-192.png">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f0f2f5">
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1621">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Amolnama">
+    <link rel="apple-touch-icon" href="icon-192.png">
     
     <meta property="og:title" content="Amolnama POS">
     <meta property="og:description" content="Your daily ledger, simplified.">
     <meta property="og:type" content="website">
-    <meta property="og:image" content="/icon-512.png">
+    <meta property="og:image" content="icon-512.png">
     
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Noto+Sans+Bengali:wght@400;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
     
     <script>
         try {
@@ -28,19 +37,19 @@
     </script>
     <link rel="stylesheet" href="/src/style.css">
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 </head>
 <body>
 
-    <div id="offline-banner" style="display: none; position: fixed; top: 0; left: 0; width: 100%; background-color: #dc2626; color: white; text-align: center; padding-top: calc(6px + env(safe-area-inset-top)); padding-bottom: 6px; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.5px; z-index: 100000; box-shadow: 0 2px 8px rgba(220, 38, 38, 0.4); text-transform: uppercase;">
+    <div id="offline-banner" role="status" aria-live="polite" aria-atomic="true" style="display: none; position: fixed; top: 0; left: 0; width: 100%; background-color: #dc2626; color: white; text-align: center; padding-top: calc(6px + env(safe-area-inset-top)); padding-bottom: 6px; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.5px; z-index: 100000; box-shadow: 0 2px 8px rgba(220, 38, 38, 0.4); text-transform: uppercase;">
         <div style="display: flex; align-items: center; justify-content: center; gap: 8px;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2 2 20 20"/><path d="M8.53 8.53a9 9 0 0 1 11.23 3.86"/><path d="M4.68 4.68a13 13 0 0 0-2.6 1.74"/><path d="M2.08 9.5A13 13 0 0 1 4.5 7.1"/></svg>
             OFFLINE - Changes Queued Locally
         </div>
     </div>
 
-    <div id="splash-screen" class="modal-overlay active" style="background-color: var(--bg-color); z-index: 10000; flex-direction: column; align-items: center; justify-content: center;">
+    <div id="flash-live-region" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
+    <div id="splash-screen" class="modal-overlay active" role="status" aria-label="Loading Amolnama" style="background-color: var(--bg-color); z-index: 10000; flex-direction: column; align-items: center; justify-content: center;">
         <div class="spinner"></div>
     </div>
 
@@ -63,10 +72,11 @@
                     Continue with Phone Number
                 </button>
                 
-                <button type="button" id="install-app-btn" class="save-ers-btn" style="display: none; background-color: var(--accent-color); color: #ffffff; border: none; border-radius: 12px; padding: 14px 20px; justify-content: center; align-items: center; gap: 12px; font-weight: 600; font-size: 1.05rem; width: 100%; box-shadow: 0 4px 12px rgba(51, 144, 236, 0.3);" onclick="installPWA()">
+                <button type="button" id="install-app-btn" data-install-app class="save-ers-btn" style="display: none; background-color: var(--accent-color); color: #ffffff; border: none; border-radius: 12px; padding: 14px 20px; justify-content: center; align-items: center; gap: 12px; font-weight: 600; font-size: 1.05rem; width: 100%; box-shadow: 0 4px 12px rgba(51, 144, 236, 0.3);" onclick="installPWA()">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
                     Install Amolnama App
                 </button>
+                <p id="ios-install-guidance" style="display: none; color: var(--text-secondary); font-size: 0.9rem; text-align: center; margin: 0;">On iPhone/iPad: tap Share, then "Add to Home Screen" to install Amolnama.</p>
             </div>
 
             <!-- Phone Login View (Initially hidden) -->
@@ -74,12 +84,12 @@
                 <div style="display: flex; flex-direction: column; gap: 12px;">
                     <div>
                         <label class="admin-label" for="auth-phone-input">Mobile Number</label>
-                        <input type="tel" id="auth-phone-input" class="pos-input" style="padding: 12px; font-size: 1.1rem; border-radius: 12px;" placeholder="017XXXXXXXX" inputmode="tel" autocomplete="tel" onkeydown="if(event.key==='Enter') Amolnama.signInWithPhoneAndPin()">
+                        <input type="tel" id="auth-phone-input" class="pos-input" style="padding: 12px; font-size: 1.1rem; border-radius: 12px;" placeholder="017XXXXXXXX" inputmode="tel" autocomplete="tel" onkeydown="if(event.key==='Enter') Amolnama.signInWithPhoneAndPin()" required aria-required="true">
                     </div>
                     <div>
                         <label class="admin-label" for="auth-pin-input">Security PIN</label>
                         <div class="pin-input-wrap">
-                            <input type="password" id="auth-pin-input" class="pos-input" style="padding: 12px; font-size: 1.2rem; letter-spacing: 3px; border-radius: 12px;" placeholder="••••••" inputmode="numeric" maxlength="8" autocomplete="current-password" onkeydown="if(event.key==='Enter') Amolnama.signInWithPhoneAndPin()">
+                            <input type="password" id="auth-pin-input" class="pos-input" style="padding: 12px; font-size: 1.2rem; letter-spacing: 3px; border-radius: 12px;" placeholder="••••••" inputmode="numeric" maxlength="8" autocomplete="current-password" onkeydown="if(event.key==='Enter') Amolnama.signInWithPhoneAndPin()" required aria-required="true">
                             <button type="button" class="pin-toggle-btn" aria-label="Show PIN" onclick="Amolnama.togglePinVisibility('auth-pin-input', this)">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
                             </button>
@@ -91,20 +101,40 @@
                 <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 6px;" onclick="Amolnama.hidePhoneLoginView()">← Back to options</button>
             </div>
 
-            <div id="auth-error" style="color: var(--danger-text); margin-top: 8px; font-size: 0.9rem; text-align: center; min-height: 20px;"></div>
+            <div id="auth-error" role="alert" aria-live="assertive" aria-atomic="true" style="color: var(--danger-text); margin-top: 8px; font-size: 0.9rem; text-align: center; min-height: 20px;"></div>
         </div>
     </div>
 
-    <header class="header-profile-trigger" role="button" tabindex="0" aria-label="Open Profile Hub" onclick="openProfileHub()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openProfileHub();}">
-        <div style="display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0;">
+
+    <!-- Pending approval: auth shows this (adds .active) when approved === false -->
+    <div id="pending-approval-screen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="pending-approval-title" style="z-index: 10001;">
+        <div class="modal-content auth-fullscreen" style="text-align: center;">
+            <h2 id="pending-approval-title" style="font-size: 1.6rem; font-weight: 800; color: var(--text-primary); margin-bottom: 12px;">Approval Pending</h2>
+            <p id="pending-approval-message" style="color: var(--text-secondary); font-size: 1rem; line-height: 1.5; margin-bottom: 24px;">Your account is waiting for admin approval. Please contact your manager, then sign in again.</p>
+            <button type="button" class="btn-primary-full" style="height: 48px; border-radius: 12px; font-weight: 700;" onclick="logout()">Sign Out</button>
+        </div>
+    </div>
+
+    <!-- Idle lock: auth shows this (adds .active) after inactivity; unlockSession() re-authenticates -->
+    <div id="idle-lock-screen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="idle-lock-title" style="z-index: 10002;">
+        <div class="modal-content auth-fullscreen" style="text-align: center;">
+            <h2 id="idle-lock-title" style="font-size: 1.6rem; font-weight: 800; color: var(--text-primary); margin-bottom: 12px;">Session Locked</h2>
+            <p style="color: var(--text-secondary); font-size: 1rem; line-height: 1.5; margin-bottom: 24px;">Locked after inactivity to protect shop cash data. Unlock to continue.</p>
+            <button type="button" id="idle-unlock-btn" class="btn-primary-full" style="height: 48px; border-radius: 12px; font-weight: 700; margin-bottom: 12px;" onclick="unlockSession()">Unlock</button>
+            <button type="button" class="modal-close" style="color: var(--text-secondary);" onclick="logout()">Sign Out</button>
+        </div>
+    </div>
+
+    <header>
+        <button type="button" class="header-profile-button" aria-label="Open Profile Hub" title="Open Profile Hub" onclick="openProfileHub()" style="display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 44px;">
             <div style="position: relative; display: inline-flex;">
                 <img id="header-user-photo" referrerpolicy="no-referrer" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23666666'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27%23666666%27%3E%3Cpath d=%27M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z%27/%3E%3C/svg%3E'" alt="Profile" style="width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--border-color); object-fit: cover; background-color: var(--bg-color);">
             </div>
             <div class="header-title" id="header-title" style="flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">ERS</div>
             <div style="background: var(--bg-color); border-radius: 50%; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-secondary)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-secondary)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </div>
-        </div>
+        </button>
     </header>
 
     <main id="app-main">
@@ -120,14 +150,14 @@
         <div class="ers-container">
             <div class="ers-display-wrapper">
                 <div class="ers-currency">Tk</div>
-                <div class="ers-display" id="ers-display">0</div>
+                <div class="ers-display" id="ers-display" role="status" aria-live="polite" aria-atomic="true" aria-label="ERS amount in Taka" data-digits="1" title="Keyboard: digits type, C clears, Ctrl+Enter saves Cash, Ctrl+Shift+Enter saves MFS">0</div>
             </div>
             <div class="ers-preset-row" aria-label="Quick Amount Presets">
                 <button type="button" class="ers-preset-chip" onclick="ersAddPreset(20)">+20</button>
                 <button type="button" class="ers-preset-chip" onclick="ersAddPreset(50)">+50</button>
                 <button type="button" class="ers-preset-chip" onclick="ersAddPreset(100)">+100</button>
                 <button type="button" class="ers-preset-chip" onclick="ersAddPreset(500)">+500</button>
-                <button type="button" class="ers-preset-chip ers-clear-chip" onclick="ersClear()" aria-label="Clear amount">Clear</button>
+                <button type="button" class="ers-preset-chip ers-clear-chip" onclick="ersClear()" aria-label="Clear amount" title="Clear amount (C or Delete)">Clear</button>
             </div>
             <div class="keypad">
                 <button type="button" class="keypad-btn" onclick="ersKeyPress('1')">1</button>
@@ -144,11 +174,11 @@
                 <button type="button" class="keypad-btn backspace-btn" aria-label="Backspace" onclick="ersBackspace()">⌫</button>
             </div>
             <div style="display: flex; gap: 12px; width: 100%; margin-bottom: 4px;">
-                <button type="button" class="save-ers-btn btn-cash" onclick="saveErs('Cash')">
+                <button type="button" class="save-ers-btn btn-cash" title="Save as Cash (Ctrl+Enter)" onclick="saveErs('Cash')">
                     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
                     <span style="font-size: 1.05rem; letter-spacing: 1px;">CASH</span>
                 </button>
-                <button type="button" class="save-ers-btn btn-mfs" onclick="saveErs('MFS')">
+                <button type="button" class="save-ers-btn btn-mfs" title="Save as MFS (Ctrl+Shift+Enter)" onclick="saveErs('MFS')">
                     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></svg>
                     <span style="font-size: 1.05rem; letter-spacing: 1px;">MFS</span>
                 </button>
@@ -162,7 +192,7 @@
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px; width: 100%;">
                 <div class="search-input-wrap has-icon" style="flex: 1; min-width: 0;">
                     <svg class="search-leading-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                    <input type="text" id="store-search" class="search-bar" placeholder="Search items..." aria-label="Search store products" oninput="filterStoreCatalog()" onkeydown="if(event.key === 'Escape') { clearStoreSearch(); this.blur(); }" style="width: 100%; box-sizing: border-box; height: 38px; border-radius: 12px; font-size: 0.85rem; margin: 0; padding-right: 34px; outline: none;">
+                    <input type="text" id="store-search" class="search-bar" placeholder="Search items..." aria-label="Search store products" oninput="filterStoreCatalog()" onkeydown="if(event.key === 'Escape') { clearStoreSearch(); this.blur(); }" style="width: 100%; box-sizing: border-box; min-height: 44px; border-radius: 12px; margin: 0; padding-right: 52px; outline: none;">
                     <button type="button" id="store-search-clear" class="search-clear-btn" aria-label="Clear product search" onclick="clearStoreSearch()" style="display: none;">✕</button>
                 </div>
                 <button type="button" id="store-instock-toggle" class="store-instock-btn" aria-pressed="false" title="Show only in-stock items" onclick="toggleStoreInStockFilter()">In Stock</button>
@@ -369,11 +399,11 @@
                     <div style="display: flex; align-items: center; gap: 8px;">
                         <button type="button" id="report-today-btn" class="report-today-btn" onclick="returnToToday()">Today</button>
                         <div style="position: relative; display: inline-block;">
-                            <div id="financial-date-label" style="font-size: 0.8rem; color: var(--purple-text); font-weight: 700; background: var(--purple-bg); padding: 6px 12px; border-radius: 8px; border: 1px solid var(--purple-border); display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                            <div id="financial-date-label" aria-hidden="true" style="font-size: 0.8rem; color: var(--purple-text); font-weight: 700; background: var(--purple-bg); padding: 6px 12px; border-radius: 8px; border: 1px solid var(--purple-border); display: flex; align-items: center; gap: 6px; cursor: pointer;">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
                                 Today
                             </div>
-                            <input type="date" id="report-date-picker" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;" onchange="fetchTransactionsForDate()">
+                            <input type="date" id="report-date-picker" aria-label="Select report date" title="Select report date" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;" onchange="fetchTransactionsForDate()">
                         </div>
                     </div>
                 </div>
@@ -561,11 +591,11 @@
             <div class="admin-form-card" style="padding: 16px; margin-bottom: 20px;">
                 <div style="margin-bottom: 14px;">
                     <label class="admin-label" for="transfer-item-select">Select Item to Send *</label>
-                    <select id="transfer-item-select" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;"></select>
+                    <select id="transfer-item-select" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
                 </div>
                 <div>
                     <label class="admin-label" for="transfer-qty">Quantity *</label>
-                    <input type="number" id="transfer-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter') executeTransfer()">
+                    <input type="number" id="transfer-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter') executeTransfer()" autocomplete="off" required aria-required="true">
                 </div>
             </div>
             
@@ -592,7 +622,7 @@
             <div class="admin-form-card" style="padding: 16px; margin-bottom: 20px;">
                 <div style="margin-bottom: 14px;">
                     <label class="admin-label" for="mgr-cash-action">Action Type *</label>
-                    <select id="mgr-cash-action" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box; font-size: 0.95rem;">
+                    <select id="mgr-cash-action" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box; " required aria-required="true">
                         <option value="" disabled selected>— Select Action —</option>
                         <optgroup label="Cash Leaving Drawer (-)">
                             <option value="drop_manager">Drop Cash TO Manager</option>
@@ -606,7 +636,7 @@
                 </div>
                 <div>
                     <label class="admin-label" for="mgr-cash-amount">Amount (Tk) *</label>
-                    <input type="number" id="mgr-cash-amount" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter') saveManagerCash()">
+                    <input type="number" id="mgr-cash-amount" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="decimal" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off" step="any" required aria-required="true">
                 </div>
                 <div id="handset-model-wrapper" style="display: none; margin-top: 14px;">
                     <label class="admin-label" for="mgr-cash-handset-model">Handset Model</label>
@@ -624,11 +654,11 @@
                 <div id="mgr-cash-split-fields" style="display: none; gap: 12px; margin-top: 14px;">
                     <div style="flex: 1; min-width: 0;">
                         <label class="admin-label" for="mgr-cash-split-cash">Cash Amount</label>
-                        <input type="number" id="mgr-cash-split-cash" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="0" inputmode="numeric" oninput="validateMgrCashSplit()" onkeydown="if(event.key==='Enter') saveManagerCash()">
+                        <input type="number" id="mgr-cash-split-cash" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="0" inputmode="decimal" oninput="validateMgrCashSplit()" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off" step="any">
                     </div>
                     <div style="flex: 1; min-width: 0;">
                         <label class="admin-label" for="mgr-cash-split-mfs">MFS Amount</label>
-                        <input type="number" id="mgr-cash-split-mfs" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="0" inputmode="numeric" oninput="validateMgrCashSplit()" onkeydown="if(event.key==='Enter') saveManagerCash()">
+                        <input type="number" id="mgr-cash-split-mfs" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="0" inputmode="decimal" oninput="validateMgrCashSplit()" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off" step="any">
                     </div>
                 </div>
                 <div id="mgr-cash-notes-wrapper" style="margin-top: 14px;">
@@ -662,11 +692,11 @@
             <div class="admin-form-card" style="padding: 16px; margin-bottom: 20px;">
                 <div style="margin-bottom: 14px;">
                     <label class="admin-label" for="main-stock-item">Physical Item *</label>
-                    <select id="main-stock-item" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;"></select>
+                    <select id="main-stock-item" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
                 </div>
                 <div>
                     <label class="admin-label" for="main-stock-qty">Quantity Received *</label>
-                    <input type="number" id="main-stock-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter') saveMainStock()">
+                    <input type="number" id="main-stock-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter') saveMainStock()" autocomplete="off" required aria-required="true">
                 </div>
             </div>
             
@@ -695,11 +725,11 @@
             <div class="admin-form-card" style="padding: 16px; margin-bottom: 20px;">
                 <div style="margin-bottom: 14px;">
                     <label class="admin-label" for="return-stock-item">Physical Item *</label>
-                    <select id="return-stock-item" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;"></select>
+                    <select id="return-stock-item" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
                 </div>
                 <div>
                     <label class="admin-label" for="return-stock-qty">Quantity Returned *</label>
-                    <input type="number" id="return-stock-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter') saveReturnStock()">
+                    <input type="number" id="return-stock-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter') saveReturnStock()" autocomplete="off" required aria-required="true">
                 </div>
             </div>
             
@@ -730,15 +760,15 @@
 
                 <div style="margin-bottom: 14px;">
                     <label id="transfer-desk-label" class="admin-label" for="desk-transfer-target">Destination Desk *</label>
-                    <select id="desk-transfer-target" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;"></select>
+                    <select id="desk-transfer-target" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
                 </div>
                 <div style="margin-bottom: 14px;">
                     <label class="admin-label" for="desk-transfer-item">Physical Item *</label>
-                    <select id="desk-transfer-item" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;"></select>
+                    <select id="desk-transfer-item" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
                 </div>
                 <div>
                     <label id="transfer-qty-label" class="admin-label" for="desk-transfer-qty">Quantity to Send *</label>
-                    <input type="number" id="desk-transfer-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter') executeDeskTransfer()">
+                    <input type="number" id="desk-transfer-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter') executeDeskTransfer()" autocomplete="off" required aria-required="true">
                 </div>
             </div>
             
@@ -822,6 +852,20 @@
                             <div class="hub-menu-info">
                                 <span class="hub-menu-title" id="hub-link-phone-title" style="color: var(--purple-text);">Set Up Phone & PIN</span>
                                 <span class="hub-menu-desc" id="hub-link-phone-desc">Connect phone & PIN to sign in without Google</span>
+                            </div>
+                        </div>
+                        <svg class="list-item-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+                    </button>
+
+                    <!-- Install App (shown when installable, or iOS guidance) -->
+                    <button type="button" id="install-app-btn-hub" data-install-app class="hub-menu-row" style="display: none;" onclick="installPWA()">
+                        <div style="display: flex; align-items: center; flex: 1; min-width: 0;">
+                            <div class="hub-menu-icon-wrapper" style="background: var(--info-bg); color: var(--info-text);">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                            </div>
+                            <div class="hub-menu-info">
+                                <span class="hub-menu-title" style="color: var(--info-text);">Install Amolnama App</span>
+                                <span class="hub-menu-desc" id="install-app-desc-hub">Add Amolnama to your home screen</span>
                             </div>
                         </div>
                         <svg class="list-item-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
@@ -982,12 +1026,12 @@
                     <div>
                         <label class="admin-label" for="admin-transfer-agents-count">Transfer Agents Count</label>
                         <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 8px; line-height: 1.4;">Set the total number of agents for calculating desk transfer suggestions.</p>
-                        <input type="number" id="admin-transfer-agents-count" class="settings-input" placeholder="e.g. 6" aria-label="Total number of agents" style="width: 100%; height: 42px; box-sizing: border-box;" min="1" step="1" inputmode="numeric">
+                        <input type="number" id="admin-transfer-agents-count" class="settings-input" placeholder="e.g. 6" aria-label="Total number of agents" style="width: 100%; height: 42px; box-sizing: border-box;" min="1" step="1" inputmode="numeric" autocomplete="off">
                     </div>
                     <div style="border-top: 1px dashed var(--border-color); padding-top: 14px;">
                         <label class="admin-label" for="admin-low-stock-threshold">Default Low-Stock Alert Threshold (&lt; Qty)</label>
                         <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 8px; line-height: 1.4;">Highlight Store product cards in amber when stock falls below this number. Set 0 to disable default alerts, or override per item below.</p>
-                        <input type="number" id="admin-low-stock-threshold" class="settings-input" placeholder="e.g. 5" aria-label="Default low-stock alert threshold" style="width: 100%; height: 42px; box-sizing: border-box;" min="0" step="1" inputmode="numeric">
+                        <input type="number" id="admin-low-stock-threshold" class="settings-input" placeholder="e.g. 5" aria-label="Default low-stock alert threshold" style="width: 100%; height: 42px; box-sizing: border-box;" min="0" step="1" inputmode="numeric" autocomplete="off">
                     </div>
                 </div>
 
@@ -1003,7 +1047,7 @@
                     <div class="admin-row-body" style="padding: 0; margin-bottom: 12px;">
                         <div style="min-width: 0;">
                             <label class="admin-label" for="new-item-price">Price</label>
-                            <input type="number" id="new-item-price" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;" placeholder="0" min="0" inputmode="numeric">
+                            <input type="number" id="new-item-price" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;" placeholder="0" min="0" inputmode="decimal" autocomplete="off" step="any">
                         </div>
                         <div style="min-width: 0;">
                             <label class="admin-label" for="new-item-category">Category</label>
@@ -1024,7 +1068,7 @@
                         </div>
                         <div style="min-width: 0;">
                             <label class="admin-label" for="new-item-low-stock">Low-Stock Alert (&lt; Qty)</label>
-                            <input type="number" id="new-item-low-stock" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;" placeholder="Use default" min="0" step="1" inputmode="numeric">
+                            <input type="number" id="new-item-low-stock" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;" placeholder="Use default" min="0" step="1" inputmode="numeric" autocomplete="off">
                         </div>
                     </div>
                     <button type="button" class="btn-primary-full" style="height: 44px; font-weight: 700; background: #0369a1;" onclick="addNewItem()">Save New Item</button>
@@ -1058,7 +1102,7 @@
                         </div>
                         <div style="flex: 1; min-width: 0;">
                             <label class="admin-label" for="admin-transfer-qty">Quantity</label>
-                            <input type="number" id="admin-transfer-qty" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric">
+                            <input type="number" id="admin-transfer-qty" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" autocomplete="off">
                         </div>
                     </div>
                     <button type="button" class="btn-primary-full" style="padding: 10px; background: #7c3aed;" onclick="executeAdminDrawerTransfer()">Execute Admin Transfer</button>
@@ -1112,7 +1156,7 @@
             
             <div class="ers-display-wrapper" style="margin-bottom: 14px;">
                 <div class="ers-currency">Qty:</div>
-                <div class="ers-display" id="qty-display">1</div>
+                <div class="ers-display" id="qty-display" aria-live="polite" aria-atomic="true" data-digits="1">1</div>
             </div>
             <div class="qty-calc tabular-nums" id="qty-calc-display" style="margin-bottom: 20px; font-weight: 700;">1 x 0 = 0 Tk</div>
             
@@ -1121,7 +1165,7 @@
                 <!-- Tactile Button Stepper -->
                 <div style="display: flex; align-items: center; justify-content: center; gap: 20px; width: 100%;">
                     <button type="button" class="btn-outline" aria-label="Decrease quantity" onclick="stepQty(-1)" style="width: 52px; height: 52px; border-radius: 50%; font-size: 1.6rem; font-weight: 800; display: flex; align-items: center; justify-content: center; cursor: pointer; border-color: var(--border-color); color: var(--text-primary); transition: all 0.2s; background: var(--surface-color);" onpointerdown="this.style.transform='scale(0.88)'" onpointerup="this.style.transform='scale(1)'">−</button>
-                    <input type="number" id="qty-number-input" aria-label="Quantity" value="1" min="1" max="100" inputmode="numeric" class="tabular-nums" style="width: 84px; height: 52px; font-size: 1.6rem; font-weight: 800; text-align: center; border: 1.5px solid var(--border-color); border-radius: 14px; background: var(--surface-color); color: var(--text-primary); outline: none; margin: 0; box-shadow: var(--shadow-soft);" oninput="onQtyInputChange(this.value)">
+                    <input type="number" id="qty-number-input" aria-label="Quantity" value="1" min="1" max="100" inputmode="numeric" class="tabular-nums" style="width: 84px; height: 52px; font-size: 1.6rem; font-weight: 800; text-align: center; border: 1.5px solid var(--border-color); border-radius: 14px; background: var(--surface-color); color: var(--text-primary); outline: none; margin: 0; box-shadow: var(--shadow-soft);" oninput="onQtyInputChange(this.value)" autocomplete="off">
                     <button type="button" class="btn-outline" aria-label="Increase quantity" onclick="stepQty(1)" style="width: 52px; height: 52px; border-radius: 50%; font-size: 1.6rem; font-weight: 800; display: flex; align-items: center; justify-content: center; cursor: pointer; border-color: var(--border-color); color: var(--text-primary); transition: all 0.2s; background: var(--surface-color);" onpointerdown="this.style.transform='scale(0.88)'" onpointerup="this.style.transform='scale(1)'">+</button>
                 </div>
                 
@@ -1154,11 +1198,11 @@
             <div style="display: flex; gap: 12px; margin-bottom: 14px;">
                 <div style="flex: 1; min-width: 0;">
                     <label class="admin-label" for="edit-tx-qty">Qty</label>
-                    <input type="number" id="edit-tx-qty" class="settings-input" min="1" inputmode="numeric" style="text-align: center; height: 44px;" oninput="autoCalcEditTotal()" onkeydown="if(event.key==='Enter') saveTxEdit()">
+                    <input type="number" id="edit-tx-qty" class="settings-input" min="1" inputmode="numeric" style="text-align: center; height: 44px;" oninput="autoCalcEditTotal()" onkeydown="if(event.key==='Enter') saveTxEdit()" autocomplete="off">
                 </div>
                 <div style="flex: 2; min-width: 0;">
                     <label class="admin-label" for="edit-tx-amount">Total Tk</label>
-                    <input type="number" id="edit-tx-amount" class="settings-input" min="0" step="any" inputmode="decimal" style="height: 44px;" oninput="updateSplitTotal()" onkeydown="if(event.key==='Enter') saveTxEdit()">
+                    <input type="number" id="edit-tx-amount" class="settings-input" min="0" step="any" inputmode="decimal" style="height: 44px;" oninput="updateSplitTotal()" onkeydown="if(event.key==='Enter') saveTxEdit()" autocomplete="off">
                 </div>
             </div>
             
@@ -1175,11 +1219,11 @@
             <div id="edit-split-fields" style="display: none; gap: 12px; margin-bottom: 14px;">
                 <div style="flex: 1; min-width: 0;">
                     <label class="admin-label" for="edit-tx-cash">Cash Portion</label>
-                    <input type="number" id="edit-tx-cash" class="settings-input" min="0" step="any" inputmode="numeric" style="text-align: center; height: 44px;" oninput="updateSplitTotal()" onkeydown="if(event.key==='Enter') saveTxEdit()">
+                    <input type="number" id="edit-tx-cash" class="settings-input" min="0" step="any" inputmode="decimal" style="text-align: center; height: 44px;" oninput="updateSplitTotal()" onkeydown="if(event.key==='Enter') saveTxEdit()" autocomplete="off">
                 </div>
                 <div style="flex: 1; min-width: 0;">
                     <label class="admin-label" for="edit-tx-mfs">MFS Portion</label>
-                    <input type="number" id="edit-tx-mfs" class="settings-input" min="0" step="any" inputmode="numeric" style="text-align: center; height: 44px;" oninput="updateSplitTotal()" onkeydown="if(event.key==='Enter') saveTxEdit()">
+                    <input type="number" id="edit-tx-mfs" class="settings-input" min="0" step="any" inputmode="decimal" style="text-align: center; height: 44px;" oninput="updateSplitTotal()" onkeydown="if(event.key==='Enter') saveTxEdit()" autocomplete="off">
                 </div>
             </div>
 
@@ -1264,7 +1308,7 @@
     </div>
 
     <!-- APP ALERT MODAL -->
-    <div id="modal-app-alert" class="modal-overlay" style="z-index: 100000; align-items: center;">
+    <div id="modal-app-alert" class="modal-overlay" role="alertdialog" aria-modal="true" aria-labelledby="app-alert-title" aria-describedby="app-alert-message" style="z-index: 100000; align-items: center;">
         <div class="modal-content" style="max-width: 320px; border-radius: 20px; padding: 24px; text-align: center; animation: alertPop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); background: var(--surface-color); border: 1px solid var(--border-color); box-shadow: 0 10px 30px rgba(0,0,0,0.15);">
             <div id="app-alert-icon" style="margin-bottom: 16px; color: var(--danger-text); display: flex; justify-content: center;">
                 <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
@@ -1294,7 +1338,7 @@
             <div class="admin-toolbar" style="flex-shrink: 0; width: 100%; background: var(--surface-color); align-items: center; display: flex; padding: 12px 16px; border-bottom: 1px solid var(--border-color); box-sizing: border-box; gap: 12px;">
                 <div class="search-input-wrap has-icon">
                     <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                    <input type="text" id="recycle-search" class="search-bar" style="margin: 0; border-radius: 12px; height: 38px; padding-top: 8px; padding-bottom: 8px; box-sizing: border-box;" placeholder="Search numbers, notes..." aria-label="Search recycle SIM entries" oninput="Amolnama.filterRecycleList()" onkeydown="if(event.key==='Escape'){Amolnama.clearRecycleSearch();}">
+                    <input type="text" id="recycle-search" class="search-bar" style="margin: 0; border-radius: 12px; min-height: 44px; padding-top: 8px; padding-bottom: 8px; box-sizing: border-box;" placeholder="Search numbers, notes..." aria-label="Search recycle SIM entries" oninput="Amolnama.filterRecycleList()" onkeydown="if(event.key==='Escape'){Amolnama.clearRecycleSearch();}">
                     <button type="button" id="recycle-search-clear" class="search-clear-btn" aria-label="Clear recycle search" onclick="Amolnama.clearRecycleSearch()">✕</button>
                 </div>
                 <button type="button" class="btn-primary-full" style="width: auto; min-height: 38px; padding: 8px 18px; margin: 0; height: 38px; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; flex-shrink: 0; box-shadow: 0 4px 12px rgba(51, 144, 236, 0.2);" onclick="Amolnama.openAddRecycleModal()">
@@ -1361,10 +1405,11 @@
                 <div style="display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0;">
                     <div class="search-input-wrap has-icon" style="flex: 1; min-width: 0;">
                         <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        <input type="text" id="rates-search" class="search-bar" style="margin: 0; border-radius: 12px; height: 38px; padding-top: 8px; padding-bottom: 8px; box-sizing: border-box;" placeholder="Search packages, call types..." aria-label="Search rate packages" oninput="Amolnama.filterRatesList()" onkeydown="if(event.key==='Escape'){Amolnama.clearRatesSearch();}">
+                        <input type="text" id="rates-search" class="search-bar" style="margin: 0; border-radius: 12px; min-height: 44px; padding-top: 8px; padding-bottom: 8px; box-sizing: border-box;" placeholder="Search packages, call types..." aria-label="Search rate packages" oninput="Amolnama.filterRatesList()" onkeydown="if(event.key==='Escape'){Amolnama.clearRatesSearch();}">
                         <button type="button" id="rates-search-clear" class="search-clear-btn" aria-label="Clear rates search" onclick="Amolnama.clearRatesSearch()">✕</button>
                     </div>
-                    <select id="rates-operator-select" class="settings-input" style="width: auto; max-width: 48%; min-width: 0; flex-shrink: 1; height: 38px; margin: 0; padding: 8px 12px; border-radius: 12px; font-size: 0.85rem;" onchange="Amolnama.filterRatesList()">
+                    <label class="sr-only" for="rates-operator-select">Operator</label>
+                        <select id="rates-operator-select" aria-label="Operator" class="settings-input" style="width: auto; max-width: 48%; min-width: 0; flex-shrink: 1; min-height: 44px; margin: 0; padding: 8px 12px; border-radius: 12px; " onchange="Amolnama.filterRatesList()">
                         <option value="GP">Grameenphone (GP)</option>
                     </select>
                 </div>
@@ -1401,7 +1446,7 @@
             <!-- Toolbar (Search + Add Package Button) -->
             <div class="admin-toolbar" style="padding: 12px 16px; border-bottom: 1px solid var(--border-color); flex-shrink: 0; width: 100%; background: var(--surface-color); display: flex; gap: 10px; align-items: center; box-sizing: border-box;">
                 <div class="search-input-wrap">
-                    <input type="text" id="manage-rates-search" class="search-bar" style="height: 38px; border-radius: 12px;" placeholder="Filter packages..." oninput="Amolnama.renderManageRatesDashboard()" onkeydown="if(event.key==='Escape'){Amolnama.clearManageRatesSearch();}">
+                    <input type="text" id="manage-rates-search" aria-label="Search packages to manage" class="search-bar" style="min-height: 44px; border-radius: 12px;" placeholder="Filter packages..." oninput="Amolnama.renderManageRatesDashboard()" onkeydown="if(event.key==='Escape'){Amolnama.clearManageRatesSearch();}">
                     <button type="button" id="manage-rates-search-clear" class="search-clear-btn" aria-label="Clear package filter" onclick="Amolnama.clearManageRatesSearch()">✕</button>
                 </div>
                 <button type="button" class="btn-primary-full" style="width: auto; min-height: 38px; height: 38px; padding: 8px 16px; margin: 0; background: linear-gradient(135deg, #0284c7, #0369a1); font-size: 0.85rem; white-space: nowrap;" onclick="Amolnama.openPackageForm('')">+ New Package</button>
@@ -1428,7 +1473,7 @@
                 <!-- Package Meta Data Card -->
                 <div style="background: var(--surface-strong); border: 1px solid var(--border-color); border-radius: 18px; padding: 16px; box-shadow: var(--shadow-soft); box-sizing: border-box;">
                     <label class="admin-label" for="edit-package-name" style="margin-bottom: 6px;">Package Name *</label>
-                    <input type="text" id="edit-package-name" class="pos-input" style="border-radius: 12px;" placeholder="e.g. Bondhu, Skitto Super">
+                    <input type="text" id="edit-package-name" class="pos-input" style="border-radius: 12px;" placeholder="e.g. Bondhu, Skitto Super" required aria-required="true">
                 </div>
 
                 <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px;">
@@ -1469,15 +1514,15 @@
             <div style="display: flex; flex-direction: column; gap: 14px; margin-bottom: 20px;">
                 <div>
                     <label class="admin-label" for="add-recycle-number">Recycled SIM Number *</label>
-                    <input type="tel" id="add-recycle-number" class="pos-input" style="padding: 12px; border-radius: 12px;" placeholder="e.g. 017XXXXXXXX" inputmode="tel" autocomplete="tel" onkeydown="if(event.key==='Enter') Amolnama.submitRecycleApplication()">
+                    <input type="tel" id="add-recycle-number" class="pos-input" style="padding: 12px; border-radius: 12px;" placeholder="e.g. 017XXXXXXXX" inputmode="tel" autocomplete="tel" onkeydown="if(event.key==='Enter') Amolnama.submitRecycleApplication()" required aria-required="true">
                 </div>
                 <div>
                     <label class="admin-label" for="add-recycle-alt">Alternative Contact Number *</label>
-                    <input type="tel" id="add-recycle-alt" class="pos-input" style="padding: 12px; border-radius: 12px;" placeholder="e.g. 01XXXXXXXXX" inputmode="tel" autocomplete="tel" onkeydown="if(event.key==='Enter') Amolnama.submitRecycleApplication()">
+                    <input type="tel" id="add-recycle-alt" class="pos-input" style="padding: 12px; border-radius: 12px;" placeholder="e.g. 01XXXXXXXXX" inputmode="tel" autocomplete="tel" onkeydown="if(event.key==='Enter') Amolnama.submitRecycleApplication()" required aria-required="true">
                 </div>
                 <div>
                     <label class="admin-label" for="add-recycle-status">Initial Status *</label>
-                    <select id="add-recycle-status" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" onchange="Amolnama.onAddRecycleStatusChange()">
+                    <select id="add-recycle-status" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" onchange="Amolnama.onAddRecycleStatusChange()" required aria-required="true">
                         <option value="applied" selected>Applied (Pending 30-35 days)</option>
                         <option value="arrived">Arrived at Center</option>
                         <option value="scheduled">Scheduled / Follow-up</option>
@@ -1487,7 +1532,7 @@
                 </div>
                 <div id="add-recycle-date-wrapper" style="display: none;">
                     <label class="admin-label" for="add-recycle-date">Scheduled Pickup Date *</label>
-                    <input type="date" id="add-recycle-date" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;">
+                    <input type="date" id="add-recycle-date" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" required aria-required="true">
                 </div>
                 <div>
                     <label class="admin-label" for="add-recycle-notes">Initial Note (Optional)</label>
@@ -1537,7 +1582,7 @@
             <div style="display: flex; flex-direction: column; gap: 14px; margin-bottom: 16px;">
                 <div>
                     <label class="admin-label" for="status-update-select">Select Status *</label>
-                    <select id="status-update-select" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" onchange="Amolnama.onRecycleStatusChangeSelect()">
+                    <select id="status-update-select" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" onchange="Amolnama.onRecycleStatusChangeSelect()" required aria-required="true">
                         <option value="applied">Applied (Pending 30-35 days)</option>
                         <option value="arrived">Arrived at Center</option>
                         <option value="scheduled">Scheduled / Follow-up</option>
@@ -1548,13 +1593,13 @@
                 
                 <div id="status-update-date-wrapper" style="display: none;">
                     <label class="admin-label" for="status-update-date">Follow-up / Pickup Date *</label>
-                    <input type="date" id="status-update-date" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;">
+                    <input type="date" id="status-update-date" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" required aria-required="true">
                 </div>
 
                 <div class="recycle-contact-meta-grid">
                     <div>
                         <label class="admin-label" for="status-update-agent">Last Contacted By</label>
-                        <select id="status-update-agent" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box; font-size: 0.85rem;" onchange="Amolnama.onRecycleAgentChange()">
+                        <select id="status-update-agent" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box; " onchange="Amolnama.onRecycleAgentChange()">
                             <option value="">-- Not contacted yet --</option>
                         </select>
                     </div>
@@ -1563,7 +1608,7 @@
                             <label class="admin-label" for="status-update-contacted-at" style="margin-bottom: 0;">Contacted Time</label>
                             <button type="button" class="btn-text-action" onclick="Amolnama.setRecycleContactTimeToNow()" style="font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; background: var(--info-bg); color: var(--info-text); border: 1px solid var(--info-border); font-weight: 700; cursor: pointer;" title="Set to current date and time">Set Now</button>
                         </div>
-                        <input type="datetime-local" id="status-update-contacted-at" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box; font-size: 0.85rem;" onclick="Amolnama.onRecycleContactTimeClick()" oninput="Amolnama.onRecycleContactTimeManualChange()">
+                        <input type="datetime-local" id="status-update-contacted-at" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box; " onclick="Amolnama.onRecycleContactTimeClick()" oninput="Amolnama.onRecycleContactTimeManualChange()">
                     </div>
                 </div>
                 <div id="status-update-contact-hint" style="font-size: 0.74rem; margin-top: -6px; line-height: 1.4;"></div>
@@ -1606,7 +1651,7 @@
             <div class="admin-form-card" style="padding: 16px; margin-bottom: 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px;">
                 <div>
                     <label class="admin-label" for="recycle-select-sale-number">Arrived Recycled Numbers *</label>
-                    <select id="recycle-select-sale-number" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" onchange="Amolnama.onSelectRecycleSaleNumberChange()">
+                    <select id="recycle-select-sale-number" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" onchange="Amolnama.onSelectRecycleSaleNumberChange()" required aria-required="true">
                         <!-- Dynamically filled with options -->
                     </select>
                 </div>
@@ -1672,7 +1717,7 @@
     <!-- Dev Notes FAB removed to prevent UI blocking. Accessed via Profile Hub instead. -->
 
     <nav class="bottom-nav">
-        <button type="button" class="nav-item active" onclick="switchTab('ers', 'ERS')">
+        <button type="button" class="nav-item active" aria-current="page" onclick="switchTab('ers', 'ERS')">
             <svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><line x1="8" x2="16" y1="6" y2="6"/><line x1="16" x2="16" y1="14" y2="18"/><path d="M16 10h.01"/><path d="M12 10h.01"/><path d="M8 10h.01"/><path d="M12 14h.01"/><path d="M8 14h.01"/><path d="M12 18h.01"/><path d="M8 18h.01"/></svg>
             ERS
         </button>
@@ -1712,13 +1757,13 @@
             <div style="display: flex; flex-direction: column; gap: 14px; margin-bottom: 20px;">
                 <div>
                     <label class="admin-label" for="link-phone-input">Mobile Number *</label>
-                    <input type="tel" id="link-phone-input" class="pos-input" style="padding: 12px; border-radius: 12px; font-size: 1.05rem;" placeholder="017XXXXXXXX" inputmode="tel" autocomplete="tel" onkeydown="if(event.key==='Enter') Amolnama.linkPhoneAndPin()">
+                    <input type="tel" id="link-phone-input" class="pos-input" style="padding: 12px; border-radius: 12px; font-size: 1.05rem;" placeholder="017XXXXXXXX" inputmode="tel" autocomplete="tel" onkeydown="if(event.key==='Enter') Amolnama.linkPhoneAndPin()" required aria-required="true">
                     <span style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 4px; display: block;">Enter your 11-digit mobile number (e.g. 017XXXXXXXX)</span>
                 </div>
                 <div>
                     <label class="admin-label" for="link-pin-input">Create Security PIN (6-8 Digits) *</label>
                     <div class="pin-input-wrap">
-                        <input type="password" id="link-pin-input" class="pos-input" style="padding: 12px; border-radius: 12px; font-size: 1.2rem; letter-spacing: 3px;" placeholder="••••••" inputmode="numeric" maxlength="8" autocomplete="new-password" onkeydown="if(event.key==='Enter') Amolnama.linkPhoneAndPin()">
+                        <input type="password" id="link-pin-input" class="pos-input" style="padding: 12px; border-radius: 12px; font-size: 1.2rem; letter-spacing: 3px;" placeholder="••••••" inputmode="numeric" maxlength="8" autocomplete="new-password" onkeydown="if(event.key==='Enter') Amolnama.linkPhoneAndPin()" required aria-required="true">
                         <button type="button" class="pin-toggle-btn" aria-label="Show PIN" onclick="Amolnama.togglePinVisibility('link-pin-input', this)">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
                         </button>
@@ -1727,7 +1772,7 @@
                 <div>
                     <label class="admin-label" for="link-pin-confirm">Confirm PIN *</label>
                     <div class="pin-input-wrap">
-                        <input type="password" id="link-pin-confirm" class="pos-input" style="padding: 12px; border-radius: 12px; font-size: 1.2rem; letter-spacing: 3px;" placeholder="••••••" inputmode="numeric" maxlength="8" autocomplete="new-password" onkeydown="if(event.key==='Enter') Amolnama.linkPhoneAndPin()">
+                        <input type="password" id="link-pin-confirm" class="pos-input" style="padding: 12px; border-radius: 12px; font-size: 1.2rem; letter-spacing: 3px;" placeholder="••••••" inputmode="numeric" maxlength="8" autocomplete="new-password" onkeydown="if(event.key==='Enter') Amolnama.linkPhoneAndPin()" required aria-required="true">
                         <button type="button" class="pin-toggle-btn" aria-label="Show Confirm PIN" onclick="Amolnama.togglePinVisibility('link-pin-confirm', this)">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
                         </button>
@@ -1736,7 +1781,7 @@
                 <button type="button" id="btn-save-phone-pin" class="btn-primary-full" style="height: 48px; border-radius: 14px; font-weight: 700; background: #047857;" onclick="Amolnama.linkPhoneAndPin()">SAVE & LINK TO ACCOUNT</button>
             </div>
 
-            <div id="link-phone-error" style="color: var(--danger-text); font-size: 0.85rem; text-align: center; margin-top: 4px; min-height: 18px;"></div>
+            <div id="link-phone-error" role="alert" aria-live="assertive" aria-atomic="true" style="color: var(--danger-text); font-size: 0.85rem; text-align: center; margin-top: 4px; min-height: 18px;"></div>
             
             <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 8px;" onclick="closeModal('modal-link-phone')">Cancel</button>
         </div>

@@ -1,8 +1,72 @@
 // src/utils/ui-helpers.js
-import { safeStorageGetJson } from './helpers.js';
+import { safeStorageGetJson, debounce } from './helpers.js';
+
+// Re-exported so search inputs can debounce re-renders (P2-17) via ui-helpers.
+export { debounce };
 
 let alertConfirmCallback = null;
+let alertFocusTarget = 'confirm';
 const modalOpenerMap = new Map();
+// Open-order modal stack (P2-20): Escape/focus-trap act on the most recently
+// opened modal, not the last one in DOM order.
+const modalStack = [];
+let inertedElements = [];
+
+export function getTopModalId() {
+    for (let i = modalStack.length - 1; i >= 0; i--) {
+        const el = typeof document !== 'undefined' ? document.getElementById(modalStack[i]) : null;
+        if (el && el.classList && el.classList.contains('active')) return modalStack[i];
+    }
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+        const active = Array.from(document.querySelectorAll('.modal-overlay.active'));
+        if (active.length > 0) return active[active.length - 1].id || null;
+    }
+    return null;
+}
+
+function restoreInert() {
+    inertedElements.forEach(({ el, prevInert, prevAriaHidden }) => {
+        try {
+            if ('inert' in el) el.inert = prevInert;
+            if (prevInert) el.setAttribute('inert', ''); else el.removeAttribute('inert');
+            if (prevAriaHidden === null) el.removeAttribute('aria-hidden');
+            else el.setAttribute('aria-hidden', prevAriaHidden);
+        } catch (_) {}
+    });
+    inertedElements = [];
+}
+
+// Inert everything outside the top modal so background content leaves the
+// tab order / accessibility tree while a dialog is open (P2-15).
+export function refreshInert() {
+    restoreInert();
+    const topId = getTopModalId();
+    if (!topId || typeof document === 'undefined' || !document.body) return;
+    const top = document.getElementById(topId);
+    if (!top || !top.parentElement) return;
+    const keepIds = new Set(['flash-live-region', 'offline-banner', 'offline-sync-banner']);
+    let node = top;
+    while (node && node !== document.body && node.parentElement) {
+        const parent = node.parentElement;
+        Array.from(parent.children || []).forEach(sibling => {
+            if (sibling === node) return;
+            if (keepIds.has(sibling.id)) return;
+            if (sibling.classList && (sibling.classList.contains('flash-pill') || sibling.classList.contains('pwa-update-banner'))) return;
+            if (['SCRIPT', 'STYLE', 'LINK'].includes(sibling.tagName)) return;
+            inertedElements.push({
+                el: sibling,
+                prevInert: 'inert' in sibling ? !!sibling.inert : sibling.hasAttribute('inert'),
+                prevAriaHidden: sibling.getAttribute('aria-hidden')
+            });
+            try {
+                if ('inert' in sibling) sibling.inert = true;
+                sibling.setAttribute('inert', '');
+                sibling.setAttribute('aria-hidden', 'true');
+            } catch (_) {}
+        });
+        node = parent;
+    }
+}
 
 function getFocusableInModal(container) {
     if (!container || typeof container.querySelectorAll !== 'function') return [];
@@ -27,10 +91,10 @@ function ensureModalFocusTrap() {
 
     document.addEventListener('keydown', (e) => {
         if (typeof document.querySelectorAll !== 'function') return;
-        const activeModals = Array.from(document.querySelectorAll('.modal-overlay.active'));
-        if (activeModals.length === 0) return;
-
-        const topModal = activeModals[activeModals.length - 1];
+        const topId = getTopModalId();
+        if (!topId) return;
+        const topModal = document.getElementById(topId);
+        if (!topModal) return;
         if (e.key === 'Tab') {
             const focusable = getFocusableInModal(topModal);
             if (focusable.length === 0) return;
@@ -50,25 +114,60 @@ function ensureModalFocusTrap() {
                 }
             }
         } else if (e.key === 'Enter' && topModal.id === 'modal-app-alert' && document.activeElement === document.body) {
+            // Never Enter-confirm a destructive alert whose safe default is
+            // Cancel (review H9); focus Cancel instead.
             e.preventDefault();
-            executeAlertConfirm();
+            if (alertFocusTarget === 'cancel') {
+                document.getElementById('app-alert-cancel')?.focus?.();
+            } else {
+                executeAlertConfirm();
+            }
         }
     });
 }
 
-export function markInputError(elOrId) {
+export function markInputError(elOrId, message) {
     if (typeof document === 'undefined') return null;
     const el = typeof elOrId === 'string' ? document.getElementById(elOrId) : elOrId;
     if (!el) return null;
     if (el.classList && typeof el.classList.add === 'function') {
         el.classList.add('input-error');
     }
+    if (typeof el.setAttribute === 'function') el.setAttribute('aria-invalid', 'true');
+
+    // Inline error text wired via aria-describedby (P2-18)
+    let errorId = null;
+    if (el.id && typeof document.createElement === 'function') {
+        errorId = `${el.id}-error`;
+        let errorEl = typeof document.getElementById === 'function' ? document.getElementById(errorId) : null;
+        if (!errorEl) {
+            errorEl = document.createElement('div');
+            errorEl.id = errorId;
+            errorEl.className = 'input-error-message';
+            if (typeof errorEl.setAttribute === 'function') errorEl.setAttribute('role', 'alert');
+            const anchor = (typeof el.closest === 'function' && el.closest('.custom-select-wrapper')) || el;
+            if (anchor.parentNode && typeof anchor.parentNode.insertBefore === 'function') {
+                anchor.parentNode.insertBefore(errorEl, anchor.nextSibling || null);
+            }
+        }
+        errorEl.innerText = message || 'Please check this field.';
+        if (typeof el.getAttribute === 'function' && typeof el.setAttribute === 'function') {
+            const existing = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+            if (!existing.includes(errorId)) existing.push(errorId);
+            el.setAttribute('aria-describedby', existing.join(' '));
+        }
+    }
+
     const wrapper = typeof el.closest === 'function' ? el.closest('.custom-select-wrapper') : null;
     const customTrigger = wrapper && typeof wrapper.querySelector === 'function'
         ? wrapper.querySelector('.custom-select-trigger')
         : null;
     if (customTrigger && customTrigger.classList && typeof customTrigger.classList.add === 'function') {
         customTrigger.classList.add('input-error');
+        if (typeof customTrigger.setAttribute === 'function') {
+            customTrigger.setAttribute('aria-invalid', 'true');
+            if (errorId) customTrigger.setAttribute('aria-describedby', errorId);
+        }
         if (typeof customTrigger.focus === 'function') {
             try { customTrigger.focus(); } catch (_) {}
         }
@@ -87,15 +186,32 @@ export function markInputError(elOrId) {
 export function clearInputError(elOrId) {
     if (typeof document === 'undefined') return;
     const el = typeof elOrId === 'string' ? document.getElementById(elOrId) : elOrId;
-    if (el && el.classList && typeof el.classList.remove === 'function') {
+    if (!el) return;
+    if (el.classList && typeof el.classList.remove === 'function') {
         el.classList.remove('input-error');
     }
-    const wrapper = el && typeof el.closest === 'function' ? el.closest('.custom-select-wrapper') : null;
+    if (typeof el.removeAttribute === 'function') el.removeAttribute('aria-invalid');
+    if (el.id) {
+        const errorId = `${el.id}-error`;
+        const errorEl = typeof document.getElementById === 'function' ? document.getElementById(errorId) : null;
+        if (errorEl && typeof errorEl.remove === 'function') errorEl.remove();
+        if (typeof el.getAttribute === 'function' && typeof el.setAttribute === 'function') {
+            const remaining = (el.getAttribute('aria-describedby') || '')
+                .split(/\s+/).filter(id => id && id !== errorId);
+            if (remaining.length > 0) el.setAttribute('aria-describedby', remaining.join(' '));
+            else if (typeof el.removeAttribute === 'function') el.removeAttribute('aria-describedby');
+        }
+    }
+    const wrapper = typeof el.closest === 'function' ? el.closest('.custom-select-wrapper') : null;
     const customTrigger = wrapper && typeof wrapper.querySelector === 'function'
         ? wrapper.querySelector('.custom-select-trigger')
         : null;
     if (customTrigger && customTrigger.classList && typeof customTrigger.classList.remove === 'function') {
         customTrigger.classList.remove('input-error');
+        if (typeof customTrigger.removeAttribute === 'function') {
+            customTrigger.removeAttribute('aria-invalid');
+            customTrigger.removeAttribute('aria-describedby');
+        }
     }
 }
 
@@ -132,6 +248,22 @@ export function showAppAlert(title, message, isConfirm = false, confirmCallback 
         confirmBtn.style.background = '#dc2626'; 
     }
     
+    const alertModal = document.getElementById('modal-app-alert');
+    if (alertModal) {
+        if (typeof alertModal.setAttribute === 'function') {
+            alertModal.setAttribute('role', 'alertdialog');
+            alertModal.setAttribute('aria-modal', 'true');
+            alertModal.setAttribute('aria-labelledby', 'app-alert-title');
+            alertModal.setAttribute('aria-describedby', 'app-alert-message');
+        }
+        // Destructive confirms focus Cancel so reflexive Enter cannot confirm (P3-12)
+        const destructive = isConfirm && /delete|remove|nuke|empty|kick|destroy|erase|wipe|clear all|reset/i.test(`${title} ${confirmText}`);
+        if (alertModal.dataset) {
+            alertModal.dataset.focusTarget = destructive ? 'app-alert-cancel' : 'app-alert-confirm';
+        }
+        alertFocusTarget = destructive ? 'cancel' : 'confirm';
+        if (destructive && confirmBtn.style) confirmBtn.style.background = '#b91c1c';
+    }
     alertConfirmCallback = confirmCallback;
     openModal('modal-app-alert');
 }
@@ -172,19 +304,27 @@ window.renderOfflineBanner = function(count) {
 
 export function showFlashMessage(text) {
     if (navigator.vibrate) navigator.vibrate(50); 
-    let msg = document.createElement('div'); 
+    let msg = document.createElement('div');
     msg.className = 'flash-pill';
+    msg.setAttribute('role', 'status');
+    msg.setAttribute('aria-live', 'polite');
+    msg.setAttribute('aria-atomic', 'true');
+    const liveRegion = document.getElementById('flash-live-region');
+    if (liveRegion) {
+        liveRegion.textContent = '';
+        setTimeout(() => { liveRegion.textContent = text; }, 30);
+    }
     // Use innerText to completely prevent Cross-Site Scripting (XSS)
     msg.innerText = text;
     
     // Inject smooth, native-feeling slide and scale spring animation directly
     msg.style.cssText = `
         position: fixed; top: calc(24px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%) translateY(-20px) scale(0.9);
-        background: rgba(18, 12, 38, 0.85); color: #ffffff; padding: 12px 24px; border-radius: 99px;
+        background: rgba(18, 12, 38, 0.92); color: #ffffff; padding: 12px 24px; border-radius: 16px;
         font-weight: 700; font-size: 0.9rem; box-shadow: 0 12px 32px rgba(124, 58, 237, 0.25);
-        border: 1px solid rgba(167, 139, 250, 0.2); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+        border: 1px solid rgba(167, 139, 250, 0.2); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
         z-index: 100000; opacity: 0; transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-        white-space: nowrap; pointer-events: none; text-align: center;
+        white-space: normal; overflow-wrap: anywhere; max-width: min(92vw, 480px); pointer-events: none; text-align: center;
     `;
     
     document.body.appendChild(msg); 
@@ -203,7 +343,7 @@ export function showFlashMessage(text) {
     }, 2700);
 }
 
-export function openModal(modalId) { 
+export function openModal(modalId) {
     if (typeof document === 'undefined') return;
     ensureModalFocusTrap();
     const modalEl = document.getElementById(modalId);
@@ -216,35 +356,73 @@ export function openModal(modalId) {
         modalOpenerMap.set(modalId, currentActive);
     }
 
+    // Dialog semantics (P2-15): role/aria-modal/aria-labelledby from heading
+    if (typeof modalEl.setAttribute === 'function') {
+        const existingRole = typeof modalEl.getAttribute === 'function' ? modalEl.getAttribute('role') : null;
+        if (!existingRole) modalEl.setAttribute('role', 'dialog');
+        modalEl.setAttribute('aria-modal', 'true');
+        const heading = typeof modalEl.querySelector === 'function'
+            ? modalEl.querySelector('h1, h2, h3, h4, .modal-title')
+            : null;
+        if (heading) {
+            if (!heading.id) heading.id = `${modalId}-title`;
+            if (typeof heading.setAttribute === 'function' && !heading.getAttribute('tabindex')) {
+                heading.setAttribute('tabindex', '-1');
+            }
+            modalEl.setAttribute('aria-labelledby', heading.id);
+        } else if (typeof modalEl.getAttribute === 'function' && !modalEl.getAttribute('aria-label')) {
+            modalEl.setAttribute('aria-label', modalId.replace(/^modal-/, '').replace(/-/g, ' '));
+        }
+    }
+
+    const stackIdx = modalStack.indexOf(modalId);
+    if (stackIdx >= 0) modalStack.splice(stackIdx, 1);
+    modalStack.push(modalId);
     modalEl.classList.add('active');
+    refreshInert();
 
     const scheduleFocus = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
     scheduleFocus(() => {
         if (!modalEl.classList.contains('active')) return;
-        const preferred = modalId === 'modal-app-alert'
-            ? document.getElementById('app-alert-confirm')
-            : getFocusableInModal(modalEl)[0];
+        let preferred = null;
+        const focusTargetId = modalEl.dataset && modalEl.dataset.focusTarget;
+        if (focusTargetId) preferred = document.getElementById(focusTargetId);
+        if (!preferred) {
+            const focusable = getFocusableInModal(modalEl);
+            // First form field, else heading, else close/first control (not the X by default)
+            // First form field — but not search boxes / qty keypad, where
+            // auto-focus would pop the soft keyboard over the sheet.
+            preferred = (modalId === 'modal-quantity' ? null : focusable.find(el =>
+                ['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName)
+                && el.type !== 'search' && !/search/i.test(el.id || '')))
+                || (typeof modalEl.querySelector === 'function' ? modalEl.querySelector('h1, h2, h3, h4, .modal-title') : null)
+                || focusable[0];
+        }
         if (preferred && typeof preferred.focus === 'function') {
             try { preferred.focus(); } catch (_) {}
         }
     });
 }
 
-export function closeModal(modalId) { 
+export function closeModal(modalId) {
     if (typeof document === 'undefined') return;
     if (modalId === 'modal-app-alert') {
         alertConfirmCallback = null;
     }
     const overlay = document.getElementById(modalId);
-    if (!overlay) return;
+    const stackIdx = modalStack.indexOf(modalId);
+    if (stackIdx >= 0) modalStack.splice(stackIdx, 1);
+    if (!overlay) { refreshInert(); return; }
     overlay.classList.remove('active');
     // Reset any inline transform/opacity left behind by drag physics or animation forwards-fill
-    const content = overlay.querySelector('.modal-content, .bottom-sheet');
-    if (content) {
+    const content = typeof overlay.querySelector === 'function'
+        ? overlay.querySelector('.modal-content, .bottom-sheet') : null;
+    if (content && content.style) {
         content.style.transform = '';
         content.style.transition = '';
         content.style.opacity = '';
     }
+    refreshInert();
     const opener = modalOpenerMap.get(modalId);
     modalOpenerMap.delete(modalId);
     if (opener && typeof opener.focus === 'function' && opener.isConnected !== false) {
@@ -295,6 +473,9 @@ export function initNetworkStatus() {
         if (!banner) {
             banner = document.createElement('div');
             banner.id = 'offline-sync-banner';
+            banner.setAttribute('role', 'status');
+            banner.setAttribute('aria-live', 'polite');
+            banner.setAttribute('aria-atomic', 'true');
             banner.style.cssText = `
                 position: fixed; top: 0; left: 0; right: 0; z-index: 100000;
                 color: #fff; padding: 10px 16px;
@@ -328,7 +509,7 @@ export function initNetworkStatus() {
                     Syncing Queue: ${count} pending sales...
                 </span>
                 <button onclick="if(window.syncOfflineTransactions) window.syncOfflineTransactions()" 
-                        style="background: #fff; color: #0369a1; border: none; padding: 4px 10px; border-radius: 4px; font-weight: 800; cursor: pointer; text-transform: uppercase; font-size: 0.75rem;">
+                        style="background: #fff; color: #0369a1; border: none; padding: 10px 14px; min-height: 44px; border-radius: 8px; font-weight: 800; cursor: pointer; text-transform: uppercase; font-size: 0.75rem;">
                     SYNC NOW
                 </button>
             `;
@@ -487,21 +668,39 @@ export function initCustomDropdowns() {
         trigger.setAttribute('role', 'combobox');
         trigger.setAttribute('aria-expanded', 'false');
         trigger.setAttribute('aria-haspopup', 'listbox');
-        
+        // Label from the native <label for> / aria-label so the combobox is named (P2-16)
+        const labelEl = select.id && typeof document.querySelector === 'function'
+            ? document.querySelector(`label[for="${select.id}"]`) : null;
+        const labelText = (labelEl && (labelEl.innerText || labelEl.textContent) || select.getAttribute('aria-label') || '')
+            .replace(/\*\s*$/, '').trim();
+        if (labelText) trigger.setAttribute('aria-label', labelText);
+        if (select.required || select.getAttribute('aria-required') === 'true') {
+            trigger.setAttribute('aria-required', 'true');
+        }
+        if (select.id) trigger.id = `${select.id}-trigger`;
+
         const optionsContainer = document.createElement('div');
         optionsContainer.className = 'custom-options';
         optionsContainer.setAttribute('role', 'listbox');
+        if (labelText) optionsContainer.setAttribute('aria-label', labelText);
+        if (select.id) {
+            optionsContainer.id = `${select.id}-options`;
+            trigger.setAttribute('aria-controls', optionsContainer.id);
+        }
 
         wrapper.appendChild(trigger);
         wrapper.appendChild(optionsContainer);
 
         let highlightIndex = -1;
+        let typeaheadBuffer = '';
+        let typeaheadTimer = null;
 
         const getSelectableOptions = () => Array.from(optionsContainer.querySelectorAll('.custom-option:not(.disabled)'));
 
         const clearHighlight = () => {
             optionsContainer.querySelectorAll('.custom-option.highlighted').forEach(o => o.classList.remove('highlighted'));
             highlightIndex = -1;
+            trigger.removeAttribute('aria-activedescendant');
         };
 
         const updateHighlight = () => {
@@ -509,6 +708,7 @@ export function initCustomDropdowns() {
             opts.forEach((o, i) => {
                 if (i === highlightIndex) {
                     o.classList.add('highlighted');
+                    if (o.id) trigger.setAttribute('aria-activedescendant', o.id);
                     if (typeof o.scrollIntoView === 'function') {
                         o.scrollIntoView({ block: 'nearest' });
                     }
@@ -516,6 +716,7 @@ export function initCustomDropdowns() {
                     o.classList.remove('highlighted');
                 }
             });
+            if (highlightIndex < 0) trigger.removeAttribute('aria-activedescendant');
         };
 
         const openDropdown = () => {
@@ -569,8 +770,10 @@ export function initCustomDropdowns() {
         };
 
         // Core rendering logic
+        let optionCounter = 0;
         const renderOptions = () => {
             optionsContainer.innerHTML = '';
+            optionCounter = 0;
             
             let selectedText = select.options[select.selectedIndex]?.text || 'Select...';
             // Render HTML structure safely without the variable
@@ -596,6 +799,7 @@ export function initCustomDropdowns() {
         const createOptionEl = (opt) => {
             const optEl = document.createElement('div');
             optEl.className = 'custom-option';
+            if (select.id) optEl.id = `${select.id}-option-${optionCounter++}`;
             optEl.setAttribute('role', 'option');
             optEl.setAttribute('aria-selected', opt.selected ? 'true' : 'false');
             if (opt.selected) optEl.classList.add('selected');
@@ -623,6 +827,7 @@ export function initCustomDropdowns() {
         // Magic: Auto-rebuild if the app adds new items to the original hidden select
         const observer = new MutationObserver(renderOptions);
         observer.observe(select, { childList: true });
+        select._customDropdownObserver = observer;
 
         // Click to toggle logic
         trigger.addEventListener('click', (e) => {
@@ -674,6 +879,26 @@ export function initCustomDropdowns() {
                     e.stopPropagation();
                     closeDropdown();
                 }
+            } else if (e.key === 'Home' || e.key === 'End') {
+                e.preventDefault();
+                if (!isOpen) openDropdown();
+                const opts = getSelectableOptions();
+                if (opts.length > 0) {
+                    highlightIndex = e.key === 'Home' ? 0 : opts.length - 1;
+                    updateHighlight();
+                }
+            } else if (e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                // Type-ahead: jump to first option starting with typed text
+                typeaheadBuffer += e.key.toLowerCase();
+                clearTimeout(typeaheadTimer);
+                typeaheadTimer = setTimeout(() => { typeaheadBuffer = ''; }, 700);
+                if (!isOpen) openDropdown();
+                const opts = getSelectableOptions();
+                const match = opts.findIndex(o => (o.innerText || o.textContent || '').trim().toLowerCase().startsWith(typeaheadBuffer));
+                if (match >= 0) {
+                    highlightIndex = match;
+                    updateHighlight();
+                }
             }
         });
     });
@@ -707,3 +932,26 @@ export function refreshCustomDropdowns(selectOrIds) {
     });
 }
 if (typeof window !== 'undefined') window.refreshCustomDropdowns = refreshCustomDropdowns;
+
+export function disconnectCustomDropdownObservers() {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+    document.querySelectorAll('select.settings-input').forEach(select => {
+        if (select._customDropdownObserver) {
+            select._customDropdownObserver.disconnect();
+            delete select._customDropdownObserver;
+        }
+    });
+}
+
+// Give every date input an accessible name (P2-16): explicit label wins,
+// otherwise aria-label from id/placeholder context.
+export function initDatePickerLabels() {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+    document.querySelectorAll('input[type="date"], input[type="datetime-local"]').forEach(input => {
+        if (input.getAttribute('aria-label') || input.getAttribute('aria-labelledby')) return;
+        const labelEl = input.id && typeof document.querySelector === 'function'
+            ? document.querySelector(`label[for="${input.id}"]`) : null;
+        const text = labelEl && (labelEl.innerText || labelEl.textContent);
+        input.setAttribute('aria-label', text ? text.replace(/\*\s*$/, '').trim() : 'Select date');
+    });
+}
