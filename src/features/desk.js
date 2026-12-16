@@ -1,12 +1,13 @@
 // src/features/desk.js
-import { collection, doc, setDoc, getDoc, getDocs, updateDoc, query, where, orderBy, limit, serverTimestamp, writeBatch } from "firebase/firestore";
+import { collection, doc, setDoc, getDoc, getDocs, updateDoc, query, where, limit, serverTimestamp, writeBatch, runTransaction } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
-import { getStrictDate, formatLocalISODate, escapeHtml, escapeJsSingleQuote, generateTxId, safeStorageGetJson, safeStorageSet } from '../utils/helpers.js';
+import { getStrictDate, getBusinessISODate, escapeHtml, escapeJsSingleQuote, generateTxId, roundMoney, num, safeStorageGetJson, safeStorageSet } from '../utils/helpers.js';
 import { isSessionForDate, txBelongsToDeskOnDate, findOrphanedDeskTransactions } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal } from '../utils/ui-helpers.js';
-import { getInventoryChange, getPhysicalItems, getNormalizedTrackAs } from './inventory.js';
+import { getInventoryChange, getNormalizedTrackAs } from './inventory.js';
 import { canUserPerformCashActions, openManagerCashModal } from './transfers.js';
+import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 import { priorityInventorySortOrder } from '../core/constants.js';
 import {
     ReadCache,
@@ -19,6 +20,54 @@ const ROLLOVER_DATE_STORAGE_KEY = 'amolnama_last_rollover_date';
 
 let refreshingSessionPromise = null;
 const healedOrphanTxIds = new Set();
+
+// Coerce stored (possibly type-confused, audit P0-3) numerics before render/math.
+const fmtMoney = (v) => roundMoney(num(v));
+const fmtQty = (v) => Math.trunc(num(v));
+
+/**
+ * Pure closing math (audit P1-9): real counted cash vs expected.
+ * variance = actual - expected (negative = shortage);
+ * managerDrop = counted cash handed over after retaining the float.
+ */
+export function computeClosingVariance({ expectedCash = 0, actualCash = 0, retainedFloat = 0 } = {}) {
+    const expected = roundMoney(num(expectedCash));
+    const actual = roundMoney(num(actualCash));
+    const retained = roundMoney(Math.max(0, num(retainedFloat)));
+    return {
+        expectedCash: expected,
+        actualCash: actual,
+        retainedFloat: retained,
+        variance: roundMoney(actual - expected),
+        managerDrop: roundMoney(Math.max(0, actual - retained))
+    };
+}
+
+/**
+ * Expected closing balances from a session doc + its transactions.
+ * Shared by initiateCloseDesk (display) and submitClosingReport (fresh
+ * recompute at submit time, so sales during counting are not lost).
+ */
+export function computeExpectedClosing(sessionData = {}, txs = []) {
+    let cash = roundMoney(num(sessionData?.openingBalances?.cash));
+    let mfs = 0;
+    const inventory = {};
+    Object.entries(sessionData?.openingBalances?.inventory || {}).forEach(([k, v]) => {
+        const normKey = getNormalizedTrackAs(k);
+        if (normKey) inventory[normKey] = (inventory[normKey] || 0) + fmtQty(v);
+    });
+    (Array.isArray(txs) ? txs : []).forEach(tx => {
+        if (!tx || tx.isDeleted) return;
+        cash += (tx.cashAmt !== undefined && tx.cashAmt !== null) ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+        mfs += (tx.mfsAmt !== undefined && tx.mfsAmt !== null) ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
+        const change = getInventoryChange(tx);
+        if (change !== 0) {
+            const normKey = getNormalizedTrackAs(tx.trackAs);
+            if (normKey) inventory[normKey] = (inventory[normKey] || 0) + fmtQty(change);
+        }
+    });
+    return { cash: roundMoney(cash), mfs: roundMoney(mfs), inventory };
+}
 
 async function fetchDeskTransactionsForRollover(deskId, sessionId, dateStr) {
     const uniqueDocs = new Map();
@@ -58,8 +107,8 @@ export async function ensureFreshTodaySession({ silent = true } = {}) {
             // Sync date picker to today if it was stuck on a previous day from an overnight tab
             if (typeof document !== 'undefined') {
                 const picker = document.getElementById('report-date-picker');
-                if (picker && picker.value !== formatLocalISODate(new Date())) {
-                    picker.value = formatLocalISODate(new Date());
+                if (picker && picker.value !== getBusinessISODate()) {
+                    picker.value = getBusinessISODate();
                 }
             }
 
@@ -105,12 +154,15 @@ export async function autoHealDeskOrphanedTransactions(deskId, activeSessionId, 
 
     healable.forEach(tx => healedOrphanTxIds.add(tx.docId));
     try {
-        const batch = writeBatch(db);
-        healable.forEach(tx => {
-            batch.update(doc(db, 'transactions', tx.docId), { sessionId: activeSessionId });
-            tx.sessionId = activeSessionId;
-        });
-        await batch.commit();
+        for (let i = 0; i < healable.length; i += 450) {
+            const chunk = healable.slice(i, i + 450);
+            const batch = writeBatch(db);
+            chunk.forEach(tx => {
+                batch.update(doc(db, 'transactions', tx.docId), { sessionId: activeSessionId });
+            });
+            await batch.commit();
+            chunk.forEach(tx => { tx.sessionId = activeSessionId; });
+        }
         return healable.length;
     } catch (err) {
         healable.forEach(tx => healedOrphanTxIds.delete(tx.docId));
@@ -132,21 +184,51 @@ export async function performLazyAutoClose() {
             }
         } catch (_) {}
 
-        // Check if system already rolled over today (Costs 1 read instead of 20+)
+        // P1-8: atomically CLAIM today's rollover on system_status so two
+        // first-logins cannot both run it (double auto-handover cash drops).
+        // A claim by someone else younger than 10 minutes aborts; an older
+        // claim is treated as crashed and may be taken over. If the claim
+        // transaction itself fails (offline), skip rollover gracefully —
+        // never run it unclaimed.
         const sysDocRef = doc(db, 'global', 'system_status');
-        const sysSnap = await getDoc(sysDocRef);
-        if (sysSnap.exists() && sysSnap.data().lastRolloverDate === todayStr) {
-            try { if (typeof localStorage !== 'undefined') localStorage.setItem(ROLLOVER_DATE_STORAGE_KEY, todayStr); } catch (_) {}
+        const claimUid = AppState.currentUser?.uid || 'unknown';
+        let claim;
+        try {
+            claim = await runTransaction(db, async (tx) => {
+                const snap = await tx.get(sysDocRef);
+                const data = snap.exists() ? snap.data() : {};
+                if (data.lastRolloverDate === todayStr) return { claimed: false, done: true };
+                const claimAgeMs = Date.now() - num(data.rolloverClaimAt);
+                if (data.rolloverClaimDate === todayStr && data.rolloverClaimBy && data.rolloverClaimBy !== claimUid && claimAgeMs < 10 * 60 * 1000) {
+                    return { claimed: false, done: false };
+                }
+                tx.set(sysDocRef, {
+                    rolloverClaimDate: todayStr,
+                    rolloverClaimBy: claimUid,
+                    rolloverClaimAt: Date.now()
+                }, { merge: true });
+                return { claimed: true, done: false };
+            });
+        } catch (claimErr) {
+            console.warn("Rollover claim failed (offline?), skipping rollover:", claimErr);
+            return;
+        }
+        if (!claim.claimed) {
+            if (claim.done) {
+                try { if (typeof localStorage !== 'undefined') localStorage.setItem(ROLLOVER_DATE_STORAGE_KEY, todayStr); } catch (_) {}
+            }
             return;
         }
 
         const desksSnap = await getDocs(collection(db, 'desks'));
+        let allDesksOk = true;
 
         for (const deskDoc of desksSnap.docs) {
+          try {
             const deskId = deskDoc.id;
             const deskData = deskDoc.data();
             let currentSessId = deskData.currentSessionId;
-            
+
             let lastSession = null;
             let lastSessionId = null;
             let needsRollover = false;
@@ -163,6 +245,9 @@ export async function performLazyAutoClose() {
                         lastSessionId = currentSessId;
                         needsRollover = true;
                     }
+                } else {
+                    // Pointer points at a missing session doc -> repair via rollover
+                    needsRollover = true;
                 }
             } else {
                 // No active pointer -> Check stored closing pointer before scanning history
@@ -182,116 +267,166 @@ export async function performLazyAutoClose() {
                 }
             }
 
-            if (needsRollover) {
-                // 2. Legacy fallback: Find the most recent session from the past ONLY if desk had no stored pointer/snapshot
-                if (!lastSession && !fastCarryOverInv) {
-                    try {
-                        const pastSnap = await getDocs(query(collection(db, 'sessions'), where('deskId', '==', deskId)));
-                        let maxTime = 0;
-                        pastSnap.forEach(docSnap => {
-                            let s = docSnap.data();
-                            if (s.dateStr === todayStr) return; // Ignore any blank ones already created for today
-                            
-                            let t = 0;
-                            if (s.openedAt) {
-                                if (typeof s.openedAt.toMillis === 'function') t = s.openedAt.toMillis();
-                                else if (s.openedAt.seconds) t = s.openedAt.seconds * 1000;
-                            }
-                            if (t === 0 && s.dateStr) {
-                                let pts = s.dateStr.split('/');
-                                if (pts.length === 3) t = new Date(`${pts[2]}-${pts[1]}-${pts[0]}T00:00:00`).getTime();
-                            }
-                            
-                            if (t > maxTime) {
-                                maxTime = t;
-                                lastSession = s;
-                                lastSessionId = docSnap.id;
-                            }
-                        });
-                    } catch (err) { console.error("History scan failed:", err); }
-                }
+            if (!needsRollover) continue;
 
-                let carryOverInv = fastCarryOverInv ? { ...fastCarryOverInv } : {};
-                let carryOverCash = 0;
+            // 2. Legacy fallback: Find the most recent session from the past ONLY if desk had no stored pointer/snapshot
+            if (!lastSession && !fastCarryOverInv) {
+                try {
+                    const pastSnap = await getDocs(query(collection(db, 'sessions'), where('deskId', '==', deskId)));
+                    let maxTime = 0;
+                    pastSnap.forEach(docSnap => {
+                        let sess = docSnap.data();
+                        if (sess.dateStr === todayStr) return; // Ignore any blank ones already created for today
 
-                // 3. Calculate leftovers from the found history
-                if (lastSession) {
-                    if (lastSession.openingBalances?.inventory) {
-                        Object.entries(lastSession.openingBalances.inventory).forEach(([k, v]) => {
-                            let normKey = getNormalizedTrackAs(k);
-                            if (normKey) carryOverInv[normKey] = (carryOverInv[normKey] || 0) + (parseInt(v, 10) || 0);
-                        });
-                    }
-                    if (lastSession.status === 'open') carryOverCash = parseFloat(lastSession.openingBalances?.cash) || 0;
-
-                    // Fetch ALL transactions for that session OR matching deskId + lastSession.dateStr
-                    const rolloverTxs = await fetchDeskTransactionsForRollover(deskId, lastSessionId, lastSession.dateStr);
-                    rolloverTxs.forEach(tx => {
-                        let change = getInventoryChange(tx);
-                        let normTrackAs = getNormalizedTrackAs(tx.trackAs);
-                        if (change !== 0 && normTrackAs) carryOverInv[normTrackAs] = (carryOverInv[normTrackAs] || 0) + change;
-                        if (lastSession.status === 'open') carryOverCash += (tx.cashAmt || 0);
-                    });
-
-                    // Seal the old session if it was left open
-                    if (lastSession.status === 'open') {
-                        let finalCash = carryOverCash;
-                        if (finalCash > 0) {
-                            await setDoc(doc(collection(db, 'transactions')), {
-                                id: Date.now() + Math.floor(Math.random() * 1000),
-                                receiptNo: `SYS-${Date.now().toString().slice(-4)}`,
-                                type: 'adjustment', name: 'System Auto-Handover',
-                                trackAs: 'Physical Cash', amount: finalCash, qty: 1,
-                                payment: 'Auto-Dropped to Manager', cashAmt: -Math.abs(finalCash), mfsAmt: 0,
-                                isDeleted: false, time: '11:59 PM', dateStr: lastSession.dateStr,
-                                deskId: deskId, sessionId: lastSessionId, agentId: 'system',
-                                agentName: 'System Auto-Close', timestamp: serverTimestamp()
-                            });
+                        let t = 0;
+                        if (sess.openedAt) {
+                            if (typeof sess.openedAt.toMillis === 'function') t = sess.openedAt.toMillis();
+                            else if (sess.openedAt.seconds) t = sess.openedAt.seconds * 1000;
                         }
-                        await updateDoc(doc(db, 'sessions', lastSessionId), {
-                            status: 'closed_by_system', closedAt: serverTimestamp(),
-                            expectedClosing: { cash: 0, inventory: carryOverInv }
+                        if (t === 0 && sess.dateStr) {
+                            let pts = sess.dateStr.split('/');
+                            if (pts.length === 3) t = new Date(`${pts[2]}-${pts[1]}-${pts[0]}T00:00:00`).getTime();
+                        }
+
+                        if (t > maxTime) {
+                            maxTime = t;
+                            lastSession = sess;
+                            lastSessionId = docSnap.id;
+                        }
+                    });
+                } catch (err) { console.error("History scan failed:", err); }
+            }
+
+            let carryOverInv = fastCarryOverInv ? { ...fastCarryOverInv } : {};
+            Object.keys(carryOverInv).forEach(k => { carryOverInv[k] = fmtQty(carryOverInv[k]); });
+            let carryOverCash = 0;
+
+            // 3. Calculate leftovers from the found history
+            const lastWasOpen = Boolean(lastSession && lastSession.status === 'open');
+            if (lastSession) {
+                if (lastSession.openingBalances?.inventory) {
+                    Object.entries(lastSession.openingBalances.inventory).forEach(([k, v]) => {
+                        let normKey = getNormalizedTrackAs(k);
+                        if (normKey) carryOverInv[normKey] = (carryOverInv[normKey] || 0) + fmtQty(v);
+                    });
+                }
+                if (lastWasOpen) carryOverCash = roundMoney(num(lastSession.openingBalances?.cash));
+                else carryOverCash = roundMoney(num(lastSession.retainedFloat ?? deskData.retainedFloat));
+
+                // Fetch ALL transactions for that session OR matching deskId + lastSession.dateStr
+                const rolloverTxs = await fetchDeskTransactionsForRollover(deskId, lastSessionId, lastSession.dateStr);
+                rolloverTxs.forEach(tx => {
+                    let change = getInventoryChange(tx);
+                    let normTrackAs = getNormalizedTrackAs(tx.trackAs);
+                    if (change !== 0 && normTrackAs) carryOverInv[normTrackAs] = (carryOverInv[normTrackAs] || 0) + fmtQty(change);
+                    if (lastWasOpen) carryOverCash += num(tx.cashAmt);
+                });
+                carryOverCash = roundMoney(carryOverCash);
+            }
+
+            // 4. One atomic batch per desk: deterministic handover (if the old
+            // session was left open with cash) + close old session +
+            // create/repair today's session + desk pointer. A rerun after a
+            // crash re-derives the same deterministic IDs, so no duplicate
+            // cash drop can be created.
+            const batch = writeBatch(db);
+            const deterministicId = `sess_${deskId}_${todayStr.replace(/\//g, '_')}`;
+            const sessionDocRef = doc(db, 'sessions', deterministicId);
+            let newStatus = lastWasOpen ? 'open' : 'closed';
+
+            if (lastSession && lastWasOpen) {
+                const finalCash = carryOverCash;
+                if (finalCash > 0) {
+                    const handoverId = `handover_${deskId}_${String(lastSession.dateStr || '').replace(/\//g, '_')}`;
+                    const handoverRef = doc(db, 'transactions', handoverId);
+                    const existingHandover = await getDoc(handoverRef);
+                    if (!existingHandover.exists()) {
+                        batch.set(handoverRef, {
+                            id: generateTxId(),
+                            clientTxId: handoverId,
+                            docId: handoverId,
+                            receiptNo: `SYS-${handoverId.slice(-8)}`,
+                            type: 'adjustment', name: 'System Auto-Handover',
+                            trackAs: 'Physical Cash', amount: finalCash, qty: 1,
+                            payment: 'Auto-Dropped to Manager', cashAmt: -Math.abs(finalCash), mfsAmt: 0,
+                            isDeleted: false, time: '11:59 PM', dateStr: lastSession.dateStr,
+                            deskId: deskId, sessionId: lastSessionId, agentId: 'system',
+                            agentName: 'System Auto-Close', createdByUid: claimUid,
+                            timestamp: serverTimestamp()
                         });
-                        carryOverCash = 0;
                     }
                 }
+                batch.update(doc(db, 'sessions', lastSessionId), {
+                    status: 'closed_by_system', closedAt: serverTimestamp(),
+                    expectedClosing: { cash: roundMoney(finalCash), inventory: carryOverInv }
+                });
+                carryOverCash = 0;
+            }
 
-                // 4. Create the new Saturday session or Repair an existing blank one
-                const deterministicId = `sess_${deskId}_${todayStr.replace(/\//g, '_')}`;
-                const sessionDocRef = doc(db, 'sessions', deterministicId);
-                let newSessionId = deterministicId;
-                let newStatus = (lastSession && lastSession.status === 'open') ? 'open' : 'closed';
-
-                const sessionSnap = await getDoc(sessionDocRef);
-                if (sessionSnap.exists()) {
-                    // REPAIR: Update the blank session already created today
-                    await updateDoc(sessionDocRef, {
-                        openingBalances: { cash: carryOverCash, inventory: carryOverInv }
-                    });
-                } else {
-                    // NEW: Create brand new session
-                    await setDoc(sessionDocRef, {
-                        deskId: deskId, dateStr: todayStr, 
-                        openedBy: 'System Auto-Rollover', openedByUid: 'system', openedAt: serverTimestamp(),
-                        status: newStatus, openingBalances: { cash: carryOverCash, inventory: carryOverInv }
-                    });
+            const sessionSnap = await getDoc(sessionDocRef);
+            if (sessionSnap.exists()) {
+                const existing = sessionSnap.data();
+                newStatus = existing.status === 'open' ? 'open' : newStatus;
+                // REPAIR only a truly blank session: no transactions yet AND
+                // blank/zero openings. Never overwrite openings of a session
+                // that already has activity (P1-8).
+                const openings = existing.openingBalances || {};
+                const openingsBlank = num(openings.cash) === 0 &&
+                    Object.values(openings.inventory || {}).every(v => fmtQty(v) === 0);
+                if (openingsBlank) {
+                    // Provisional offline-joined sessions (review B2) may be
+                    // repaired even after sales sync: opening balances are
+                    // additive to transaction math, so fixing them later is
+                    // correct and prevents permanent zero openings.
+                    let canRepair = existing.provisionalOpening === true;
+                    if (!canRepair) {
+                        const existingTxSnap = await getDocs(query(
+                            collection(db, 'transactions'),
+                            where('sessionId', '==', deterministicId),
+                            limit(1)
+                        ));
+                        canRepair = existingTxSnap.empty;
+                    }
+                    if (canRepair) {
+                        batch.update(sessionDocRef, {
+                            openingBalances: { cash: carryOverCash, inventory: carryOverInv },
+                            provisionalOpening: false
+                        });
+                    }
                 }
-
-                // 5. Finalize Desk Pointer (store lastSessionId & closing snapshot so future rollovers cost 0-1 reads)
-                await updateDoc(doc(db, 'desks', deskId), {
-                    status: newStatus,
-                    currentSessionId: newSessionId,
-                    lastSessionId: newSessionId,
-                    lastSessionDate: todayStr,
-                    lastClosingInventory: carryOverInv
+            } else {
+                batch.set(sessionDocRef, {
+                    deskId: deskId, dateStr: todayStr,
+                    openedBy: 'System Auto-Rollover', openedByUid: 'system', openedAt: serverTimestamp(),
+                    status: newStatus, openingBalances: { cash: carryOverCash, inventory: carryOverInv }
                 });
             }
+
+            // Desk pointer (store lastSessionId & closing snapshot so future rollovers cost 0-1 reads)
+            batch.set(doc(db, 'desks', deskId), {
+                status: newStatus,
+                currentSessionId: deterministicId,
+                lastSessionId: deterministicId,
+                lastSessionDate: todayStr,
+                lastClosingInventory: carryOverInv,
+                closingSnapshotValid: true
+            }, { merge: true });
+
+            await batch.commit();
+          } catch (deskErr) {
+            allDesksOk = false;
+            console.error(`Rollover failed for desk ${deskDoc.id}:`, deskErr);
+          }
         }
-        
-        // Mark rollover as complete for today so other agents logging in skip this heavy loop
-        await setDoc(doc(db, 'global', 'system_status'), { lastRolloverDate: todayStr }, { merge: true });
-        try { if (typeof localStorage !== 'undefined') localStorage.setItem(ROLLOVER_DATE_STORAGE_KEY, todayStr); } catch (_) {}
-        invalidateDeskCaches();
+
+        // Only stamp completion after EVERY desk succeeded; otherwise the
+        // claim expires in 10 minutes and a later login retries (per-desk
+        // batches + deterministic handover IDs make the retry idempotent).
+        if (allDesksOk) {
+            await setDoc(sysDocRef, { lastRolloverDate: todayStr }, { merge: true });
+            try { if (typeof localStorage !== 'undefined') localStorage.setItem(ROLLOVER_DATE_STORAGE_KEY, todayStr); } catch (_) {}
+            invalidateDeskCaches();
+        }
     } catch(e) { console.error("Rollover system failed:", e); }
 }
 
@@ -316,9 +451,9 @@ export async function loadFloorMap(_hasRetried = false) {
         let foundPersonal = false;
 
         if (desksSnapshot.empty && !_hasRetried) {
-            await setDoc(doc(db, 'desks', 'desk_1'), { name: 'Desk 1', status: 'closed', currentSessionId: null });
-            await setDoc(doc(db, 'desks', 'desk_2'), { name: 'Desk 2', status: 'closed', currentSessionId: null });
-            await setDoc(doc(db, 'desks', 'desk_3'), { name: 'Desk 3', status: 'closed', currentSessionId: null });
+            await setDoc(doc(db, 'desks', 'desk_1'), { name: 'Desk 1', status: 'closed', currentSessionId: null }, { merge: true });
+            await setDoc(doc(db, 'desks', 'desk_2'), { name: 'Desk 2', status: 'closed', currentSessionId: null }, { merge: true });
+            await setDoc(doc(db, 'desks', 'desk_3'), { name: 'Desk 3', status: 'closed', currentSessionId: null }, { merge: true });
             await loadFloorMap(true); return;
         }
 
@@ -376,7 +511,18 @@ export async function loadFloorMap(_hasRetried = false) {
         });
 
         if (!foundPersonal) {
-            await setDoc(doc(db, 'desks', personalDeskId), { name: myDrawerName, status: 'closed', currentSessionId: null, isPersonal: true });
+            try {
+                await runTransaction(db, async (tx) => {
+                    const ref = doc(db, 'desks', personalDeskId);
+                    const snap = await tx.get(ref);
+                    if (!snap.exists()) {
+                        tx.set(ref, { name: myDrawerName, status: 'closed', currentSessionId: null, isPersonal: true });
+                    }
+                });
+            } catch (_) {
+                // Fallback: merge only identity fields, never status/currentSessionId
+                await setDoc(doc(db, 'desks', personalDeskId), { name: myDrawerName, isPersonal: true }, { merge: true }).catch(() => {});
+            }
             personalDeskHTML = `
                 <div style="margin-bottom: 32px;">
                     <div style="font-size: 0.75rem; font-weight: 800; color: var(--accent-color); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; margin-left: 4px;">My Workspace</div>
@@ -474,8 +620,9 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
                         if (deskHint.canSkipHistoryScan) {
                             Object.entries(deskHint.carryOverInv || {}).forEach(([k, v]) => {
                                 const normKey = getNormalizedTrackAs(k);
-                                if (normKey) carryOverInv[normKey] = (carryOverInv[normKey] || 0) + (parseInt(v, 10) || 0);
+                                if (normKey) carryOverInv[normKey] = (carryOverInv[normKey] || 0) + fmtQty(v);
                             });
+                            carryOverCash = roundMoney(num(deskDocSnap.data().retainedFloat));
                             resolvedFromDeskSnapshot = true;
                         } else if (deskHint.pointerSessionId) {
                             const ptrSnap = await getDoc(doc(db, 'sessions', deskHint.pointerSessionId));
@@ -517,27 +664,76 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
                     if (lastSession.openingBalances?.inventory) {
                         Object.entries(lastSession.openingBalances.inventory).forEach(([k, v]) => {
                             let normKey = getNormalizedTrackAs(k);
-                            if (normKey) carryOverInv[normKey] = (carryOverInv[normKey] || 0) + (parseInt(v, 10) || 0);
+                            if (normKey) carryOverInv[normKey] = (carryOverInv[normKey] || 0) + fmtQty(v);
                         });
                     }
                     const rolloverTxs = await fetchDeskTransactionsForRollover(deskId, lastSessionId, lastSession.dateStr);
+                    const lastWasOpen = lastSession.status === 'open';
+                    if (lastWasOpen) carryOverCash = roundMoney(num(lastSession.openingBalances?.cash));
+                    else carryOverCash = roundMoney(num(lastSession.retainedFloat));
                     rolloverTxs.forEach(tx => {
                         let change = getInventoryChange(tx);
                         let normTrackAs = getNormalizedTrackAs(tx.trackAs);
                         if (change !== 0 && normTrackAs) carryOverInv[normTrackAs] = (carryOverInv[normTrackAs] || 0) + change;
+                        if (lastWasOpen) carryOverCash += (tx.cashAmt !== undefined && tx.cashAmt !== null) ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
                     });
+                    carryOverCash = roundMoney(carryOverCash);
+                    if (lastWasOpen && lastSessionId) {
+                        // Manual open must close out a left-open prior day the
+                        // same way rollover does (review B4), otherwise the
+                        // cash vanishes and rollover later skips this desk.
+                        const closeBatch = writeBatch(db);
+                        if (carryOverCash > 0) {
+                            const handoverId = `handover_${deskId}_${String(lastSession.dateStr || '').replace(/\//g, '_')}`;
+                            const handoverRef = doc(db, 'transactions', handoverId);
+                            const existingHandover = await getDoc(handoverRef);
+                            if (!existingHandover.exists()) {
+                                closeBatch.set(handoverRef, {
+                                    id: generateTxId(), clientTxId: handoverId, docId: handoverId,
+                                    receiptNo: `SYS-${handoverId.slice(-8)}`,
+                                    type: 'adjustment', name: 'System Auto-Handover',
+                                    trackAs: 'Physical Cash', amount: carryOverCash, qty: 1,
+                                    payment: 'Auto-Dropped to Manager', cashAmt: -Math.abs(carryOverCash), mfsAmt: 0,
+                                    isDeleted: false, time: '11:59 PM', dateStr: lastSession.dateStr,
+                                    deskId, sessionId: lastSessionId, agentId: 'system',
+                                    agentName: 'System Auto-Close', createdByUid: AppState.currentUser.uid,
+                                    timestamp: serverTimestamp()
+                                });
+                            }
+                        }
+                        closeBatch.update(doc(db, 'sessions', lastSessionId), {
+                            status: 'closed_by_system', closedAt: serverTimestamp(),
+                            expectedClosing: { cash: carryOverCash, inventory: carryOverInv }
+                        });
+                        await closeBatch.commit();
+                        carryOverCash = 0;
+                    }
                 }
 
                 activeSessionId = deterministicId;
-                await setDoc(sessionDocRef, {
-                    deskId: deskId, 
-                    dateStr: todayStr, 
-                    openedBy: AppState.userNickname || AppState.userDisplayName, 
-                    openedByUid: AppState.currentUser.uid, 
-                    openedAt: serverTimestamp(),
-                    status: 'open', 
-                    openingBalances: { cash: carryOverCash, inventory: carryOverInv },
-                    deskName: deskName
+                // Create-if-absent: a concurrent join/rollover may have just
+                // created today's session; never overwrite its openingBalances.
+                await runTransaction(db, async (tx) => {
+                    const snap = await tx.get(sessionDocRef);
+                    if (!snap.exists()) {
+                        tx.set(sessionDocRef, {
+                            deskId: deskId,
+                            dateStr: todayStr,
+                            openedBy: AppState.userNickname || AppState.userDisplayName,
+                            openedByUid: AppState.currentUser.uid,
+                            openedAt: serverTimestamp(),
+                            status: 'open',
+                            openingBalances: { cash: roundMoney(num(carryOverCash)), inventory: carryOverInv },
+                            deskName: deskName
+                        });
+                    } else if (snap.data().status !== 'open') {
+                        tx.update(sessionDocRef, {
+                            status: 'open',
+                            openedBy: AppState.userNickname || AppState.userDisplayName,
+                            openedByUid: AppState.currentUser.uid,
+                            deskName: deskName
+                        });
+                    }
                 });
 
                 await setDoc(doc(db, 'desks', deskId), { status: 'open', currentSessionId: activeSessionId, lastSessionId: activeSessionId, lastSessionDate: todayStr, name: deskName }, { merge: true });
@@ -564,13 +760,16 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
         
         const sessionSnap = await getDoc(doc(db, 'sessions', activeSessionId));
         if (sessionSnap.exists() && sessionSnap.data().openingBalances) {
-            let dbCash = parseFloat(sessionSnap.data().openingBalances.cash) || 0;
-            if (dbCash > 0) {
-                await updateDoc(doc(db, 'sessions', activeSessionId), { 'openingBalances.cash': 0 });
-                dbCash = 0;
-            }
+            // P1-10: opening balances are immutable after creation. Carried
+            // cash stays in the drawer; remove it only via an explicit
+            // adjustment transaction (Manager Drop), never silently here.
+            const dbCash = roundMoney(num(sessionSnap.data().openingBalances.cash));
             AppState.currentOpeningCash = dbCash;
-            AppState.currentOpeningInv = sessionSnap.data().openingBalances.inventory || {}; 
+            const openingInv = {};
+            Object.entries(sessionSnap.data().openingBalances.inventory || {}).forEach(([k, v]) => {
+                openingInv[k] = fmtQty(v);
+            });
+            AppState.currentOpeningInv = openingInv;
         }
 
         if (window.fetchTransactionsForDate) await window.fetchTransactionsForDate();
@@ -584,8 +783,14 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
             if (typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
         }
 
-    } catch(e) { 
-        console.error("Network/Permission error joining desk, entering Offline Mode fallback:", e); 
+    } catch(e) {
+        const errCode = String(e?.code || '');
+        if (errCode.includes('permission-denied')) {
+            console.error("Permission denied joining desk:", e);
+            if (!silent) showAppAlert("Access Denied", "You do not have permission to join this desk. Please contact your manager.");
+            return;
+        }
+        console.error("Network error joining desk, entering Offline Mode fallback:", e); 
         AppState.lastError = "Desk Join: " + (e.message || String(e));
         if (!silent) {
             showAppAlert("Offline Fallback", "Could not connect workspace to the database. Switched to Offline Mode. Error: " + (e.message || e), false, null, "OK");
@@ -612,7 +817,8 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
             status: 'open', 
             openingBalances: { cash: 0, inventory: {} },
             deskName: deskName,
-            isOfflineGenerated: true
+            isOfflineGenerated: true,
+            provisionalOpening: true
         };
 
         // 2. Cache it locally so it survives reloads
@@ -698,7 +904,7 @@ export function generateFloorDeskCard({ session, isMyDesk, liveCash, invDisplay,
             
             <div style="background: ${isMyDesk ? 'var(--surface-color)' : 'var(--bg-color)'}; border-radius: 12px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border: 1px solid var(--border-color);">
                 <span style="font-size: 0.85rem; font-weight: 700; color: ${isMyDesk ? 'var(--info-text)' : 'var(--text-secondary)'}; text-transform: uppercase; letter-spacing: 0.5px;">Live Cash</span>
-                <span class="tabular-nums" style="font-size: 1.35rem; font-weight: 800; color: var(--success-text); letter-spacing: -0.5px;">${liveCash} <span style="font-size: 0.9rem; opacity: 0.8;">Tk</span></span>
+                <span class="tabular-nums" style="font-size: 1.35rem; font-weight: 800; color: var(--success-text); letter-spacing: -0.5px;">${fmtMoney(liveCash)} <span style="font-size: 0.9rem; opacity: 0.8;">Tk</span></span>
             </div>
 
             <div style="margin-bottom: ${isMyDesk ? '8px' : '16px'};">
@@ -784,19 +990,19 @@ export async function renderLiveFloorTab() {
                 dateStr: todayStr
             }));
 
-            let liveCash = parseFloat(session.openingBalances?.cash) || 0;
+            let liveCash = roundMoney(num(session.openingBalances?.cash));
             let liveInv = {};
             if (session.openingBalances?.inventory) {
                 Object.entries(session.openingBalances.inventory).forEach(([k, v]) => {
                     let normKey = getNormalizedTrackAs(k);
-                    if (normKey) liveInv[normKey] = (liveInv[normKey] || 0) + (parseInt(v, 10) || 0);
+                    if (normKey) liveInv[normKey] = (liveInv[normKey] || 0) + fmtQty(v);
                 });
             }
             let liveServicesCount = 0;
 
             sessionTxs.forEach(tx => {
-                let safeCashAmt = tx.cashAmt !== undefined ? tx.cashAmt : (tx.payment === 'Cash' ? tx.amount : 0);
-                liveCash += safeCashAmt;
+                let safeCashAmt = (tx.cashAmt !== undefined && tx.cashAmt !== null) ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+                liveCash = roundMoney(liveCash + safeCashAmt);
                 
                 let change = getInventoryChange(tx);
                 if (change !== 0) {
@@ -809,13 +1015,13 @@ export async function renderLiveFloorTab() {
                         if (catItem) txCategory = catItem.cat;
                     }
                     if (txCategory === 'service' || txCategory === 'free-action') {
-                        liveServicesCount += Math.abs(tx.qty);
+                        liveServicesCount += Math.abs(fmtQty(tx.qty));
                     }
                 }
             });
 
             // Filter out inactive desks (no sales/product/service transactions today, 0 remaining physical stock, and 0 live cash)
-            let totalStockQty = Object.values(liveInv).reduce((sum, qty) => sum + Math.max(0, qty || 0), 0);
+            let totalStockQty = Object.values(liveInv).reduce((sum, qty) => sum + Math.max(0, fmtQty(qty)), 0);
             let hasSalesActivity = false;
             sessionTxs.forEach(tx => {
                 if (tx.type === 'Item' || tx.type === 'ERS' || tx.type === 'sale') {
@@ -837,7 +1043,8 @@ export async function renderLiveFloorTab() {
                 return a[0].localeCompare(b[0]);
             });
 
-            for (const [name, qty] of sortedLiveInv) {
+            for (const [name, rawQty] of sortedLiveInv) {
+                const qty = fmtQty(rawQty);
                 if (qty !== 0) {
                     let isLow = qty < 3;
                     let bg = isLow ? 'var(--danger-bg)' : 'var(--bg-color)';
@@ -1010,53 +1217,43 @@ export async function initiateCloseDesk() {
         }
 
         const sessionData = sessionSnap.data();
-        let expectedCash = parseFloat(sessionData.openingBalances?.cash) || 0;
-        let expectedMfs = 0;
-        let expectedInv = {};
-        if (sessionData.openingBalances?.inventory) {
-            Object.entries(sessionData.openingBalances.inventory).forEach(([k, v]) => {
-                let normKey = getNormalizedTrackAs(k);
-                if (normKey) expectedInv[normKey] = (expectedInv[normKey] || 0) + (parseInt(v, 10) || 0);
-            });
-        }
-
         const closeTxs = await fetchDeskTransactionsForRollover(
             AppState.currentDeskId,
             AppState.currentSessionId,
             sessionData.dateStr || getStrictDate()
         );
+        const expected = computeExpectedClosing(sessionData, closeTxs);
+        const expectedCash = expected.cash;
+        const expectedMfs = expected.mfs;
+        const expectedInv = expected.inventory;
+        expectedClosingStats = expected;
 
-        closeTxs.forEach(tx => {
-            let safeCashAmt = tx.cashAmt !== undefined ? tx.cashAmt : (tx.payment === 'Cash' ? tx.amount : 0);
-            expectedCash += safeCashAmt; 
-            expectedMfs += (tx.mfsAmt !== undefined ? tx.mfsAmt : (tx.payment === 'MFS' ? tx.amount : 0));
-            
-            let change = getInventoryChange(tx);
-            if (change !== 0) {
-                let normKey = getNormalizedTrackAs(tx.trackAs);
-                if (normKey) expectedInv[normKey] = (expectedInv[normKey] || 0) + change;
-            }
-        });
-
-        expectedClosingStats = { cash: expectedCash, mfs: expectedMfs, inventory: expectedInv };
-
+        // P1-9: real physical count inputs for EVERY tracked item, including
+        // zero and negative expected (negative highlighted, never hidden).
         let invHTML = '';
-        let itemsToCount = Object.keys(expectedInv);
-        
-        if(itemsToCount.length === 0) invHTML = '<p style="text-align:center; color: var(--text-secondary); font-size: 0.9rem;">No physical inventory tracked today.</p>';
-        else {
+        const itemsToCount = Object.keys(expectedInv).sort((a, b) => {
+            const ia = priorityInventorySortOrder.indexOf(a);
+            const ib = priorityInventorySortOrder.indexOf(b);
+            if (ia !== -1 && ib !== -1) return ia - ib;
+            if (ia !== -1) return -1;
+            if (ib !== -1) return 1;
+            return a.localeCompare(b);
+        });
+        const hasNegative = itemsToCount.some(name => fmtQty(expectedInv[name]) < 0);
+
+        if (itemsToCount.length === 0) {
+            invHTML = '<p style="text-align:center; color: var(--text-secondary); font-size: 0.9rem;">No physical inventory tracked today.</p>';
+        } else {
             itemsToCount.forEach(itemName => {
-                let qty = expectedInv[itemName];
-                if (qty > 0) {
-                    invHTML += `
-                        <div style="display:flex; justify-content:space-between; align-items:center; padding: 6px 0; border-bottom:1px dashed var(--border-color); font-size: 0.9rem;">
-                            <span style="color:var(--text-secondary); font-weight: 600;">${escapeHtml(itemName)}</span>
-                            <span class="tabular-nums" style="color:var(--text-primary); font-weight: 800;">${qty}</span>
-                        </div>
-                    `;
-                }
+                const qty = fmtQty(expectedInv[itemName]);
+                const negative = qty < 0;
+                invHTML += `
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding: 8px 0; border-bottom:1px dashed var(--border-color); font-size: 0.9rem; ${negative ? 'background: var(--danger-bg); border-radius: 8px; padding-left: 8px; padding-right: 8px;' : ''}">
+                        <span style="color:${negative ? 'var(--danger-text)' : 'var(--text-secondary)'}; font-weight: 600;">${escapeHtml(itemName)}${negative ? ' ⚠ negative expected' : ''}<br><span class="tabular-nums" style="font-size:0.75rem; font-weight:700;">Expected: ${qty}</span></span>
+                        <input type="number" class="close-count-input" data-item="${escapeHtml(itemName)}" min="0" step="1" inputmode="numeric" placeholder="Counted" aria-label="Counted ${escapeHtml(itemName)}" style="width:110px; padding:10px; border:1px solid ${negative ? 'var(--danger-border)' : 'var(--border-color)'}; border-radius:10px; text-align:right; font-weight:800;">
+                    </div>
+                `;
             });
-            if (!invHTML) invHTML = '<p style="text-align:center; color: var(--text-secondary); font-size: 0.9rem;">All tracked stock is at 0.</p>';
         }
 
         const modalContent = `
@@ -1066,15 +1263,21 @@ export async function initiateCloseDesk() {
             </div>
 
             <div style="flex: 1; overflow-y: auto; padding: 24px 20px; padding-bottom: calc(24px + env(safe-area-inset-bottom));">
-                <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 24px; line-height: 1.5;">Please hand over the following expected cash and items to your manager. This will permanently seal your shift.</p>
-          
+                <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 24px; line-height: 1.5;">Count the physical cash and stock in the drawer and enter the real numbers. Any difference from expected is recorded as variance. This will permanently seal your shift.</p>
+                ${hasNegative ? '<p style="color: var(--danger-text); background: var(--danger-bg); border:1px solid var(--danger-border); border-radius:12px; padding:12px; font-size:0.85rem; font-weight:700; margin-bottom:16px;">⚠ Some items have negative expected stock. Count carefully — sealing will ask you to confirm.</p>' : ''}
+
                 <div class="admin-form-card" style="margin-bottom: 24px; padding: 20px; border: 2px solid var(--success-border); background: var(--success-bg);">
-                    <label style="display: block; font-size: 0.8rem; font-weight: 800; color: var(--success-text); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;">Expected Cash Handover</label>
-                    <div class="tabular-nums" style="font-size: 2rem; font-weight: 900; color: var(--success-text);">${expectedCash} Tk</div>
-                    <div class="tabular-nums" style="font-size: 0.85rem; font-weight: 600; color: var(--success-text); margin-top: 4px;">Expected MFS: ${expectedMfs} Tk</div>
+                    <label style="display: block; font-size: 0.8rem; font-weight: 800; color: var(--success-text); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;">Expected Cash in Drawer</label>
+                    <div class="tabular-nums" style="font-size: 2rem; font-weight: 900; color: var(--success-text);">${fmtMoney(expectedCash)} Tk</div>
+                    <div class="tabular-nums" style="font-size: 0.85rem; font-weight: 600; color: var(--success-text); margin-top: 4px;">Expected MFS: ${fmtMoney(expectedMfs)} Tk</div>
+                    <label for="close-actual-cash" style="display:block; font-size:0.8rem; font-weight:800; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px; margin:16px 0 6px;">Physical Cash Counted (Tk) *</label>
+                    <input type="number" id="close-actual-cash" min="0" step="0.01" inputmode="decimal" placeholder="Count the drawer cash" style="width:100%; box-sizing:border-box; padding:12px; border:1px solid var(--border-color); border-radius:10px; font-weight:800; font-size:1.05rem;">
+                    <label for="close-retained-float" style="display:block; font-size:0.8rem; font-weight:800; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px; margin:14px 0 6px;">Retained Float Left in Drawer (Tk)</label>
+                    <input type="number" id="close-retained-float" min="0" step="0.01" inputmode="decimal" placeholder="0" value="0" style="width:100%; box-sizing:border-box; padding:12px; border:1px solid var(--border-color); border-radius:10px; font-weight:800;">
+                    <div style="font-size:0.8rem; color: var(--text-secondary); margin-top:8px;">Manager drop = counted cash − retained float.</div>
                 </div>
 
-                <div style="font-size: 0.8rem; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 12px;">Expected Physical Stock</div>
+                <div style="font-size: 0.8rem; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 12px;">Count Physical Stock</div>
                 <div class="admin-form-card" style="padding: 16px; margin-bottom: 32px; background: var(--surface-strong); border: 1px solid var(--border-color);">
                     ${invHTML}
                 </div>
@@ -1095,66 +1298,179 @@ export async function initiateCloseDesk() {
 
 export async function submitClosingReport() {
     if (isClosingDesk) return;
-    if (!AppState.currentDeskId || !AppState.currentSessionId) {
+    if (!AppState.currentDeskId || !AppState.currentSessionId || !AppState.currentUser) {
         showAppAlert("Error", "You are not assigned to an open desk.");
         return;
     }
 
-    isClosingDesk = true;
-    actualClosingStats.cash = expectedClosingStats.cash;
-    actualClosingStats.inventory = expectedClosingStats.inventory;
-
+    const deskId = AppState.currentDeskId;
+    const sessionId = AppState.currentSessionId;
     const closeBtn = document.querySelector('#close-desk-content button[onclick*="submitClosingReport"]');
+
+    isClosingDesk = true;
     if (typeof window.setButtonLoading === 'function') {
         window.setButtonLoading(closeBtn, true, 'Sealing Desk...');
     }
 
     try {
-        await setDoc(doc(collection(db, 'eod_reports')), {
-            deskId: AppState.currentDeskId,
-            sessionId: AppState.currentSessionId,
-            dateStr: getStrictDate(),
+        // Recompute expected FRESH at submit: sales recorded while counting
+        // must be in the expected figures the variance is measured against.
+        const sessionSnap = await getDoc(doc(db, 'sessions', sessionId));
+        if (!sessionSnap.exists()) {
+            showAppAlert("Error", "Active desk session could not be found.");
+            return;
+        }
+        const sessionData = sessionSnap.data();
+        if (sessionData.status && sessionData.status !== 'open') {
+            showAppAlert("Already Closed", "This desk session has already been sealed. Refresh the app to see the latest state.");
+            return;
+        }
+        const closeDateStr = sessionData.dateStr || getStrictDate();
+        const closeTxs = await fetchDeskTransactionsForRollover(deskId, sessionId, closeDateStr);
+        const expected = computeExpectedClosing(sessionData, closeTxs);
+        expectedClosingStats = expected;
+
+        // Read the physical count. If the inputs are absent entirely
+        // (programmatic/back-compat call without the modal), fall back to
+        // expected; if the cash input is present it is REQUIRED.
+        const cashInput = document.getElementById('close-actual-cash');
+        const floatInput = document.getElementById('close-retained-float');
+        const countInputs = Array.from(document.querySelectorAll('.close-count-input'));
+
+        let actualCash;
+        if (cashInput) {
+            const raw = String(cashInput.value ?? '').trim();
+            if (raw === '' || !Number.isFinite(Number(raw)) || Number(raw) < 0) {
+                showAppAlert("Count Required", "Enter the physical cash you counted in the drawer before sealing.");
+                cashInput.focus?.();
+                return;
+            }
+            actualCash = roundMoney(Number(raw));
+        } else {
+            actualCash = expected.cash;
+        }
+        const retainedRaw = floatInput ? String(floatInput.value ?? '').trim() : '';
+        const retainedFloat = retainedRaw === '' ? 0 : roundMoney(Math.max(0, num(retainedRaw)));
+        if (retainedFloat > actualCash) {
+            showAppAlert("Invalid Float", "Retained float cannot be more than the counted cash.");
+            return;
+        }
+
+        const countedInv = {};
+        if (countInputs.length > 0) {
+            for (const input of countInputs) {
+                const itemName = input.dataset?.item;
+                if (!itemName) continue;
+                const raw = String(input.value ?? '').trim();
+                if (raw === '' || !Number.isFinite(Number(raw)) || Number(raw) < 0) {
+                    showAppAlert("Count Required", `Enter the counted quantity for ${itemName} before sealing.`);
+                    input.focus?.();
+                    return;
+                }
+                countedInv[itemName] = Math.trunc(Number(raw));
+            }
+            // Items that appeared in expected after the modal opened (fresh
+            // recompute) have no input; carry their expected value.
+            Object.entries(expected.inventory).forEach(([k, v]) => {
+                if (!(k in countedInv)) countedInv[k] = fmtQty(v);
+            });
+        } else {
+            Object.entries(expected.inventory).forEach(([k, v]) => { countedInv[k] = fmtQty(v); });
+        }
+
+        const { variance, managerDrop } = computeClosingVariance({
+            expectedCash: expected.cash,
+            actualCash,
+            retainedFloat
+        });
+        const itemVariance = {};
+        let hasItemVariance = false;
+        Object.keys({ ...expected.inventory, ...countedInv }).forEach(k => {
+            const diff = fmtQty(countedInv[k]) - fmtQty(expected.inventory[k]);
+            if (diff !== 0) { itemVariance[k] = diff; hasItemVariance = true; }
+        });
+        const negativeItems = Object.entries(expected.inventory)
+            .filter(([, v]) => fmtQty(v) < 0)
+            .map(([k, v]) => `${k}: ${fmtQty(v)}`);
+
+        if ((variance !== 0 || hasItemVariance || negativeItems.length > 0) &&
+            typeof window !== 'undefined' && typeof window.confirm === 'function') {
+            const lines = [];
+            if (variance !== 0) lines.push(`Cash variance: ${variance} Tk (counted ${actualCash}, expected ${expected.cash}).`);
+            if (hasItemVariance) lines.push(`Stock variance: ${Object.entries(itemVariance).map(([k, v]) => `${k} ${v > 0 ? '+' : ''}${v}`).join(', ')}.`);
+            if (negativeItems.length > 0) lines.push(`Negative expected stock: ${negativeItems.join(', ')}.`);
+            if (!window.confirm(`${lines.join('\n')}\n\nSeal the desk with these counts?`)) {
+                return;
+            }
+        }
+
+        actualClosingStats = { cash: actualCash, mfs: expected.mfs, inventory: countedInv };
+        const auditMeta = getImpersonationAuditMeta(AppState);
+        const eodId = `eod_${sessionId}`;
+
+        // ONE atomic batch, deterministic EOD id: retry after a partial
+        // failure overwrites the same report instead of duplicating it.
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'eod_reports', eodId), {
+            docId: eodId,
+            clientTxId: eodId,
+            deskId,
+            sessionId,
+            dateStr: closeDateStr,
             submittedBy: AppState.userNickname || AppState.userDisplayName,
+            submittedByUid: AppState.currentUser.uid,
+            createdByUid: AppState.realUser?.uid || AppState.currentUser.uid,
             submittedAt: serverTimestamp(),
-            expectedClosing: expectedClosingStats,
+            expectedClosing: expected,
             actualClosing: actualClosingStats,
-            variance: 0, 
-            managerDrop: expectedClosingStats.cash,
-            retainedFloat: 0
+            variance,
+            itemVariance,
+            managerDrop,
+            retainedFloat,
+            ...(auditMeta || {})
         });
-
-        await updateDoc(doc(db, 'sessions', AppState.currentSessionId), {
-            status: 'closed', closedAt: serverTimestamp()
+        batch.update(doc(db, 'sessions', sessionId), {
+            status: 'closed', closedAt: serverTimestamp(),
+            expectedClosing: expected,
+            actualClosing: actualClosingStats,
+            variance,
+            itemVariance,
+            managerDrop,
+            retainedFloat
         });
-
-        await updateDoc(doc(db, 'desks', AppState.currentDeskId), {
+        batch.set(doc(db, 'desks', deskId), {
             status: 'closed',
             currentSessionId: null,
-            lastSessionId: AppState.currentSessionId,
-            lastSessionDate: getStrictDate(),
-            lastClosingInventory: expectedClosingStats.inventory || {}
-        });
-
-        await updateDoc(doc(db, 'users', AppState.currentUser.uid), {
+            lastSessionId: sessionId,
+            lastSessionDate: closeDateStr,
+            lastClosingInventory: countedInv,
+            closingSnapshotValid: true,
+            retainedFloat,
+            lastManagerDrop: managerDrop
+        }, { merge: true });
+        batch.set(doc(db, 'users', AppState.currentUser.uid), {
             assignedDeskId: null, assignedDate: null
-        });
+        }, { merge: true });
+        await batch.commit();
         invalidateDeskCaches();
 
-        // Only run cleanup if all database writes succeed
+        // Only run cleanup if the batch succeeds
         closeModal('modal-close-desk');
-        showFlashMessage("Desk Sealed! Shift complete.");
-        
+        showFlashMessage(variance === 0 ? "Desk Sealed! Shift complete." : `Desk Sealed with ${variance} Tk variance.`);
+        AppState.currentOpeningCash = retainedFloat;
+
         AppState.currentDeskId = null;
         AppState.currentSessionId = null;
         AppState.currentSessionDate = '';
         AppState.viewingDeskId = null;
-        document.getElementById('header-title').innerText = 'Floor Map';
-        
-        if(window.fetchTransactionsForDate) window.fetchTransactionsForDate();
-        if(window.switchTab) window.switchTab('floor', 'Live Floor Map');
-        loadFloorMap(); 
+        const headerTitle = document.getElementById('header-title');
+        if (headerTitle) headerTitle.innerText = 'Floor Map';
 
-    } catch (e) { 
+        if (window.fetchTransactionsForDate) window.fetchTransactionsForDate();
+        if (window.switchTab) window.switchTab('floor', 'Live Floor Map');
+        loadFloorMap();
+
+    } catch (e) {
         console.error("Failed to close desk:", e);
         if (typeof window.showAppAlert === 'function') {
             window.showAppAlert("Sync Error", "Could not seal the desk. Check your connection to ensure the data is saved safely.");
