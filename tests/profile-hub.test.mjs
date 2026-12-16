@@ -1,8 +1,7 @@
 // tests/profile-hub.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
+import { readSrc, readIndexHtml, readStyleCss } from './helpers/harness.mjs';
 
 function createMockClassList(initial = []) {
     const set = new Set(initial);
@@ -108,11 +107,10 @@ const { clearRatesSearch, clearManageRatesSearch } = await import('../src/featur
 const { renderUsersList, filterUsersByRole, clearUsersSearch, clearAdminSearch } = await import('../src/features/admin.js');
 const { formatLocalISODate } = await import('../src/utils/helpers.js');
 
-const rootDir = process.cwd();
-const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf-8');
-const styleCss = fs.readFileSync(path.join(rootDir, 'src', 'style.css'), 'utf-8');
-const mainJs = fs.readFileSync(path.join(rootDir, 'src', 'main.js'), 'utf-8');
-const adminJs = fs.readFileSync(path.join(rootDir, 'src', 'features', 'admin.js'), 'utf-8');
+const indexHtml = readIndexHtml();
+const styleCss = readStyleCss();
+const mainJs = readSrc('src', 'main.js');
+const adminJs = readSrc('src', 'features', 'admin.js');
 
 test('Profile Hub & Sub-Modals Suite', async (t) => {
     await t.test('1. Static HTML/CSS/JS accessibility, border discipline & global exports', () => {

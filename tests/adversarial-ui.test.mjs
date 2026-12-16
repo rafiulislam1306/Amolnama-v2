@@ -1,8 +1,7 @@
 // tests/adversarial-ui.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
+import { readSrc, readIndexHtml, readStyleCss } from './helpers/harness.mjs';
 
 // Set up minimal browser environment for Node execution
 const dummyElement = {
@@ -46,10 +45,8 @@ globalThis.document = {
 
 globalThis.requestAnimationFrame = (callback) => callback();
 
-// Helper to load files as text
-const rootDir = process.cwd();
-const styleCss = fs.readFileSync(path.join(rootDir, 'src', 'style.css'), 'utf-8');
-const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf-8');
+const styleCss = readStyleCss();
+const indexHtml = readIndexHtml();
 
 test('Suite: Adversarial UI/UX & Layout Stress Testing', async (t) => {
 
@@ -89,7 +86,7 @@ test('Suite: Adversarial UI/UX & Layout Stress Testing', async (t) => {
     });
 
     await t.test('2. Bottom Sheet Drag Exclusions on Admin Modals', async (st) => {
-        const uiHelpersCode = fs.readFileSync(path.join(rootDir, 'src', 'utils', 'ui-helpers.js'), 'utf-8');
+        const uiHelpersCode = readSrc('src', 'utils', 'ui-helpers.js');
         
         // Extract the exclusion selector inside setupBottomSheetDrag
         const exclusionMatch = uiHelpersCode.match(/setupBottomSheetDrag\(\)\s*\{[\s\S]*?sheet\.closest\(\s*['"`]([^'"`]+)['"`]\s*\)/);
@@ -147,7 +144,7 @@ test('Suite: Adversarial UI/UX & Layout Stress Testing', async (t) => {
     });
 
     await t.test('3. Dynamic Bottom Navigation Grid Columns per Role', async (st) => {
-        const appInitCode = fs.readFileSync(path.join(rootDir, 'src', 'core', 'app-init.js'), 'utf-8');
+        const appInitCode = readSrc('src', 'core', 'app-init.js');
 
         // Verify the code logic for manager/owner vs agent
         assert.match(appInitCode, /\['manager',\s*'owner'\]\.includes\(AppState\.currentUserRole\)/, 'Role check must check manager and owner');
@@ -200,7 +197,7 @@ test('Suite: Adversarial UI/UX & Layout Stress Testing', async (t) => {
     });
 
     await t.test('4. Date Picker SVG Preservation During Rapid Toggles', async (st) => {
-        const reportsCode = fs.readFileSync(path.join(rootDir, 'src', 'features', 'reports.js'), 'utf-8');
+        const reportsCode = readSrc('src', 'features', 'reports.js');
 
         // Check that financial-date-label HTML template literal includes the SVG
         assert.match(
@@ -234,7 +231,7 @@ test('Suite: Adversarial UI/UX & Layout Stress Testing', async (t) => {
         assert.match(indexHtml, /<span[^>]*>100<\/span>/, 'Slider upper label must display 100 in index.html');
 
         // In transactions.js, verify Math.min(100, qtyInt)
-        const txCode = fs.readFileSync(path.join(rootDir, 'src', 'features', 'transactions.js'), 'utf-8');
+        const txCode = readSrc('src', 'features', 'transactions.js');
         assert.match(txCode, /Math\.min\(100,\s*qtyInt\)/, 'transactions.js must clamp slider to Math.min(100, qtyInt)');
         assert.doesNotMatch(txCode, /Math\.min\(50,\s*qtyInt\)/, 'transactions.js must NOT clamp slider to 50');
 
@@ -382,7 +379,7 @@ test('Suite: Adversarial UI/UX & Layout Stress Testing', async (t) => {
         assert.match(styleCss, /button:disabled[^}]*cursor:\s*not-allowed\s*!important;/, 'Disabled buttons must have cursor: not-allowed !important');
 
         // Check Store stock labels use semantic CSS classes backed by WCAG AA tokens
-        const catalogCode = fs.readFileSync(path.join(rootDir, 'src', 'features', 'catalog.js'), 'utf-8');
+        const catalogCode = readSrc('src', 'features', 'catalog.js');
         assert.match(catalogCode, /store-stock-note is-low/, 'catalog.js must use .store-stock-note.is-low for low-stock labels');
         assert.match(catalogCode, /store-stock-note is-ok/, 'catalog.js must use .store-stock-note.is-ok for healthy stock labels');
         assert.match(styleCss, /\.store-stock-note\.is-low\s*\{[^}]*var\(--warning-text/, '.store-stock-note.is-low must use var(--warning-text)');
@@ -428,7 +425,7 @@ test('Suite: Adversarial UI/UX & Layout Stress Testing', async (t) => {
     });
 
     await t.test('10. Accessible Dropdown Keyboard Navigation Logic', async (st) => {
-        const uiHelpersCode = fs.readFileSync(path.join(rootDir, 'src', 'utils', 'ui-helpers.js'), 'utf-8');
+        const uiHelpersCode = readSrc('src', 'utils', 'ui-helpers.js');
 
         // Verify ARIA attributes injected
         assert.match(uiHelpersCode, /trigger\.setAttribute\('role',\s*'combobox'\)/, 'Custom dropdown trigger must have role="combobox"');

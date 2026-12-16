@@ -194,7 +194,7 @@
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px; width: 100%;">
                 <div class="search-input-wrap has-icon" style="flex: 1; min-width: 0;">
                     <svg class="search-leading-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                    <input type="text" id="store-search" class="search-bar" placeholder="Search items..." aria-label="Search store products" oninput="filterStoreCatalog()" onkeydown="if(event.key === 'Escape') { clearStoreSearch(); this.blur(); }" style="width: 100%; box-sizing: border-box; min-height: 44px; border-radius: 12px; margin: 0; padding-right: 52px; outline: none;">
+                    <input type="text" id="store-search" class="search-bar" placeholder="Search items..." aria-label="Search store products" oninput="filterStoreCatalog()" onkeydown="if(event.key === 'Escape') { clearStoreSearch(); this.blur(); }" style="width: 100%; box-sizing: border-box; min-height: 44px; border-radius: 12px; margin: 0; padding-right: 52px; outline: none;" autocomplete="off">
                     <button type="button" id="store-search-clear" class="search-clear-btn" aria-label="Clear product search" onclick="clearStoreSearch()" style="display: none;">✕</button>
                 </div>
                 <button type="button" id="store-instock-toggle" class="store-instock-btn" aria-pressed="false" title="Show only in-stock items" onclick="toggleStoreInStockFilter()">In Stock</button>
@@ -311,7 +311,7 @@
                 <div class="ledger-search-row">
                     <div class="search-input-wrap has-icon" style="flex: 1; min-width: 0;">
                         <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        <input type="text" id="desk-ledger-search" class="search-bar" placeholder="Search item, receipt, agent, note..." aria-label="Search desk transactions" oninput="setLedgerSearch('desk', this.value)" onkeydown="if(event.key==='Escape'){clearLedgerSearch('desk');}">
+                        <input type="text" id="desk-ledger-search" class="search-bar" placeholder="Search item, receipt, agent, note..." aria-label="Search desk transactions" oninput="setLedgerSearch('desk', this.value)" onkeydown="if(event.key==='Escape'){clearLedgerSearch('desk');}" autocomplete="off">
                         <button type="button" id="desk-ledger-search-clear" class="search-clear-btn" aria-label="Clear desk search" onclick="clearLedgerSearch('desk')">✕</button>
                     </div>
                     <button type="button" id="desk-filter-toggle" class="ledger-filter-toggle-btn" aria-expanded="false" aria-controls="desk-advanced-filters" onclick="toggleLedgerFilters('desk')">
@@ -405,7 +405,7 @@
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
                                 Today
                             </div>
-                            <input type="date" id="report-date-picker" aria-label="Select report date" title="Select report date" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;" onchange="fetchTransactionsForDate()">
+                            <input type="date" id="report-date-picker" aria-label="Select report date" title="Select report date" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;" onchange="fetchTransactionsForDate()" autocomplete="off">
                         </div>
                     </div>
                 </div>
@@ -446,7 +446,7 @@
                 <div class="ledger-search-row">
                     <div class="search-input-wrap has-icon" style="flex: 1; min-width: 0;">
                         <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        <input type="text" id="personal-ledger-search" class="search-bar" placeholder="Search item, receipt, agent, note..." aria-label="Search report transactions" oninput="setLedgerSearch('personal', this.value)" onkeydown="if(event.key==='Escape'){clearLedgerSearch('personal');}">
+                        <input type="text" id="personal-ledger-search" class="search-bar" placeholder="Search item, receipt, agent, note..." aria-label="Search report transactions" oninput="setLedgerSearch('personal', this.value)" onkeydown="if(event.key==='Escape'){clearLedgerSearch('personal');}" autocomplete="off">
                         <button type="button" id="personal-ledger-search-clear" class="search-clear-btn" aria-label="Clear report search" onclick="clearLedgerSearch('personal')">✕</button>
                     </div>
                     <button type="button" id="personal-filter-toggle" class="ledger-filter-toggle-btn" aria-expanded="false" aria-controls="personal-advanced-filters" onclick="toggleLedgerFilters('personal')">
@@ -558,7 +558,7 @@
             <div class="admin-toolbar" style="flex-direction: column; align-items: stretch; gap: 10px;">
                 <div class="search-input-wrap has-icon">
                     <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                    <input type="text" id="users-search" class="search-bar" placeholder="Search staff by name, phone, email, UID..." aria-label="Search staff accounts" oninput="Amolnama.filterUsersList()" onkeydown="if(event.key==='Escape'){Amolnama.clearUsersSearch();}">
+                    <input type="text" id="users-search" class="search-bar" placeholder="Search staff by name, phone, email, UID..." aria-label="Search staff accounts" oninput="Amolnama.filterUsersList()" onkeydown="if(event.key==='Escape'){Amolnama.clearUsersSearch();}" autocomplete="off">
                     <button type="button" id="users-search-clear" class="search-clear-btn" aria-label="Clear staff search" onclick="Amolnama.clearUsersSearch()">✕</button>
                 </div>
                 <div class="modal-filter-pills-row" role="group" aria-label="Filter users by role">
@@ -642,7 +642,7 @@
                 </div>
                 <div id="handset-model-wrapper" style="display: none; margin-top: 14px;">
                     <label class="admin-label" for="mgr-cash-handset-model">Handset Model</label>
-                    <input type="text" id="mgr-cash-handset-model" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="e.g. Redmi Note 13 Pro" onkeydown="if(event.key==='Enter') saveManagerCash()">
+                    <input type="text" id="mgr-cash-handset-model" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="e.g. Redmi Note 13 Pro" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off">
                 </div>
                 <div id="mgr-cash-payment-wrapper" style="display: none; margin-top: 14px;">
                     <label class="admin-label" for="mgr-cash-payment">Payment Method</label>
@@ -665,7 +665,7 @@
                 </div>
                 <div id="mgr-cash-notes-wrapper" style="margin-top: 14px;">
                     <label class="admin-label" for="mgr-cash-notes">Notes (Optional)</label>
-                    <input type="text" id="mgr-cash-notes" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="e.g. Refill morning float or Charity donation" onkeydown="if(event.key==='Enter') saveManagerCash()">
+                    <input type="text" id="mgr-cash-notes" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="e.g. Refill morning float or Charity donation" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off">
                 </div>
             </div>
             
@@ -987,7 +987,7 @@
                 <div style="display: flex; align-items: center; gap: 10px;">
                     <div class="search-input-wrap has-icon" style="flex: 1;">
                         <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        <input type="text" id="admin-search" class="search-bar" placeholder="Search item, price, SKU..." aria-label="Search catalog items" oninput="filterAdminCatalog()" onkeydown="if(event.key==='Escape'){Amolnama.clearAdminSearch();}">
+                        <input type="text" id="admin-search" class="search-bar" placeholder="Search item, price, SKU..." aria-label="Search catalog items" oninput="filterAdminCatalog()" onkeydown="if(event.key==='Escape'){Amolnama.clearAdminSearch();}" autocomplete="off">
                         <button type="button" id="admin-search-clear" class="search-clear-btn" aria-label="Clear catalog search" onclick="Amolnama.clearAdminSearch()">✕</button>
                     </div>
                     <button type="button" class="btn-primary-full" style="width: auto; min-height: 40px; height: 40px; padding: 0 16px; margin: 0; font-size: 0.88rem; display: flex; align-items: center; gap: 6px; box-shadow: 0 4px 12px rgba(3, 105, 161, 0.25); background: #0369a1;" onclick="toggleAddForm()">
@@ -1016,7 +1016,7 @@
                     <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 14px; line-height: 1.4;">Define physical box/SIM SKUs in the drawer. Menu buttons deduct from these.</p>
                     <div id="admin-inventory-groups" style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px;"></div>
                     <div style="display: flex; gap: 8px; align-items: center;">
-                        <input type="text" id="new-inv-group-name" class="settings-input" placeholder="e.g. Blank 4G SIM" aria-label="New SKU Name" style="flex: 1; min-width: 0; height: 42px;">
+                        <input type="text" id="new-inv-group-name" class="settings-input" placeholder="e.g. Blank 4G SIM" aria-label="New SKU Name" style="flex: 1; min-width: 0; height: 42px;" autocomplete="off">
                         <button type="button" class="btn-primary-full" style="width: auto; height: 42px; padding: 0 16px; margin: 0; background: #7c3aed; font-size: 0.88rem; white-space: nowrap; flex-shrink: 0;" onclick="addInventoryGroup()">Add SKU</button>
                     </div>
                 </div>
@@ -1044,7 +1044,7 @@
                     </h4>
                     <div style="margin-bottom: 12px;">
                         <label class="admin-label" for="new-item-name">Menu Button Name</label>
-                        <input type="text" id="new-item-name" class="settings-input" placeholder="e.g. FOC Corporate">
+                        <input type="text" id="new-item-name" class="settings-input" placeholder="e.g. FOC Corporate" autocomplete="off">
                     </div>
                     <div class="admin-row-body" style="padding: 0; margin-bottom: 12px;">
                         <div style="min-width: 0;">
@@ -1121,7 +1121,7 @@
                     </div>
                     <div style="margin-bottom: 16px;">
                         <label class="admin-label" for="admin-delete-data-date">Select Date</label>
-                        <input type="date" id="admin-delete-data-date" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;">
+                        <input type="date" id="admin-delete-data-date" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;" autocomplete="off">
                     </div>
                     <button type="button" class="btn-primary-full" style="padding: 10px; background: #dc2626;" onclick="deleteAgentDateData()">Delete Agent Date Data</button>
                 </div>
@@ -1245,7 +1245,7 @@
 
             <div style="margin-bottom: 18px;">
                 <label class="admin-label" for="edit-tx-notes">Note (Optional)</label>
-                <input type="text" id="edit-tx-notes" class="settings-input" maxlength="120" placeholder="Add customer, handset, or audit note..." style="height: 44px;" onkeydown="if(event.key==='Enter') saveTxEdit()">
+                <input type="text" id="edit-tx-notes" class="settings-input" maxlength="120" placeholder="Add customer, handset, or audit note..." style="height: 44px;" onkeydown="if(event.key==='Enter') saveTxEdit()" autocomplete="off">
             </div>
             
             <div style="display: flex; flex-direction: column; gap: 10px;">
@@ -1285,7 +1285,7 @@
             </div>
             <div class="admin-toolbar" style="padding: 12px 16px; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; background: var(--surface-color); border-bottom: 1px solid var(--border-color);">
                 <label for="audit-date" style="font-weight: 700; color: var(--text-secondary); font-size: 0.85rem; margin: 0;">Select Date:</label>
-                <input type="date" id="audit-date" class="settings-input" style="flex: 1; min-width: 0; height: 38px; padding: 6px 12px; border-radius: 10px; margin: 0;" onchange="fetchAuditLogs()">
+                <input type="date" id="audit-date" class="settings-input" style="flex: 1; min-width: 0; height: 38px; padding: 6px 12px; border-radius: 10px; margin: 0;" onchange="fetchAuditLogs()" autocomplete="off">
             </div>
             <div class="admin-body" id="audit-results" style="padding: 16px; flex: 1; overflow-y: auto; overflow-x: clip; max-width: 100%; min-width: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px;">
                 <p class="placeholder-text">Select a date to view closed sessions.</p>
@@ -1340,7 +1340,7 @@
             <div class="admin-toolbar" style="flex-shrink: 0; width: 100%; background: var(--surface-color); align-items: center; display: flex; padding: 12px 16px; border-bottom: 1px solid var(--border-color); box-sizing: border-box; gap: 12px;">
                 <div class="search-input-wrap has-icon">
                     <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                    <input type="text" id="recycle-search" class="search-bar" style="margin: 0; border-radius: 12px; min-height: 44px; padding-top: 8px; padding-bottom: 8px; box-sizing: border-box;" placeholder="Search numbers, notes..." aria-label="Search recycle SIM entries" oninput="Amolnama.filterRecycleList()" onkeydown="if(event.key==='Escape'){Amolnama.clearRecycleSearch();}">
+                    <input type="text" id="recycle-search" class="search-bar" style="margin: 0; border-radius: 12px; min-height: 44px; padding-top: 8px; padding-bottom: 8px; box-sizing: border-box;" placeholder="Search numbers, notes..." aria-label="Search recycle SIM entries" oninput="Amolnama.filterRecycleList()" onkeydown="if(event.key==='Escape'){Amolnama.clearRecycleSearch();}" autocomplete="off">
                     <button type="button" id="recycle-search-clear" class="search-clear-btn" aria-label="Clear recycle search" onclick="Amolnama.clearRecycleSearch()">✕</button>
                 </div>
                 <button type="button" class="btn-primary-full" style="width: auto; min-height: 38px; padding: 8px 18px; margin: 0; height: 38px; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; flex-shrink: 0; box-shadow: 0 4px 12px rgba(51, 144, 236, 0.2);" onclick="Amolnama.openAddRecycleModal()">
@@ -1407,7 +1407,7 @@
                 <div style="display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0;">
                     <div class="search-input-wrap has-icon" style="flex: 1; min-width: 0;">
                         <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        <input type="text" id="rates-search" class="search-bar" style="margin: 0; border-radius: 12px; min-height: 44px; padding-top: 8px; padding-bottom: 8px; box-sizing: border-box;" placeholder="Search packages, call types..." aria-label="Search rate packages" oninput="Amolnama.filterRatesList()" onkeydown="if(event.key==='Escape'){Amolnama.clearRatesSearch();}">
+                        <input type="text" id="rates-search" class="search-bar" style="margin: 0; border-radius: 12px; min-height: 44px; padding-top: 8px; padding-bottom: 8px; box-sizing: border-box;" placeholder="Search packages, call types..." aria-label="Search rate packages" oninput="Amolnama.filterRatesList()" onkeydown="if(event.key==='Escape'){Amolnama.clearRatesSearch();}" autocomplete="off">
                         <button type="button" id="rates-search-clear" class="search-clear-btn" aria-label="Clear rates search" onclick="Amolnama.clearRatesSearch()">✕</button>
                     </div>
                     <label class="sr-only" for="rates-operator-select">Operator</label>
@@ -1448,7 +1448,7 @@
             <!-- Toolbar (Search + Add Package Button) -->
             <div class="admin-toolbar" style="padding: 12px 16px; border-bottom: 1px solid var(--border-color); flex-shrink: 0; width: 100%; background: var(--surface-color); display: flex; gap: 10px; align-items: center; box-sizing: border-box;">
                 <div class="search-input-wrap">
-                    <input type="text" id="manage-rates-search" aria-label="Search packages to manage" class="search-bar" style="min-height: 44px; border-radius: 12px;" placeholder="Filter packages..." oninput="Amolnama.renderManageRatesDashboard()" onkeydown="if(event.key==='Escape'){Amolnama.clearManageRatesSearch();}">
+                    <input type="text" id="manage-rates-search" aria-label="Search packages to manage" class="search-bar" style="min-height: 44px; border-radius: 12px;" placeholder="Filter packages..." oninput="Amolnama.renderManageRatesDashboard()" onkeydown="if(event.key==='Escape'){Amolnama.clearManageRatesSearch();}" autocomplete="off">
                     <button type="button" id="manage-rates-search-clear" class="search-clear-btn" aria-label="Clear package filter" onclick="Amolnama.clearManageRatesSearch()">✕</button>
                 </div>
                 <button type="button" class="btn-primary-full" style="width: auto; min-height: 38px; height: 38px; padding: 8px 16px; margin: 0; background: linear-gradient(135deg, #0284c7, #0369a1); font-size: 0.85rem; white-space: nowrap;" onclick="Amolnama.openPackageForm('')">+ New Package</button>
@@ -1475,7 +1475,7 @@
                 <!-- Package Meta Data Card -->
                 <div style="background: var(--surface-strong); border: 1px solid var(--border-color); border-radius: 18px; padding: 16px; box-shadow: var(--shadow-soft); box-sizing: border-box;">
                     <label class="admin-label" for="edit-package-name" style="margin-bottom: 6px;">Package Name *</label>
-                    <input type="text" id="edit-package-name" class="pos-input" style="border-radius: 12px;" placeholder="e.g. Bondhu, Skitto Super" required aria-required="true">
+                    <input type="text" id="edit-package-name" class="pos-input" style="border-radius: 12px;" placeholder="e.g. Bondhu, Skitto Super" required aria-required="true" autocomplete="off">
                 </div>
 
                 <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px;">
@@ -1534,11 +1534,11 @@
                 </div>
                 <div id="add-recycle-date-wrapper" style="display: none;">
                     <label class="admin-label" for="add-recycle-date">Scheduled Pickup Date *</label>
-                    <input type="date" id="add-recycle-date" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" required aria-required="true">
+                    <input type="date" id="add-recycle-date" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" required aria-required="true" autocomplete="off">
                 </div>
                 <div>
                     <label class="admin-label" for="add-recycle-notes">Initial Note (Optional)</label>
-                    <input type="text" id="add-recycle-notes" class="pos-input" style="padding: 12px; border-radius: 12px;" placeholder="e.g. Customer wants GP premium package" onkeydown="if(event.key==='Enter') Amolnama.submitRecycleApplication()">
+                    <input type="text" id="add-recycle-notes" class="pos-input" style="padding: 12px; border-radius: 12px;" placeholder="e.g. Customer wants GP premium package" onkeydown="if(event.key==='Enter') Amolnama.submitRecycleApplication()" autocomplete="off">
                 </div>
             </div>
 
@@ -1595,7 +1595,7 @@
                 
                 <div id="status-update-date-wrapper" style="display: none;">
                     <label class="admin-label" for="status-update-date">Follow-up / Pickup Date *</label>
-                    <input type="date" id="status-update-date" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" required aria-required="true">
+                    <input type="date" id="status-update-date" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" required aria-required="true" autocomplete="off">
                 </div>
 
                 <div class="recycle-contact-meta-grid">
@@ -1610,14 +1610,14 @@
                             <label class="admin-label" for="status-update-contacted-at" style="margin-bottom: 0;">Contacted Time</label>
                             <button type="button" class="btn-text-action" onclick="Amolnama.setRecycleContactTimeToNow()" style="font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; background: var(--info-bg); color: var(--info-text); border: 1px solid var(--info-border); font-weight: 700; cursor: pointer;" title="Set to current date and time">Set Now</button>
                         </div>
-                        <input type="datetime-local" id="status-update-contacted-at" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box; " onclick="Amolnama.onRecycleContactTimeClick()" oninput="Amolnama.onRecycleContactTimeManualChange()">
+                        <input type="datetime-local" id="status-update-contacted-at" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box; " onclick="Amolnama.onRecycleContactTimeClick()" oninput="Amolnama.onRecycleContactTimeManualChange()" autocomplete="off">
                     </div>
                 </div>
                 <div id="status-update-contact-hint" style="font-size: 0.74rem; margin-top: -6px; line-height: 1.4;"></div>
 
                 <div>
                     <label class="admin-label" for="status-update-note">Add Note / Customer Feedback</label>
-                    <input type="text" id="status-update-note" class="pos-input" style="padding: 12px; border-radius: 12px;" placeholder="e.g. Customer called, will visit center on Monday.">
+                    <input type="text" id="status-update-note" class="pos-input" style="padding: 12px; border-radius: 12px;" placeholder="e.g. Customer called, will visit center on Monday." autocomplete="off">
                 </div>
             </div>
 

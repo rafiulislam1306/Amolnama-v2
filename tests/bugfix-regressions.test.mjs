@@ -1,11 +1,7 @@
 // tests/bugfix-regressions.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-
-const rootDir = process.cwd();
-const readSrc = (...parts) => fs.readFileSync(path.join(rootDir, ...parts), 'utf-8');
+import { readSrc } from './helpers/harness.mjs';
 
 test('Suite: Bugfix & Security Regression Verification', async (t) => {
     await t.test('1. Helper sanitization and formatting utilities', async () => {

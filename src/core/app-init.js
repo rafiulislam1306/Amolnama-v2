@@ -429,7 +429,7 @@ export async function initUserData(onComplete) {
         }
     } catch(e) {
         console.error("App Initialization Error:", e);
-        showAppAlert("Connection Error", "Failed to sync user data. If this persists, check your Firestore security rules.");
+        showAppAlert("Connection Problem", "Your account data could not load. Check your internet and tap Retry. If it keeps happening, tell the manager — do not keep retrying sales.");
         // Fallback: Safely attempt to load map, but swallow errors if offline
         try {
             await loadFloorMap();
