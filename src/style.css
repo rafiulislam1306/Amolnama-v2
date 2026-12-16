@@ -4271,3 +4271,55 @@ select.settings-input, textarea.settings-input, textarea.pos-input {
 #install-app-btn, #modal-auth #install-app-btn {
     background-color: #0369a1; color: #ffffff;
 }
+
+/* --- UI/UX POLISH ROUND (2026-12-16) ---
+   Look + usability only: no layout order, flow, or money-logic changes.
+   Kept as one documented layer so it is easy to review or roll back. */
+
+/* Readability on cheap screens in bright shop light */
+body { line-height: 1.45; text-rendering: optimizeLegibility; }
+.nav-item { font-size: 0.72rem; min-height: 52px; letter-spacing: 0.01em; }
+.toggle-option {
+    min-height: 44px; display: flex; align-items: center; justify-content: center;
+    touch-action: manipulation;
+}
+.delete-btn { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+
+/* 16px inputs stop iOS Safari auto-zooming the whole sheet on focus */
+.settings-input, input[type="text"], input[type="tel"], input[type="number"],
+input[type="date"], input[type="search"], textarea, select { font-size: 16px; }
+
+/* Fast, predictable taps everywhere; no double-tap zoom delay on controls */
+button, [role="button"], .nav-item, .store-pill, .custom-select-trigger { touch-action: manipulation; }
+button:active, [role="button"]:active { -webkit-tap-highlight-color: transparent; }
+
+/* Keyboard safety: sheet height follows the visual viewport (set from JS
+   as --vvh), and focused fields keep clear space below them so the
+   submit button is not hidden behind the soft keyboard. */
+.modal-overlay { height: var(--vvh, 100dvh); }
+.bottom-sheet, .modal-content {
+    max-height: calc(var(--vvh, 100dvh) * 0.92);
+    scroll-padding-bottom: 112px;
+    scroll-padding-top: 24px;
+}
+.modal-content input, .modal-content textarea, .modal-content select,
+.bottom-sheet input, .bottom-sheet textarea, .bottom-sheet select {
+    scroll-margin-bottom: 96px;
+}
+
+/* Calmer scrolling + visible-but-subtle scrollbars on long lists */
+.tab-content, .modal-content, .bottom-sheet { scrollbar-width: thin; scrollbar-color: var(--border-color) transparent; }
+.tab-content::-webkit-scrollbar, .modal-content::-webkit-scrollbar, .bottom-sheet::-webkit-scrollbar { width: 4px; }
+.tab-content::-webkit-scrollbar-thumb, .modal-content::-webkit-scrollbar-thumb, .bottom-sheet::-webkit-scrollbar-thumb {
+    background: var(--border-color); border-radius: 999px;
+}
+
+/* Numbers staff compare at a glance stay aligned */
+.history-item, .ledger-count-bar, .desk-stat-value, .report-total { font-variant-numeric: tabular-nums; }
+
+/* Update pill: clearer in sunlight, still non-blocking */
+.pwa-update-banner { font-size: 0.95rem; padding: 12px 16px; border: 1px solid rgba(255,255,255,0.25); }
+.pwa-update-reload { background: #0284c7; }
+
+/* Empty states read as guidance, not errors */
+.empty-state-desc { line-height: 1.55; font-size: 0.9rem; }
