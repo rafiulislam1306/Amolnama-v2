@@ -47,8 +47,12 @@ jobs:
           if [ "$code" -ne 0 ]; then
             echo "### Firestore rules tests FAILED" >> "$GITHUB_STEP_SUMMARY"
             tail -n 80 rules-test.log >> "$GITHUB_STEP_SUMMARY"
-            grep -E '✖|fail|Error|AssertionError' rules-test.log | head -n 20 | while IFS= read -r line; do
+            sed -r 's/\x1B\[[0-9;]*m//g' rules-test.log > rules-test-clean.log
+            grep -E '✖|not ok' rules-test-clean.log | head -n 10 | while IFS= read -r line; do
               echo "::error title=Rules test failure::$line"
+            done
+            grep -A3 -E 'error:|code:' rules-test-clean.log | head -n 30 | while IFS= read -r line; do
+              echo "::warning title=Rules test detail::$line"
             done
           fi
           exit "$code"
