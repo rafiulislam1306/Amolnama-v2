@@ -4323,3 +4323,12 @@ button:active, [role="button"]:active { -webkit-tap-highlight-color: transparent
 
 /* Empty states read as guidance, not errors */
 .empty-state-desc { line-height: 1.55; font-size: 0.9rem; }
+
+/* Remaining sub-44px interactive controls staff tap daily */
+.desk-filter-pill, .impersonation-banner-btn, .hub-impersonation-btn,
+.historical-date-banner-btn, .report-today-btn, .store-item-qty-btn { min-height: 44px; }
+.recycle-call-action-btn { width: 44px; height: 44px; }
+#financial-date-label { min-height: 44px; box-sizing: border-box; }
+div:has(> #report-date-picker:focus-visible) {
+    outline: 3px solid var(--accent-color); outline-offset: 2px; border-radius: 8px;
+}
