@@ -40,6 +40,17 @@ jobs:
           distribution: temurin
           java-version: 21
       - name: Firestore rules emulator tests
-        run: npm run test:rules
+        run: |
+          set +e
+          npm run test:rules 2>&1 | tee rules-test.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            echo "### Firestore rules tests FAILED" >> "$GITHUB_STEP_SUMMARY"
+            tail -n 80 rules-test.log >> "$GITHUB_STEP_SUMMARY"
+            grep -E '✖|fail|Error|AssertionError' rules-test.log | head -n 20 | while IFS= read -r line; do
+              echo "::error title=Rules test failure::$line"
+            done
+          fi
+          exit "$code"
       - name: Build check (no deploy)
         run: npm run build
