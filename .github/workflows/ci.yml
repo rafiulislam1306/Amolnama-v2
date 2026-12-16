@@ -1,0 +1,45 @@
+name: CI (tests only, no deploy)
+
+# Runs on feature-branch pushes and pull requests so changes are verified
+# (including the Firestore emulator rules tests) BEFORE anything reaches
+# main, which is the only branch that deploys (see deploy.yml).
+on:
+  push:
+    branches-ignore: ["main", "master"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint, unit tests & Firestore rules tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          # Vite 8 requires Node ^20.19.0 || >=22.12.0
+          node-version: 22
+          cache: 'npm'
+      - name: Install dependencies (exact lockfile)
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+      - name: Setup Java (Firestore emulator)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Firestore rules emulator tests
+        run: npm run test:rules
+      - name: Build check (no deploy)
+        run: npm run build
