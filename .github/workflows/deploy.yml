@@ -37,7 +37,22 @@ jobs:
           distribution: temurin
           java-version: 21
       - name: Firestore rules emulator tests
-        run: npm run test:rules
+        run: |
+          set +e
+          npm run test:rules 2>&1 | tee rules-test.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            echo "### Firestore rules tests FAILED" >> "$GITHUB_STEP_SUMMARY"
+            tail -n 80 rules-test.log >> "$GITHUB_STEP_SUMMARY"
+            sed -r 's/\x1B\[[0-9;]*m//g' rules-test.log > rules-test-clean.log
+            grep -E '✖|not ok' rules-test-clean.log | head -n 10 | while IFS= read -r line; do
+              echo "::error title=Rules test failure::$line"
+            done
+            grep -A3 -E 'error:|code:' rules-test-clean.log | head -n 30 | while IFS= read -r line; do
+              echo "::warning title=Rules test detail::$line"
+            done
+          fi
+          exit "$code"
 
   build:
     name: Build

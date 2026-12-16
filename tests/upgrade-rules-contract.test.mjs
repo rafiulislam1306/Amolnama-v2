@@ -8,7 +8,7 @@ import fs from 'node:fs';
 const rules = fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
 
 test('approval gate grandfathers existing users (P0-1)', () => {
-  assert.match(rules, /!?\('approved' in me\(\)\) \|\| me\(\)\.approved == true/);
+  assert.match(rules, /u\.get\('approved', true\) == true/); // grandfathered: missing approved = approved
   assert.match(rules, /request\.resource\.data\.approved == false/);
   assert.doesNotMatch(rules, /allow read: if isAuthenticated\(\)/);
 });
@@ -20,7 +20,7 @@ test('transaction validation invariants (P0-2/P0-3)', () => {
   assert.match(rules, /math\.abs\(\(d\.cashAmt \+ d\.mfsAmt\) - d\.amount\) < 0\.011/);
   assert.match(rules, /d\.agentId == uid\(\) && d\.type != 'transfer_in'/);
   assert.match(rules, /actedByAdminUid/);
-  assert.match(rules, /unchanged\(\['agentId'\]\) \|\| isAdminOrOwner\(\)/);
+  assert.match(rules, /!keys\.hasAny\(\['agentId'\]\) \|\| admin/);
 });
 
 test('privileged collections are not login-only (P0-2/P1-4/P1-5)', () => {

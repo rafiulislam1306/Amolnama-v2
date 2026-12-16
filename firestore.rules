@@ -15,12 +15,14 @@ service cloud.firestore {
     function userPath() { return /databases/$(database)/documents/users/$(uid()); }
     function userExists() { return signedIn() && exists(userPath()); }
     function me() { return get(userPath()).data; }
-    function myRole() { return userExists() && 'role' in me() ? me().role : 'user'; }
-    function isApproved() {
-      return userExists()
-        && (!('approved' in me()) || me().approved == true)
-        && (!('disabled' in me()) || me().disabled != true);
+    function myRole() { return userExists() ? me().get('role', 'user') : 'user'; }
+    // Expression-budget note: every me()/get() re-expansion counts toward
+    // Firestore's 1000-expression limit, so helpers fetch once via let/get
+    // defaults and the tx create/update paths bind role booleans once.
+    function approvedOf(u) {
+      return u.get('approved', true) == true && u.get('disabled', false) != true;
     }
+    function isApproved() { return userExists() && approvedOf(me()); }
     function isOwner() { return isApproved() && myRole() == 'owner'; }
     function isAdminOrOwner() { return isApproved() && myRole() in ['admin', 'owner']; }
     function isManagerOrHigher() {
@@ -28,12 +30,15 @@ service cloud.firestore {
     }
     function canCash() {
       return isManagerOrHigher()
-        || (isApproved() && 'canPerformCashActions' in me() && me().canPerformCashActions == true);
+        || (isApproved() && me().get('canPerformCashActions', false) == true);
     }
     function isStr(v, maxLen) { return v is string && v.size() <= maxLen; }
-    function isNum(v, lo, hi) { return (v is int || v is float) && v >= lo && v <= hi; }
+    function isNum(v, lo, hi) { return v is number && v >= lo && v <= hi; }
     function isIntIn(v, lo, hi) { return v is int && v >= lo && v <= hi; }
-    function optStr(d, k, maxLen) { return !(k in d) || d[k] == null || isStr(d[k], maxLen); }
+    function optStr(d, k, maxLen) {
+      let v = d.get(k, '');
+      return v == null || isStr(v, maxLen);
+    }
     function optNum(d, k, lo, hi) { return !(k in d) || d[k] == null || isNum(d[k], lo, hi); }
     function optBool(d, k) { return !(k in d) || d[k] is bool; }
     function isDateStr(v) { return v is string && v.matches('^[0-9]{2}/[0-9]{2}/[0-9]{4}$'); }
@@ -79,11 +84,12 @@ service cloud.firestore {
       );
     }
 
-    function validTx(d) {
-      return d.keys().hasAll(['id', 'receiptNo', 'type', 'name', 'amount', 'qty',
-                              'payment', 'cashAmt', 'mfsAmt', 'isDeleted',
-                              'dateStr', 'agentId', 'agentName'])
-        && isNum(d.id, 0, 99999999999999)
+    // Core shape checks. On create, a missing required field errors ->
+    // deny, so no keys().hasAll needed there (it is expression-expensive).
+    // On update, validTx() adds hasAll so legacy docs fall through to the
+    // legacy branch cleanly instead of erroring the whole expression.
+    function validTxCore(d) {
+      return isNum(d.id, 0, 99999999999999)
         && isStr(d.receiptNo, 40)
         && d.type in ['ERS', 'Item', 'adjustment', 'transfer_in', 'transfer_out', 'sale']
         && isStr(d.name, 120) && d.name.size() > 0
@@ -116,69 +122,89 @@ service cloud.firestore {
         && optBool(d, 'stockOversell')
         && optBool(d, 'needsManagerReview');
     }
-    function txCreatorAllowed(d) {
-      return (d.agentId == uid() && d.type != 'transfer_in')
-        || (isAdminOrOwner() && 'actedByAdminUid' in d && d.actedByAdminUid == uid())
-        || (d.type == 'transfer_in' && 'sentByUid' in d && d.sentByUid == uid())
-        || (isManagerOrHigher() && d.type in ['transfer_in', 'transfer_out'])
-        || (d.agentId == 'system' && d.name == 'System Auto-Handover'
-            && d.type == 'adjustment'
-            && d.get('createdByUid', '') == uid()
-            && (isManagerOrHigher()
-                || get(/databases/$(database)/documents/global/system_status).data.get('rolloverClaimBy', '') == uid()));
+    function validTx(d) {
+      return d.keys().hasAll(['id', 'receiptNo', 'type', 'name', 'amount', 'qty',
+                              'payment', 'cashAmt', 'mfsAmt', 'isDeleted',
+                              'dateStr', 'agentId', 'agentName'])
+        && validTxCore(d);
     }
-    function txSessionMatches(d) {
-      return d.get('sessionId', null) == null
-        || d.get('deskId', null) == null
-        || d.name == 'System Auto-Handover'
-        || (exists(/databases/$(database)/documents/sessions/$(d.sessionId))
-            && get(/databases/$(database)/documents/sessions/$(d.sessionId)).data.get('deskId', '') == d.deskId
-            && get(/databases/$(database)/documents/sessions/$(d.sessionId)).data.get('dateStr', '') == d.dateStr);
+    function rolloverClaimedByMe() {
+      return get(/databases/$(database)/documents/global/system_status)
+        .data.get('rolloverClaimBy', '') == uid();
     }
-
-    match /transactions/{transactionId} {
-      allow read: if isApproved();
-      allow create: if isApproved() && validTx(request.resource.data)
-        && request.resource.data.isDeleted == false
-        && txCreatorAllowed(request.resource.data)
-        && txSessionMatches(request.resource.data)
-        && (request.resource.data.type != 'adjustment'
-            || request.resource.data.name == 'System Auto-Handover'
-            || canCash())
-        && (request.resource.data.payment != 'Received from Main Stock'
-            || isManagerOrHigher());
-      // Idempotent replay of an already-created deterministic doc arrives
-      // as update with identical identity fields; covered below.
-      allow update: if isApproved() && (
-        (validTx(request.resource.data)
-          && unchanged(['id', 'receiptNo', 'type', 'deskId',
-                        'dateStr', 'clientTxId', 'transferGroupId'])
-          && (unchanged(['agentId']) || isAdminOrOwner())
-          && (unchanged(['sessionId']) || changedOnly(['sessionId']) || isAdminOrOwner())
-          && (
-            isAdminOrOwner()
-            || resource.data.agentId == uid()
-            || (isManagerOrHigher()
-                && (unchanged(['amount', 'qty', 'cashAmt', 'mfsAmt'])
-                    || ('editHistory' in request.resource.data
-                        && request.resource.data.editHistory is list)))
-            || changedOnly(['sessionId'])
-          ))
+    function sessionDeskDateMatches(d) {
+      // Missing session doc errors -> deny, same outcome as exists()==false,
+      // but one get() instead of exists()+2x get().
+      let s = get(/databases/$(database)/documents/sessions/$(d.sessionId)).data;
+      return s.get('deskId', '') == d.deskId && s.get('dateStr', '') == d.dateStr;
+    }
+    // Single-fetch create gate: user doc read once, role booleans bound
+    // once. Previously isApproved/canCash/isManagerOrHigher/txCreatorAllowed
+    // each re-expanded me()/exists(), blowing the 1000-expression budget
+    // on adjustment/main-stock/handover creates (CI rules tests 14/15/28).
+    function txCreateAllowed(d) {
+      let u = me();
+      let role = u.get('role', 'user');
+      let manager = role in ['manager', 'center_manager', 'admin', 'owner'];
+      let admin = role in ['admin', 'owner'];
+      let cash = manager || u.get('canPerformCashActions', false) == true;
+      return approvedOf(u)
+        && d.isDeleted == false
+        && ((d.agentId == uid() && d.type != 'transfer_in')
+            || (admin && d.get('actedByAdminUid', '') == uid())
+            || (d.type == 'transfer_in' && d.get('sentByUid', '') == uid())
+            || (manager && d.type in ['transfer_in', 'transfer_out'])
+            || (d.agentId == 'system' && d.name == 'System Auto-Handover'
+                && d.type == 'adjustment'
+                && d.get('createdByUid', '') == uid()
+                && (manager || rolloverClaimedByMe())))
+        && (d.type != 'adjustment' || d.name == 'System Auto-Handover' || cash)
+        && (d.payment != 'Received from Main Stock' || manager)
+        && (d.get('sessionId', null) == null || d.get('deskId', null) == null
+            || d.name == 'System Auto-Handover' || sessionDeskDateMatches(d))
+        && validTxCore(d);
+    }
+    // Single-fetch update gate: one user read, one diff computation.
+    // Idempotent replay of an already-created deterministic doc arrives
+    // as update with identical identity fields; covered by branch 1.
+    function txUpdateAllowed(d) {
+      let u = me();
+      let role = u.get('role', 'user');
+      let manager = role in ['manager', 'center_manager', 'admin', 'owner'];
+      let admin = role in ['admin', 'owner'];
+      let keys = d.diff(resource.data).affectedKeys();
+      return approvedOf(u) && (
+        (validTx(d)
+          && !keys.hasAny(['id', 'receiptNo', 'type', 'deskId',
+                           'dateStr', 'clientTxId', 'transferGroupId'])
+          && (!keys.hasAny(['agentId']) || admin)
+          && (!keys.hasAny(['sessionId']) || keys.hasOnly(['sessionId']) || admin)
+          && (admin
+              || resource.data.agentId == uid()
+              || (manager
+                  && (!keys.hasAny(['amount', 'qty', 'cashAmt', 'mfsAmt'])
+                      || d.get('editHistory', null) is list))
+              || keys.hasOnly(['sessionId'])))
         // Legacy docs that predate validTx shape (missing fields, float
         // qty, split drift) must still be trashable/restorable/healable by
         // their owner or privileged staff; only safe keys may change and
         // any new money values must be in range (review H2).
-        || ((isManagerOrHigher() || resource.data.get('agentId', '') == uid())
-            && changedOnly(['isDeleted', 'deletedAt', 'deletedByUid', 'deletedByName',
-                            'deleteReason', 'restoredAt', 'restoredByUid', 'restoredByName',
-                            'sessionId', 'amount', 'qty', 'cashAmt', 'mfsAmt', 'name',
-                            'trackAs', 'payment', 'notes', 'editHistory', 'editedAt',
-                            'editedByUid', 'editedByName', 'editReason'])
-            && (!('amount' in request.resource.data.diff(resource.data).affectedKeys())
-                || isNum(request.resource.data.amount, 0, 999999))
-            && (!('qty' in request.resource.data.diff(resource.data).affectedKeys())
-                || (isIntIn(request.resource.data.qty, -10000, 10000) && request.resource.data.qty != 0)))
+        || ((manager || resource.data.get('agentId', '') == uid())
+            && keys.hasOnly(['isDeleted', 'deletedAt', 'deletedByUid', 'deletedByName',
+                             'deleteReason', 'restoredAt', 'restoredByUid', 'restoredByName',
+                             'sessionId', 'amount', 'qty', 'cashAmt', 'mfsAmt', 'name',
+                             'trackAs', 'payment', 'notes', 'editHistory', 'editedAt',
+                             'editedByUid', 'editedByName', 'editReason'])
+            && (!('amount' in keys) || isNum(d.amount, 0, 999999))
+            && (!('qty' in keys)
+                || (isIntIn(d.qty, -10000, 10000) && d.qty != 0)))
       );
+    }
+
+    match /transactions/{transactionId} {
+      allow read: if isApproved();
+      allow create: if signedIn() && txCreateAllowed(request.resource.data);
+      allow update: if signedIn() && txUpdateAllowed(request.resource.data);
       allow delete: if isAdminOrOwner();
     }
 
