@@ -1,0 +1,396 @@
+// Firestore rules emulator tests (audit P1-16, Round 2).
+// Run: npm run test:rules  (firebase emulators:exec --only firestore)
+// Covers approval gate, ownership, forged fields (P0-2 attack list),
+// XSS-qty type rejection, transfer_in gating, handover claim,
+// legacy-doc updates, admin-cannot-mint-owner, stockGuard session field.
+import test, { before, after, beforeEach } from 'node:test';
+import {
+    initializeTestEnvironment,
+    assertSucceeds,
+    assertFails
+} from '@firebase/rules-unit-testing';
+import {
+    doc, setDoc, updateDoc, getDoc, deleteDoc, collection, getDocs
+} from 'firebase/firestore';
+
+let testEnv;
+
+const USERS = {
+    owner: { role: 'owner', approved: true, email: 'owner@shop.test', displayName: 'Owner' },
+    admin: { role: 'admin', approved: true, email: 'admin@shop.test', displayName: 'Admin' },
+    manager: { role: 'manager', approved: true, email: 'mgr@shop.test', displayName: 'Manager' },
+    agent: { role: 'user', approved: true, canPerformCashActions: false, email: 'agent@shop.test', displayName: 'Agent' },
+    cashAgent: { role: 'user', approved: true, canPerformCashActions: true, email: 'cash@shop.test', displayName: 'Cash Agent' },
+    legacy: { role: 'user', email: 'legacy@shop.test', displayName: 'Legacy Staff' }, // no approved field
+    pending: { role: 'user', approved: false, email: 'new@shop.test', displayName: 'New Signup' },
+    disabled: { role: 'user', approved: true, disabled: true, email: 'gone@shop.test', displayName: 'Fired' }
+};
+
+function db(uid) {
+    return uid
+        ? testEnv.authenticatedContext(uid).firestore()
+        : testEnv.unauthenticatedContext().firestore();
+}
+
+function validTx(overrides = {}) {
+    return {
+        id: 1765000000000,
+        clientTxId: 'uuid-1',
+        docId: 'tx_uuid-1',
+        receiptNo: 'AB12',
+        type: 'Item',
+        name: 'GP SIM',
+        trackAs: 'GP SIM',
+        cat: 'sim',
+        amount: 50,
+        qty: 1,
+        payment: 'Cash',
+        cashAmt: 50,
+        mfsAmt: 0,
+        isDeleted: false,
+        time: '10:00',
+        dateStr: '16/12/2026',
+        deskId: 'desk_1',
+        sessionId: 'sess_desk_1_16_12_2026',
+        agentId: 'agent',
+        agentName: 'Agent',
+        ...overrides
+    };
+}
+
+before(async () => {
+    testEnv = await initializeTestEnvironment({
+        projectId: 'amolnama-rules-test',
+        firestore: {
+            // Rules are loaded by the emulator itself (firebase.json /
+            // --rules flag). Passing rules here would PUT them again,
+            // which this emulator build rejects with UNAVAILABLE.
+            host: '127.0.0.1',
+            port: 8080
+        }
+    });
+});
+
+after(async () => {
+    await testEnv.cleanup();
+});
+
+beforeEach(async () => {
+    await testEnv.clearFirestore();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const adminDb = ctx.firestore();
+        for (const [uid, data] of Object.entries(USERS)) {
+            await setDoc(doc(adminDb, 'users', uid), data);
+        }
+        await setDoc(doc(adminDb, 'sessions', 'sess_desk_1_16_12_2026'), {
+            deskId: 'desk_1', dateStr: '16/12/2026', status: 'open',
+            openedBy: 'Agent', openedByUid: 'agent',
+            openingBalances: { cash: 500, inventory: { 'GP SIM': 10 } }
+        });
+        await setDoc(doc(adminDb, 'desks', 'desk_1'), {
+            name: 'Desk 1', status: 'open', currentSessionId: 'sess_desk_1_16_12_2026'
+        });
+        await setDoc(doc(adminDb, 'global', 'system_status'), {
+            lastRolloverDate: '15/12/2026'
+        });
+        await setDoc(doc(adminDb, 'transactions', 'tx_existing'), validTx({
+            clientTxId: 'existing', docId: 'tx_existing'
+        }));
+    });
+});
+
+// ---------- Approval gate (P0-1) ----------
+
+test('pending user cannot read shop data', async () => {
+    await assertFails(getDocs(collection(db('pending'), 'transactions')));
+    await assertFails(getDoc(doc(db('pending'), 'desks', 'desk_1')));
+    await assertFails(getDoc(doc(db('pending'), 'sessions', 'sess_desk_1_16_12_2026')));
+});
+
+test('pending user can read own profile (pending screen)', async () => {
+    await assertSucceeds(getDoc(doc(db('pending'), 'users', 'pending')));
+});
+
+test('disabled user cannot read shop data', async () => {
+    await assertFails(getDocs(collection(db('disabled'), 'transactions')));
+});
+
+test('legacy user without approved field is grandfathered', async () => {
+    await assertSucceeds(getDocs(collection(db('legacy'), 'transactions')));
+    await assertSucceeds(setDoc(doc(db('legacy'), 'transactions', 'tx_legacy'),
+        validTx({ agentId: 'legacy', clientTxId: 'legacy', docId: 'tx_legacy' })));
+});
+
+test('new signup can only provision self as pending user', async () => {
+    await assertSucceeds(setDoc(doc(db('stranger'), 'users', 'stranger'), {
+        role: 'user', approved: false, email: 's@x.test', displayName: 'Stranger'
+    }));
+    await assertFails(setDoc(doc(db('stranger2'), 'users', 'stranger2'), {
+        role: 'admin', approved: true, email: 's2@x.test', displayName: 'Stranger2'
+    }));
+    await assertFails(setDoc(doc(db('stranger3'), 'users', 'someone-else'), {
+        role: 'user', approved: false, email: 's3@x.test', displayName: 'Stranger3'
+    }));
+});
+
+test('pending user cannot self-approve', async () => {
+    await assertFails(updateDoc(doc(db('pending'), 'users', 'pending'), { approved: true }));
+    await assertFails(updateDoc(doc(db('pending'), 'users', 'pending'), { role: 'admin' }));
+});
+
+test('admin can approve pending user; agent cannot', async () => {
+    await assertFails(updateDoc(doc(db('agent'), 'users', 'pending'), { approved: true }));
+    await assertSucceeds(updateDoc(doc(db('admin'), 'users', 'pending'), { approved: true }));
+});
+
+test('unauthenticated cannot read anything', async () => {
+    await assertFails(getDocs(collection(db(null), 'transactions')));
+    await assertFails(getDoc(doc(db(null), 'users', 'agent')));
+});
+
+// ---------- Transaction create validation (P0-2/P0-3) ----------
+
+test('agent can create own valid sale', async () => {
+    await assertSucceeds(setDoc(doc(db('agent'), 'transactions', 'tx_uuid-1'), validTx()));
+});
+
+test('forged agentId is rejected', async () => {
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_forge'),
+        validTx({ agentId: 'manager', clientTxId: 'forge', docId: 'tx_forge' })));
+});
+
+test('XSS payload in qty (string) is rejected', async () => {
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_xss'),
+        validTx({ qty: '<img src=x onerror=alert(1)>', clientTxId: 'xss', docId: 'tx_xss' })));
+});
+
+test('string amount, negative amount, huge amount rejected', async () => {
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_a'),
+        validTx({ amount: '50', clientTxId: 'a', docId: 'tx_a' })));
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_b'),
+        validTx({ amount: -50, cashAmt: -50, clientTxId: 'b', docId: 'tx_b' })));
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_c'),
+        validTx({ amount: 10000000, cashAmt: 10000000, clientTxId: 'c', docId: 'tx_c' })));
+});
+
+test('split that does not sum to amount is rejected', async () => {
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_split'),
+        validTx({ amount: 100, cashAmt: 10, mfsAmt: 10, payment: 'Split', clientTxId: 'split', docId: 'tx_split' })));
+});
+
+test('cash adjustment requires cash permission', async () => {
+    const drop = validTx({
+        type: 'adjustment', name: 'Manager Drop', trackAs: 'Physical Cash',
+        amount: 100, cashAmt: -100, payment: 'Dropped to Manager',
+        clientTxId: 'drop', docId: 'tx_drop'
+    });
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_drop'), drop));
+    await assertSucceeds(setDoc(doc(db('cashAgent'), 'transactions', 'tx_drop'),
+        { ...drop, agentId: 'cashAgent' }));
+    await assertSucceeds(setDoc(doc(db('manager'), 'transactions', 'tx_drop2'),
+        { ...drop, agentId: 'manager', clientTxId: 'drop2', docId: 'tx_drop2' }));
+});
+
+test('main stock receipt requires manager+', async () => {
+    const mainStock = validTx({
+        type: 'transfer_in', amount: 0, cashAmt: 0, qty: 5,
+        payment: 'Received from Main Stock', sentByUid: 'agent',
+        clientTxId: 'main', docId: 'tx_main'
+    });
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_main'), mainStock));
+    await assertSucceeds(setDoc(doc(db('manager'), 'transactions', 'tx_main'),
+        { ...mainStock, agentId: 'manager', sentByUid: 'manager' }));
+});
+
+test('transfer_in must come from sender or manager', async () => {
+    const incoming = validTx({
+        type: 'transfer_in', amount: 0, cashAmt: 0, qty: 2,
+        payment: 'Received from Desk 2', agentId: 'cashAgent',
+        clientTxId: 'tin', docId: 'tx_tin'
+    });
+    // Agent forging stock into own drawer without sentByUid=self.
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_tin'),
+        { ...incoming, agentId: 'agent' }));
+    // Legit desk transfer: sender creates receiver side with sentByUid.
+    await assertSucceeds(setDoc(doc(db('agent'), 'transactions', 'tx_tin'),
+        { ...incoming, sentByUid: 'agent' }));
+});
+
+test('session/desk/date mismatch is rejected', async () => {
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_mismatch'),
+        validTx({ deskId: 'desk_2', clientTxId: 'mismatch', docId: 'tx_mismatch' })));
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_mismatch2'),
+        validTx({ dateStr: '01/01/2020', clientTxId: 'mismatch2', docId: 'tx_mismatch2' })));
+});
+
+test('bad dateStr format rejected', async () => {
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_date'),
+        validTx({ dateStr: '2026-12-16', clientTxId: 'date', docId: 'tx_date' })));
+});
+
+// ---------- Transaction update/delete ----------
+
+test('owner agent can trash own tx; other agent cannot edit it', async () => {
+    await assertFails(updateDoc(doc(db('cashAgent'), 'transactions', 'tx_existing'), { amount: 999, cashAmt: 999 }));
+    await assertSucceeds(updateDoc(doc(db('agent'), 'transactions', 'tx_existing'),
+        { isDeleted: true, deletedByUid: 'agent' }));
+});
+
+test('identity fields are immutable on update', async () => {
+    await assertFails(updateDoc(doc(db('agent'), 'transactions', 'tx_existing'), { dateStr: '01/01/2020' }));
+    await assertFails(updateDoc(doc(db('agent'), 'transactions', 'tx_existing'), { agentId: 'manager' }));
+    await assertFails(updateDoc(doc(db('admin'), 'transactions', 'tx_existing'), { receiptNo: 'ZZ99' }));
+});
+
+test('only admin/owner can hard-delete transactions', async () => {
+    await assertFails(deleteDoc(doc(db('agent'), 'transactions', 'tx_existing')));
+    await assertFails(deleteDoc(doc(db('manager'), 'transactions', 'tx_existing')));
+    await assertSucceeds(deleteDoc(doc(db('admin'), 'transactions', 'tx_existing')));
+});
+
+test('legacy tx shape remains trashable by owner', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'transactions', 'legacy_tx'), {
+            id: 123, name: 'Old Sale', amount: 20, qty: 1.0, agentId: 'agent',
+            dateStr: '01/12/2026', deskId: 'desk_1', isDeleted: false
+        });
+    });
+    await assertSucceeds(updateDoc(doc(db('agent'), 'transactions', 'legacy_tx'),
+        { isDeleted: true, deletedByUid: 'agent' }));
+});
+
+// ---------- Users / hierarchy (P2-4) ----------
+
+test('admin cannot mint owner or demote owner', async () => {
+    await assertFails(updateDoc(doc(db('admin'), 'users', 'agent'), { role: 'owner' }));
+    await assertFails(updateDoc(doc(db('admin'), 'users', 'owner'), { role: 'user' }));
+    await assertFails(setDoc(doc(db('admin'), 'users', 'newowner'), {
+        role: 'owner', approved: true, email: 'n@x.test', displayName: 'New Owner'
+    }));
+    await assertSucceeds(updateDoc(doc(db('owner'), 'users', 'agent'), { role: 'manager' }));
+});
+
+test('self-update limited to profile fields', async () => {
+    await assertSucceeds(updateDoc(doc(db('agent'), 'users', 'agent'), { nickname: 'Rafi' }));
+    await assertFails(updateDoc(doc(db('agent'), 'users', 'agent'), { canPerformCashActions: true }));
+    await assertFails(updateDoc(doc(db('agent'), 'users', 'cashAgent'), { nickname: 'Hacked' }));
+});
+
+// ---------- Desks / sessions / guard ----------
+
+test('personal desk bound to owner uid', async () => {
+    await assertSucceeds(setDoc(doc(db('agent'), 'desks', 'personal_agent'),
+        { name: 'Agent Drawer', status: 'closed', currentSessionId: null }));
+    await assertFails(setDoc(doc(db('agent'), 'desks', 'personal_manager'),
+        { name: 'Squat', status: 'open', currentSessionId: null }));
+});
+
+test('session stockGuard update allowed for approved staff', async () => {
+    await assertSucceeds(updateDoc(doc(db('agent'), 'sessions', 'sess_desk_1_16_12_2026'), {
+        stockGuard: { version: 2, entries: { tx_uuid: { t: 'GP SIM', s: -1, c: 50, m: 0 } } }
+    }));
+    await assertFails(updateDoc(doc(db('pending'), 'sessions', 'sess_desk_1_16_12_2026'), {
+        stockGuard: { version: 2, entries: {} }
+    }));
+});
+
+test('opening balances cannot be rewritten by agent', async () => {
+    await assertFails(updateDoc(doc(db('agent'), 'sessions', 'sess_desk_1_16_12_2026'), {
+        openingBalances: { cash: 99999, inventory: { 'GP SIM': 999 } }
+    }));
+});
+
+// ---------- Handover / system_status ----------
+
+test('handover requires rollover claim or manager', async () => {
+    const handover = validTx({
+        type: 'adjustment', name: 'System Auto-Handover', trackAs: 'Physical Cash',
+        amount: 500, cashAmt: -500, payment: 'Auto-Dropped to Manager',
+        agentId: 'system', agentName: 'System Auto-Close',
+        clientTxId: 'handover_desk_1', docId: 'handover_desk_1',
+        createdByUid: 'agent'
+    });
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'handover_desk_1'), handover));
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await updateDoc(doc(ctx.firestore(), 'global', 'system_status'), {
+            rolloverClaimBy: 'agent', rolloverClaimDate: '16/12/2026'
+        });
+    });
+    await assertSucceeds(setDoc(doc(db('agent'), 'transactions', 'handover_desk_1'), handover));
+});
+
+test('system_status claim can only be claimed for self', async () => {
+    await assertFails(updateDoc(doc(db('agent'), 'global', 'system_status'), {
+        rolloverClaimBy: 'manager'
+    }));
+    await assertSucceeds(updateDoc(doc(db('agent'), 'global', 'system_status'), {
+        rolloverClaimBy: 'agent', rolloverClaimDate: '16/12/2026'
+    }));
+});
+
+// ---------- Global settings / rates / audit ----------
+
+test('settings admin-only, rates center-manager+', async () => {
+    await assertFails(setDoc(doc(db('agent'), 'global', 'settings'), { catalog: {} }));
+    await assertSucceeds(setDoc(doc(db('admin'), 'global', 'settings'), { catalog: {} }));
+    await assertFails(setDoc(doc(db('manager'), 'global', 'rates'), { packages: [] }));
+    await assertSucceeds(setDoc(doc(db('admin'), 'global', 'rates'), { packages: [] }));
+});
+
+test('audit logs append-only with actor binding', async () => {
+    await assertSucceeds(setDoc(doc(db('agent'), 'audit_logs', 'log1'),
+        { action: 'test_action', byUid: 'agent' }));
+    await assertFails(setDoc(doc(db('agent'), 'audit_logs', 'log2'),
+        { action: 'forged', byUid: 'admin' }));
+    await assertFails(updateDoc(doc(db('admin'), 'audit_logs', 'log1'), { action: 'edited' }));
+    await assertFails(deleteDoc(doc(db('owner'), 'audit_logs', 'log1')));
+    await assertFails(getDoc(doc(db('agent'), 'audit_logs', 'log1')));
+    await assertSucceeds(getDoc(doc(db('admin'), 'audit_logs', 'log1')));
+});
+
+test('unknown collections default-deny', async () => {
+    await assertFails(setDoc(doc(db('admin'), 'secret_stuff', 'x'), { a: 1 }));
+    await assertFails(getDoc(doc(db('owner'), 'secret_stuff', 'x')));
+});
+
+// ---------- Recycle ----------
+
+test('recycle create validates number, update cannot change it', async () => {
+    await assertSucceeds(setDoc(doc(db('agent'), 'recycle_sims', 'sim1'), {
+        recycledNumber: '01712345678', status: 'arrived', appliedById: 'agent'
+    }));
+    await assertFails(setDoc(doc(db('agent'), 'recycle_sims', 'sim2'), {
+        recycledNumber: '12345', status: 'arrived', appliedById: 'agent'
+    }));
+    await assertFails(updateDoc(doc(db('agent'), 'recycle_sims', 'sim1'), {
+        recycledNumber: '01812345678'
+    }));
+});
+
+test('impersonation audit: admin start/stop append-only, actor bound', async () => {
+    await assertSucceeds(setDoc(doc(db('admin'), 'audit_logs', 'imp1'), {
+        action: 'impersonation_start', byUid: 'admin', byName: 'Admin',
+        byRole: 'admin', targetUid: 'agent', dateStr: '16/12/2026',
+        details: { targetUid: 'agent' }
+    }));
+    await assertFails(setDoc(doc(db('agent'), 'audit_logs', 'imp2'), {
+        action: 'impersonation_start', byUid: 'admin', targetUid: 'agent'
+    }));
+    await assertFails(setDoc(doc(db('admin'), 'audit_logs', 'imp3'), {
+        action: 'impersonation_start', byUid: 'admin', details: 'not-a-map'
+    }));
+});
+
+test('trash_audit tombstone actor bound to deleter', async () => {
+    await assertSucceeds(setDoc(doc(db('admin'), 'trash_audit', 'tx_gone'), {
+        docId: 'tx_gone', name: 'GP SIM', amount: 50,
+        permanentlyDeletedByUid: 'admin', permanentlyDeletedBy: 'Admin'
+    }));
+    await assertFails(setDoc(doc(db('admin'), 'trash_audit', 'tx_gone2'), {
+        docId: 'tx_gone2', name: 'GP SIM', amount: 50,
+        permanentlyDeletedByUid: 'owner'
+    }));
+    await assertFails(setDoc(doc(db('agent'), 'trash_audit', 'tx_gone3'), {
+        docId: 'tx_gone3', permanentlyDeletedByUid: 'agent'
+    }));
+});

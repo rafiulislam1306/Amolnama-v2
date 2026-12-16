@@ -5,7 +5,7 @@ import { AppState } from '../core/state.js';
 import { getStrictDate, getBusinessISODate, formatToGBDate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, num, roundMoney, debounce } from '../utils/helpers.js';
 import { isSessionForDate, txBelongsToDeskOnDate, isDesklessTransaction } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal } from '../utils/ui-helpers.js';
-import { getPhysicalItems, getNormalizedTrackAs } from './inventory.js';
+import { getPhysicalItems, getNormalizedTrackAs, getOpeningStockFor } from './inventory.js';
 import { priorityItemSortOrder, priorityInventorySortOrder } from '../core/constants.js';
 import {
     createDefaultLedgerFilters,
@@ -475,13 +475,13 @@ export async function renderPersonalReport() {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         if (targetDateStr === getStrictDate()) {
             floorOpeningCash += num(AppState.currentOpeningCash);
-            for (let [item, qty] of Object.entries(AppState.currentOpeningInv || {})) {
-                let normKey = getNormalizedTrackAs(item);
-                if (floorInvStats[normKey]) {
-                    floorInvStats[normKey].open += num(qty);
-                    floorInvStats[normKey].rem += num(qty);
+            getPhysicalItems().forEach(item => {
+                const qty = getOpeningStockFor(AppState.currentOpeningInv, item, item);
+                if (floorInvStats[item]) {
+                    floorInvStats[item].open += qty;
+                    floorInvStats[item].rem += qty;
                 }
-            }
+            });
         }
     } else {
         try {
@@ -491,13 +491,13 @@ export async function renderPersonalReport() {
             pickOpeningSessionsByDesk(sessionsList).forEach(s => {
                 floorOpeningCash += num(s.openingBalances?.cash);
                 let inv = s.openingBalances?.inventory || {};
-                for (let [item, qty] of Object.entries(inv)) {
-                    let normKey = getNormalizedTrackAs(item);
-                    if (floorInvStats[normKey]) {
-                        floorInvStats[normKey].open += num(qty);
-                        floorInvStats[normKey].rem += num(qty);
+                getPhysicalItems().forEach(item => {
+                    const qty = getOpeningStockFor(inv, item, item);
+                    if (floorInvStats[item]) {
+                        floorInvStats[item].open += qty;
+                        floorInvStats[item].rem += qty;
                     }
-                }
+                });
             });
 
         } catch(e) { 
@@ -508,11 +508,12 @@ export async function renderPersonalReport() {
     [...AppState.transactions].reverse().forEach(tx => {
         if (tx.isDeleted) return;
 
-        let safeCashAmt = tx.cashAmt !== undefined ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
-        let safeMfsAmt = tx.mfsAmt !== undefined ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
+        let safeCashAmt = tx.cashAmt != null ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+        let safeMfsAmt = tx.mfsAmt != null ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
         
         if (tx.type === 'adjustment') {
             floorManagerDrops += safeCashAmt;
+            myMfs += safeMfsAmt;
             const catKey = classifyCashAction(tx);
             if (catKey && cashActionCategories[catKey]) {
                 cashActionCategories[catKey].total += safeCashAmt;
@@ -566,8 +567,8 @@ export async function renderPersonalReport() {
     const personalIsFiltered = isLedgerFiltered(personalFilterState);
 
     filteredPersonalTxs.forEach(tx => {
-        let safeCashAmt = tx.cashAmt !== undefined ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
-        let safeMfsAmt = tx.mfsAmt !== undefined ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
+        let safeCashAmt = tx.cashAmt != null ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+        let safeMfsAmt = tx.mfsAmt != null ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
         let payLabel = tx.payment === 'Split' ? `Split (C:${safeCashAmt}/M:${safeMfsAmt})` : tx.payment;
         let badges = '';
         
@@ -594,10 +595,10 @@ export async function renderPersonalReport() {
                 </div>
             `;
 
-        let isOutflow = (tx.type === 'adjustment' && (tx.cashAmt !== undefined ? num(tx.cashAmt) < 0 : true)) || tx.type === 'transfer_out';
+        let isOutflow = (tx.type === 'adjustment' && (tx.cashAmt != null ? num(tx.cashAmt) < 0 : true)) || tx.type === 'transfer_out';
         let dotColor = '#10b981'; // Default Green (ERS)
         if (tx.type === 'adjustment') {
-            dotColor = (tx.cashAmt !== undefined ? num(tx.cashAmt) < 0 : true) ? '#ef4444' : '#10b981'; // Red for Outflow, Green for Inflow
+            dotColor = (tx.cashAmt != null ? num(tx.cashAmt) < 0 : true) ? '#ef4444' : '#10b981'; // Red for Outflow, Green for Inflow
         } else if (tx.type === 'transfer_out' || tx.type === 'transfer_in') {
             dotColor = '#8b5cf6'; // Purple
         } else if (tx.name !== 'ERS Flexiload') {
@@ -686,8 +687,8 @@ export async function renderPersonalReport() {
             `;
         } else {
             drillHTML = txList.map(tx => {
-                let safeCash = tx.cashAmt !== undefined ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
-                let safeMfs = tx.mfsAmt !== undefined ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
+                let safeCash = tx.cashAmt != null ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+                let safeMfs = tx.mfsAmt != null ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
                 let signedCashText = safeCash >= 0 ? `+${fmt(safeCash)} Tk` : `-${fmt(Math.abs(safeCash))} Tk`;
                 let signedCashColor = safeCash >= 0 ? 'var(--success-text)' : 'var(--danger-text)';
 
@@ -1501,8 +1502,8 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
         })) return;
         deskScopeTxs.push(tx);
         
-        let safeCashAmt = tx.cashAmt !== undefined ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
-        let safeMfsAmt = tx.mfsAmt !== undefined ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
+        let safeCashAmt = tx.cashAmt != null ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+        let safeMfsAmt = tx.mfsAmt != null ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
                   
         deskMfs += safeMfsAmt;
         
@@ -1551,8 +1552,8 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
     const deskIsFiltered = isLedgerFiltered(deskFilterState);
 
     filteredDeskTxs.forEach(tx => {
-        let safeCashAmt = tx.cashAmt !== undefined ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
-        let safeMfsAmt = tx.mfsAmt !== undefined ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
+        let safeCashAmt = tx.cashAmt != null ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+        let safeMfsAmt = tx.mfsAmt != null ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
         let payLabel = tx.payment === 'Split' ? `Split (C:${safeCashAmt}/M:${safeMfsAmt})` : tx.payment;
         let badges = '';
         if (tx.isPending) badges += '<span style="font-size: 0.7rem; background: var(--warning-bg); color: var(--warning-text); padding: 2px 6px; border-radius: 10px; margin-left: 8px; font-weight: bold;">Pending</span>';
@@ -1580,10 +1581,10 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
             `;
         }
 
-        let isOutflow = (tx.type === 'adjustment' && (tx.cashAmt !== undefined ? num(tx.cashAmt) < 0 : true)) || tx.type === 'transfer_out';
+        let isOutflow = (tx.type === 'adjustment' && (tx.cashAmt != null ? num(tx.cashAmt) < 0 : true)) || tx.type === 'transfer_out';
         let dotColor = '#10b981'; // Default Green (ERS)
         if (tx.type === 'adjustment') {
-            dotColor = (tx.cashAmt !== undefined ? num(tx.cashAmt) < 0 : true) ? '#ef4444' : '#10b981'; // Red for Outflow, Green for Inflow
+            dotColor = (tx.cashAmt != null ? num(tx.cashAmt) < 0 : true) ? '#ef4444' : '#10b981'; // Red for Outflow, Green for Inflow
         } else if (tx.type === 'transfer_out' || tx.type === 'transfer_in') {
             dotColor = '#8b5cf6'; // Purple
         } else if (tx.name !== 'ERS Flexiload') {
@@ -1898,8 +1899,8 @@ export async function openHistoricalSession(sessionId) {
         let historyHTML = '';
 
         txList.forEach(tx => {
-            let safeCashAmt = tx.cashAmt !== undefined ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
-            let safeMfsAmt = tx.mfsAmt !== undefined ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
+            let safeCashAmt = tx.cashAmt != null ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+            let safeMfsAmt = tx.mfsAmt != null ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
             
             deskMfs += safeMfsAmt;
             
@@ -1933,10 +1934,10 @@ export async function openHistoricalSession(sessionId) {
                 }
             }
 
-            let isOutflow = (tx.type === 'adjustment' && (tx.cashAmt !== undefined ? num(tx.cashAmt) < 0 : true)) || tx.type === 'transfer_out';
+            let isOutflow = (tx.type === 'adjustment' && (tx.cashAmt != null ? num(tx.cashAmt) < 0 : true)) || tx.type === 'transfer_out';
             let dotColor = '#10b981';
             if (tx.type === 'adjustment') {
-                dotColor = (tx.cashAmt !== undefined ? num(tx.cashAmt) < 0 : true) ? '#ef4444' : '#10b981'; // Red for Outflow, Green for Inflow
+                dotColor = (tx.cashAmt != null ? num(tx.cashAmt) < 0 : true) ? '#ef4444' : '#10b981'; // Red for Outflow, Green for Inflow
             } else if (tx.type === 'transfer_out' || tx.type === 'transfer_in') {
                 dotColor = '#8b5cf6'; // Purple
             } else if (tx.name !== 'ERS Flexiload') {

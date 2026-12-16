@@ -1,9 +1,9 @@
 // src/features/auth.js
 import { auth, db } from '../config/firebase.js';
 import { setPersistence, browserLocalPersistence, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut, EmailAuthProvider, linkWithCredential, signInWithEmailAndPassword, updatePassword, updateEmail, reauthenticateWithPopup, reauthenticateWithCredential } from "firebase/auth";
-import { doc, updateDoc, serverTimestamp, terminate, clearIndexedDbPersistence, waitForPendingWrites } from "firebase/firestore";
+import { doc, setDoc, updateDoc, serverTimestamp, terminate, clearIndexedDbPersistence, waitForPendingWrites } from "firebase/firestore";
 import { showAppAlert, showFlashMessage, openModal, closeModal, markInputError, clearInputError, refreshInert } from '../utils/ui-helpers.js';
-import { formatUserIdentifier, safeStorageGetJson, safeImageUrl } from '../utils/helpers.js';
+import { formatUserIdentifier, safeStorageGetJson, safeImageUrl, generateUuid, getStrictDate } from '../utils/helpers.js';
 import { AppState, resetAppState } from '../core/state.js';
 import { initUserData } from '../core/app-init.js';
 import { getTxListenerUnsubscribe, setTxListenerUnsubscribe } from './reports.js';
@@ -742,6 +742,32 @@ function resetWorkspaceForUserSwitch() {
     AppState.needsRender = { desk: true, report: true, floor: true };
 }
 
+// Append-only impersonation audit (P1-1 Round 2): start/stop are recorded
+// in audit_logs with the REAL actor uid bound by rules (byUid == auth.uid)
+// and a server timestamp. Best-effort: during the app-first/rules-second
+// rollout the old rules may reject audit_logs, and that must not break
+// impersonation mid-shift.
+async function writeImpersonationAudit(action, targetUid) {
+    try {
+        const realUid = AppState.realUser?.uid || auth.currentUser?.uid || '';
+        if (!realUid) return false;
+        await setDoc(doc(db, 'audit_logs', generateUuid()), {
+            action,
+            byUid: realUid,
+            byName: AppState.realUserDisplayName || AppState.userDisplayName || 'Admin',
+            byRole: AppState.realUserRole || AppState.currentUserRole || 'admin',
+            targetUid: String(targetUid || ''),
+            at: serverTimestamp(),
+            dateStr: getStrictDate(),
+            details: { targetUid: String(targetUid || '') }
+        });
+        return true;
+    } catch (err) {
+        console.warn('Impersonation audit log failed (non-blocking):', err?.code || err);
+        return false;
+    }
+}
+
 export async function impersonateUser(targetUid) {
     const cleanTarget = String(targetUid || '').trim();
     const realUid = AppState.realUser?.uid || AppState.currentUser?.uid || '';
@@ -778,6 +804,7 @@ export async function impersonateUser(targetUid) {
             AppState.realUserNickname = AppState.userNickname;
         }
 
+        await writeImpersonationAudit('impersonation_start', cleanTarget);
         resetWorkspaceForUserSwitch();
         AppState.impersonatingUid = cleanTarget;
         AppState.impersonationStartedAt = Date.now();
@@ -809,6 +836,7 @@ export async function exitImpersonation() {
     isSwitchingAccount = true;
 
     try {
+        await writeImpersonationAudit('impersonation_stop', AppState.impersonatingUid || '');
         resetWorkspaceForUserSwitch();
         AppState.isImpersonating = false;
         AppState.impersonatingUid = null;

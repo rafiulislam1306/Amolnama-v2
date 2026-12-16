@@ -300,15 +300,33 @@ service cloud.firestore {
 
     match /audit_logs/{logId} {
       allow read: if isAdminOrOwner();
+      // Append-only, actor-bound (P2-5): byUid must be the real auth uid,
+      // fields type/size checked so the log cannot be used as free storage
+      // or to frame another admin.
       allow create: if isApproved()
         && request.resource.data.byUid == uid()
-        && isStr(request.resource.data.action, 80);
+        && isStr(request.resource.data.action, 80)
+        && optStr(request.resource.data, 'byName', 120)
+        && optStr(request.resource.data, 'byRole', 30)
+        && optStr(request.resource.data, 'targetUid', 128)
+        && optStr(request.resource.data, 'dateStr', 20)
+        && (!('details' in request.resource.data)
+            || request.resource.data.details is map)
+        && (!('at' in request.resource.data)
+            || request.resource.data.at is timestamp)
+        && (!('timestamp' in request.resource.data)
+            || request.resource.data.timestamp is timestamp);
       allow update, delete: if false;
     }
     match /trash_audit/{docId} {
       allow read: if isAdminOrOwner();
       allow create: if isAdminOrOwner()
-        && optStr(request.resource.data, 'purgedByUid', 128);
+        && (!('permanentlyDeletedByUid' in request.resource.data)
+            || request.resource.data.permanentlyDeletedByUid == uid()
+            || request.resource.data.permanentlyDeletedByUid == null)
+        && optStr(request.resource.data, 'permanentlyDeletedBy', 120)
+        && optStr(request.resource.data, 'name', 120)
+        && optNum(request.resource.data, 'amount', 0, 999999);
       allow update, delete: if false;
     }
 
