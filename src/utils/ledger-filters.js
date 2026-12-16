@@ -161,19 +161,30 @@ export function getActiveLedgerFilterChips(filterState = {}) {
     return chips;
 }
 
+// Signed total (audit P2-11): cash-out adjustments (negative cashAmt/amount)
+// must subtract, not count as positive volume. Rounded half-up to 2dp.
+function roundMoney2dp(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return 0;
+    const sign = n < 0 ? -1 : 1;
+    return sign * Math.round((Math.abs(n) + 1e-9) * 100) / 100;
+}
+
 export function computeFilteredLedgerTotal(txList = [], paymentFilter = 'all') {
-    return (txList || []).reduce((sum, tx) => {
+    const total = (txList || []).reduce((sum, tx) => {
         if (!tx) return sum;
         if (paymentFilter === 'Cash') {
-            const cash = tx.cashAmt !== undefined ? Number(tx.cashAmt) : (tx.payment === 'Cash' ? Number(tx.amount) : 0);
-            return sum + Math.abs(cash || 0);
+            const cash = tx.cashAmt !== undefined && tx.cashAmt !== null ? Number(tx.cashAmt) : (tx.payment === 'Cash' ? Number(tx.amount) : 0);
+            return sum + (Number.isFinite(cash) ? cash : 0);
         }
         if (paymentFilter === 'MFS') {
-            const mfs = tx.mfsAmt !== undefined ? Number(tx.mfsAmt) : (tx.payment === 'MFS' ? Number(tx.amount) : 0);
-            return sum + Math.abs(mfs || 0);
+            const mfs = tx.mfsAmt !== undefined && tx.mfsAmt !== null ? Number(tx.mfsAmt) : (tx.payment === 'MFS' ? Number(tx.amount) : 0);
+            return sum + (Number.isFinite(mfs) ? mfs : 0);
         }
-        return sum + Math.abs(Number(tx.amount) || 0);
+        const amt = Number(tx.amount);
+        return sum + (Number.isFinite(amt) ? amt : 0);
     }, 0);
+    return roundMoney2dp(total);
 }
 
 export function extractLedgerAgents(txList = []) {

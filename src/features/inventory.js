@@ -1,6 +1,6 @@
 // src/features/inventory.js
 import { AppState } from '../core/state.js';
-import { getStrictDate } from '../utils/helpers.js';
+import { getStrictDate, num, roundMoney } from '../utils/helpers.js';
 import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
 import { showAppAlert, scrollPillIntoView } from '../utils/ui-helpers.js';
 
@@ -18,17 +18,33 @@ export function getPhysicalItems() {
 }
 
 export function getInventoryChange(tx) {
+    if (!tx) return 0;
     let trackAs = getNormalizedTrackAs(tx.trackAs || tx.name);
-    if (!trackAs || !AppState.globalInventoryGroups.includes(trackAs)) return 0;
+    if (!trackAs || !(AppState.globalInventoryGroups || []).includes(trackAs)) return 0;
     if (tx.name === 'Physical Cash' || tx.name === 'ERS Flexiload') return 0;
-    
-    let q = Math.abs(parseInt(tx.qty) || 0); 
-    
-    if (tx.type === 'transfer_in') return q;           
-    if (tx.type === 'transfer_out') return -q;         
-    if (tx.type === 'adjustment') return parseInt(tx.qty) || 0; 
-    
-    return -q; 
+
+    // Coerce type-confused stored values (audit P0-3) to a safe integer.
+    let q = Math.abs(Math.trunc(num(tx.qty)));
+
+    if (tx.type === 'transfer_in') return q;
+    if (tx.type === 'transfer_out') return -q;
+    if (tx.type === 'adjustment') return Math.trunc(num(tx.qty));
+
+    return -q;
+}
+
+// Opening stock for a tracked group (audit P3-8): if the trackAs key is
+// present (even when 0) it is authoritative; only fall back to the item-name
+// key when trackAs is absent. Summing both double-counts when both exist.
+export function getOpeningStockFor(openingInv, trackAs, itemName) {
+    const inv = openingInv || {};
+    if (trackAs && Object.prototype.hasOwnProperty.call(inv, trackAs)) {
+        return num(inv[trackAs]);
+    }
+    if (itemName && Object.prototype.hasOwnProperty.call(inv, itemName)) {
+        return num(inv[itemName]);
+    }
+    return 0;
 }
 
 export function getNormalizedTrackAs(name) {
@@ -46,11 +62,7 @@ export function getAvailableStock(itemName) {
     
     if (!AppState.globalInventoryGroups.includes(trackAs)) return Infinity; 
 
-    // Sum opening balances for both trackAs and itemName (handles transfers/stock set up under either name)
-    let stock = AppState.currentOpeningInv[trackAs] || 0; 
-    if (itemName !== trackAs && AppState.currentOpeningInv[itemName]) {
-        stock += AppState.currentOpeningInv[itemName];
-    }
+    let stock = getOpeningStockFor(AppState.currentOpeningInv, trackAs, itemName);
 
     const todayStr = getStrictDate();
     AppState.transactions.forEach(tx => {
@@ -107,10 +119,10 @@ export function buildAvailableStockMap() {
         if (txTrackNorm !== txInvNorm) continue;
 
         let delta = 0;
-        const q = Math.abs(parseInt(tx.qty) || 0);
+        const q = Math.abs(Math.trunc(num(tx.qty)));
         if (tx.type === 'transfer_in') delta = q;
         else if (tx.type === 'transfer_out') delta = -q;
-        else if (tx.type === 'adjustment') delta = parseInt(tx.qty) || 0;
+        else if (tx.type === 'adjustment') delta = Math.trunc(num(tx.qty));
         else delta = -q;
 
         if (delta !== 0) {
@@ -123,17 +135,14 @@ export function buildAvailableStockMap() {
         get(itemName) {
             const trackAs = resolveNorm(itemName);
             if (!groupsSet.has(trackAs)) return Infinity;
-            let stock = openingInv[trackAs] || 0;
-            if (itemName !== trackAs && openingInv[itemName]) {
-                stock += openingInv[itemName];
-            }
+            const stock = getOpeningStockFor(openingInv, trackAs, itemName);
             return stock + (deltaByTrackAs.get(trackAs) || 0);
         }
     };
 }
 
 export function passStockFirewall(itemName, requestedQty) {
-    let safeQty = Math.abs(parseInt(requestedQty) || 0); // Guard against negatives or NaN
+    let safeQty = Math.abs(Math.trunc(num(requestedQty))); // Guard against negatives or NaN
     
     let catItem = Object.values(AppState.globalCatalog).find(c => c.name === itemName);
     let trackAs = catItem ? (catItem.trackAs === '' ? '' : (catItem.trackAs || itemName)) : itemName;
@@ -146,6 +155,42 @@ export function passStockFirewall(itemName, requestedQty) {
         return false; 
     }
     return true; 
+}
+
+// Drawer cash/MFS (audit P0-4 partial): opening balance + signed cashAmt /
+// mfsAmt of non-deleted transactions belonging to this desk on this date.
+// Cash-out adjustments carry negative cashAmt and therefore subtract.
+// Options allow callers/tests to compute for another desk/date/session.
+function computeDrawerAmount(kind, opts = {}) {
+    const deskId = opts.deskId !== undefined ? opts.deskId : AppState.currentDeskId;
+    const sessionId = opts.sessionId !== undefined ? opts.sessionId : AppState.currentSessionId;
+    const dateStr = opts.dateStr || getStrictDate();
+    const txs = Array.isArray(opts.transactions) ? opts.transactions : (AppState.transactions || []);
+    let total = num(kind === 'cash'
+        ? (opts.openingCash !== undefined ? opts.openingCash : AppState.currentOpeningCash)
+        : (opts.openingMfs !== undefined ? opts.openingMfs : AppState.currentOpeningMfs));
+    for (const tx of txs) {
+        if (!tx || tx.isDeleted) continue;
+        if (!txBelongsToDeskOnDate(tx, { deskId, sessionId, dateStr })) continue;
+        if (kind === 'cash') {
+            total += (tx.cashAmt !== undefined && tx.cashAmt !== null)
+                ? num(tx.cashAmt)
+                : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+        } else {
+            total += (tx.mfsAmt !== undefined && tx.mfsAmt !== null)
+                ? num(tx.mfsAmt)
+                : (tx.payment === 'MFS' ? num(tx.amount) : 0);
+        }
+    }
+    return roundMoney(total);
+}
+
+export function getDrawerCash(opts = {}) {
+    return computeDrawerAmount('cash', opts || {});
+}
+
+export function getDrawerMfs(opts = {}) {
+    return computeDrawerAmount('mfs', opts || {});
 }
 
 export function switchStoreCategory(catId, btn) {

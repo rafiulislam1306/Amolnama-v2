@@ -1,17 +1,109 @@
 // src/features/transactions.js
-import { collection, doc, addDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, getDoc, getDocs, query, where, writeBatch } from "firebase/firestore";
+import { collection, doc, setDoc, updateDoc, serverTimestamp, getDoc, getDocs, query, where, writeBatch, runTransaction, arrayUnion } from "firebase/firestore";
 import { db } from '../config/firebase.js';
-import { generateReceiptNo, generateTxId, getStrictDate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, safeStorageSet } from '../utils/helpers.js';
-import { getDeterministicSessionId, isSessionForDate, txBelongsToDeskOnDate } from '../utils/session-guard.js';
+import { generateReceiptNo, generateTxId, getStrictDate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, safeStorageSet, roundMoney, num, generateUuid } from '../utils/helpers.js';
+import { isSessionForDate, txBelongsToDeskOnDate } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, setButtonLoading, refreshCustomDropdowns, markInputError, clearInputError } from '../utils/ui-helpers.js';
 import { AppState } from '../core/state.js';
-import { passStockFirewall } from './inventory.js';
+import { passStockFirewall, getInventoryChange, getNormalizedTrackAs, getOpeningStockFor } from './inventory.js';
+import { invalidateAfterTxMutation } from '../utils/read-cache.js';
 import { ensureFreshTodaySession } from './desk.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 
-const fmt = (num) => Number(num || 0).toLocaleString('en-IN');
+const fmt = (value) => num(value).toLocaleString('en-IN');
 let isSaving = false;
 let isSyncing = false;
+
+// Central validation caps (audit P2-7).
+export const MAX_TX_AMOUNT = 999999;
+export const MAX_TX_QTY = 10000;
+const HISTORICAL_PRIVILEGED_ROLES = ['admin', 'owner', 'center_manager'];
+
+function queuedByUid() {
+    return AppState.realUser?.uid || AppState.currentUser?.uid || null;
+}
+
+function currentUidSet() {
+    return new Set([AppState.realUser?.uid, AppState.currentUser?.uid].filter(Boolean));
+}
+
+function isOnline() {
+    return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
+// Only genuine connectivity failures may be queued offline (audit P3-9).
+// Permission/quota/invalid rejections must surface, never masquerade as
+// "saved offline" pending sync.
+function isQueueableOfflineError(e) {
+    if (!isOnline()) return true;
+    const code = String(e?.code || '').toLowerCase();
+    if (code.includes('unavailable')) return true;
+    const msg = String(e?.message || '').toLowerCase();
+    return msg.includes('network') && (msg.includes('offline') || msg.includes('unavailable') || msg.includes('failed to fetch'));
+}
+
+function renderTxViews(deskId = AppState.currentDeskId) {
+    if (deskId && typeof window !== 'undefined' && typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(deskId);
+    if (typeof window !== 'undefined' && typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
+    if (typeof window !== 'undefined' && typeof window.renderAppUI === 'function') window.renderAppUI();
+}
+
+function queueOfflineEntry(entry) {
+    const parsed = safeStorageGetJson('amolnama_offline_txs', []);
+    const queue = Array.isArray(parsed) ? parsed : [];
+    const keyOf = (e) => {
+        const t = e && e.kind === 'recycle_sale' ? e.tx : e;
+        return t && (t.clientTxId || t.docId) ? String(t.clientTxId || t.docId) : null;
+    };
+    const newKey = keyOf(entry);
+    const existingIdx = newKey ? queue.findIndex(e => keyOf(e) === newKey) : -1;
+    if (existingIdx > -1) queue[existingIdx] = entry;
+    else queue.push(entry);
+    // Return -1 when persistence failed so callers never claim "Saved
+    // Offline" for money that is not actually stored (review H2).
+    return safeStorageSet('amolnama_offline_txs', queue) ? queue.length : -1;
+}
+
+function validateSaleInputs(type, amount, qty, payment, cashAmt, mfsAmt) {
+    const amountNum = Number(amount);
+    const qtyNum = Number(qty);
+    if (!Number.isFinite(amountNum) || amountNum < 0 || amountNum > MAX_TX_AMOUNT) {
+        return { ok: false, message: `Amount must be between 0 and ${MAX_TX_AMOUNT.toLocaleString('en-IN')} Tk.` };
+    }
+    const roundedAmount = roundMoney(amountNum);
+    if (type === 'ERS' && roundedAmount <= 0) {
+        return { ok: false, message: 'ERS Flexiload amount must be greater than 0 Tk.' };
+    }
+    if (!Number.isFinite(qtyNum) || !Number.isInteger(qtyNum) || qtyNum < 1 || qtyNum > MAX_TX_QTY) {
+        return { ok: false, message: `Quantity must be a whole number between 1 and ${MAX_TX_QTY.toLocaleString('en-IN')}.` };
+    }
+    if (!['Cash', 'MFS', 'Split'].includes(payment)) {
+        return { ok: false, message: 'Unknown payment method. Please choose Cash, MFS, or Split.' };
+    }
+    let finalCash = 0;
+    let finalMfs = 0;
+    if (payment === 'Cash') {
+        finalCash = roundedAmount;
+    } else if (payment === 'MFS') {
+        finalMfs = roundedAmount;
+    } else {
+        const cashNum = Number(cashAmt);
+        const mfsNum = Number(mfsAmt);
+        if (!Number.isFinite(cashNum) || !Number.isFinite(mfsNum) || cashNum < 0 || mfsNum < 0) {
+            return { ok: false, message: 'Cash and MFS portions cannot be negative.' };
+        }
+        if (Math.abs(roundMoney(cashNum) + roundMoney(mfsNum) - roundedAmount) > 0.01) {
+            return { ok: false, message: 'Cash + MFS must equal Total Tk.' };
+        }
+        // Exact split (audit P2-6): derive MFS so cash + mfs === amount.
+        finalCash = roundMoney(cashNum);
+        finalMfs = roundMoney(roundedAmount - finalCash);
+        if (finalMfs < 0) {
+            return { ok: false, message: 'Cash portion cannot exceed Total Tk.' };
+        }
+    }
+    return { ok: true, amount: roundedAmount, qty: qtyNum, payment, cashAmt: finalCash, mfsAmt: finalMfs };
+}
 
 // ==========================================
 //    ERS KEYPAD LOGIC
@@ -56,37 +148,35 @@ export function ersAddPreset(presetAmount) {
     updateErsDisplay();
 }
 
-export function saveErs(paymentMethod) {
-    if (isSaving) return;
+export async function saveErs(paymentMethod) {
+    if (isSaving) return { ok: false, reason: 'saving' };
     isSaving = true;
-
-    const amount = parseInt(AppState.ui.currentErsAmount, 10);
-    if (!Number.isFinite(amount) || amount <= 0) { 
+    try {
+        const amount = parseInt(AppState.ui.currentErsAmount, 10);
+        if (!Number.isFinite(amount) || amount <= 0) {
+            showAppAlert("Invalid Input", "Please enter a valid amount.");
+            return { ok: false, reason: 'invalid' };
+        }
+        if (isViewingHistoricalDate()) {
+            showAppAlert("Action Blocked", "You cannot process new transactions while viewing a past date. Please return to 'Today'.");
+            return { ok: false, reason: 'historical' };
+        }
+        if (!AppState.currentUser) return { ok: false, reason: 'no-user' };
+        if (!AppState.currentSessionId) {
+            showAppAlert("Desk Closed", "You must open your desk and verify your float before making transactions.");
+            return { ok: false, reason: 'desk-closed' };
+        }
+        // Hold the lock until the write settles; clear the keypad only when
+        // the sale is saved or safely queued offline (audit P3-9).
+        const result = await addTransactionToCloud('ERS', 'ERS Flexiload', amount, 1, paymentMethod);
+        if (result && result.ok) {
+            AppState.ui.currentErsAmount = '0';
+            updateErsDisplay();
+        }
+        return result;
+    } finally {
         isSaving = false;
-        showAppAlert("Invalid Input", "Please enter a valid amount."); 
-        return; 
     }
-    if (isViewingHistoricalDate()) {
-        isSaving = false;
-        showAppAlert("Action Blocked", "You cannot process new transactions while viewing a past date. Please return to 'Today'.");
-        return;
-    }
-    if (!AppState.currentUser) {
-        isSaving = false;
-        return;
-    }
-    if (!AppState.currentSessionId) {
-        isSaving = false;
-        showAppAlert("Desk Closed", "You must open your desk and verify your float before making transactions.");
-        return;
-    }
-    addTransactionToCloud('ERS', 'ERS Flexiload', amount, 1, paymentMethod);
-    AppState.ui.currentErsAmount = '0'; 
-    updateErsDisplay();
-    
-    setTimeout(() => {
-        isSaving = false;
-    }, 500);
 }
 
 function isSimOrMnpSale(nameStr) {
@@ -131,9 +221,8 @@ export function selectItem(itemName, price) {
         if (isSaving) return;
         isSaving = true;
         document.querySelectorAll('.modal-overlay').forEach(modal => modal.classList.remove('active'));
-        addTransactionToCloud('Item', itemName, price, 1, (price > 0 && AppState.isMfs) ? "MFS" : "Cash");
-        setTimeout(() => { isSaving = false; }, 300);
-        return;
+        return Promise.resolve(addTransactionToCloud('Item', itemName, price, 1, (price > 0 && AppState.isMfs) ? "MFS" : "Cash"))
+            .finally(() => { isSaving = false; });
     }
     
     document.querySelectorAll('.modal-overlay').forEach(modal => modal.classList.remove('active'));
@@ -190,142 +279,204 @@ export function onQtyInputChange(val) {
     updateQtyDisplay();
 }
 
-export function saveQuantity() {
-    if (isSaving) return; // Drop accidental double-taps
+export async function saveQuantity() {
+    if (isSaving) return { ok: false, reason: 'saving' }; // Drop accidental double-taps
     isSaving = true;
-
-    let qtyInt = parseInt(AppState.ui.currentQty) || 0;
-    if (qtyInt <= 0) {
+    try {
+        let qtyInt = parseInt(AppState.ui.currentQty) || 0;
+        if (qtyInt <= 0) {
+            showAppAlert("Invalid Input", "Please enter a quantity of 1 or more.");
+            return { ok: false, reason: 'invalid' };
+        }
+        if (isViewingHistoricalDate()) {
+            showAppAlert("Action Blocked", "You cannot process new transactions while viewing a past date. Please return to 'Today'.");
+            return { ok: false, reason: 'historical' };
+        }
+        if (!passStockFirewall(AppState.ui.currentItemName, qtyInt)) {
+            return { ok: false, reason: 'stock' };
+        }
+        const result = await addTransactionToCloud('Item', AppState.ui.currentItemName, qtyInt * AppState.ui.currentItemPrice, qtyInt, (AppState.ui.currentItemPrice > 0 && AppState.isMfs) ? "MFS" : "Cash");
+        if (result && result.ok) closeModal('modal-quantity');
+        return result;
+    } finally {
         isSaving = false;
-        showAppAlert("Invalid Input", "Please enter a quantity of 1 or more.");
-        return;
     }
-    
-    // Prevent sales while viewing historical dates
-    if (isViewingHistoricalDate()) {
-        isSaving = false;
-        showAppAlert("Action Blocked", "You cannot process new transactions while viewing a past date. Please return to 'Today'.");
-        return;
-    }
-
-    if (!passStockFirewall(AppState.ui.currentItemName, qtyInt)) {
-        isSaving = false;
-        return;
-    }
-
-    addTransactionToCloud('Item', AppState.ui.currentItemName, qtyInt * AppState.ui.currentItemPrice, qtyInt, (AppState.ui.currentItemPrice > 0 && AppState.isMfs) ? "MFS" : "Cash");
-
-    setTimeout(() => {
-        closeModal('modal-quantity');
-        isSaving = false; // Release lock after modal slide animations finish
-    }, 300);
 }
 
-export function instantSaveItem(itemName, price) {
-  if (isSaving) {
-      return;
-  }
+export async function instantSaveItem(itemName, price) {
+  if (isSaving) return { ok: false, reason: 'saving' };
   isSaving = true;
-
-  let catItem = Object.values(AppState.globalCatalog).find(c => c.name === itemName);
-  if (catItem?.managerOnly && AppState.currentUserRole !== 'center_manager') {
-      isSaving = false;
-      showAppAlert("Access Denied", "Center Manager clearance is required to process this service.");
-      return;
+  try {
+    let catItem = Object.values(AppState.globalCatalog).find(c => c.name === itemName);
+    if (catItem?.managerOnly && AppState.currentUserRole !== 'center_manager') {
+        showAppAlert("Access Denied", "Center Manager clearance is required to process this service.");
+        return { ok: false, reason: 'access' };
+    }
+    if (isViewingHistoricalDate()) {
+        showAppAlert("Action Blocked", "You cannot process new transactions while viewing a past date. Please return to 'Today'.");
+        return { ok: false, reason: 'historical' };
+    }
+    if (!passStockFirewall(itemName, 1)) {
+        return { ok: false, reason: 'stock' };
+    }
+    if (itemName === 'Recycle SIM') {
+        document.querySelectorAll('.modal-overlay').forEach(modal => modal.classList.remove('active'));
+        if (typeof window.triggerStoreRecycleSale === 'function') {
+            window.triggerStoreRecycleSale();
+        } else if (typeof window.Amolnama?.triggerStoreRecycleSale === 'function') {
+            window.Amolnama.triggerStoreRecycleSale();
+        }
+        return { ok: false, reason: 'recycle' };
+    }
+    if (isSimOrMnpSale(itemName)) {
+        document.querySelectorAll('.modal-overlay').forEach(modal => modal.classList.remove('active'));
+    }
+    const result = await addTransactionToCloud('Item', itemName, price, 1, (price > 0 && AppState.isMfs) ? "MFS" : "Cash");
+    if (result && result.ok) {
+        document.querySelectorAll('.modal-overlay').forEach(modal => modal.classList.remove('active'));
+    }
+    return result;
+  } finally {
+    isSaving = false;
   }
-
-  // Prevent sales while viewing historical dates
-  if (isViewingHistoricalDate()) {
-      isSaving = false;
-      showAppAlert("Action Blocked", "You cannot process new transactions while viewing a past date. Please return to 'Today'.");
-      return;
-  }
-
-  if (!passStockFirewall(itemName, 1)) {
-      isSaving = false;
-      return;
-  }
-
-  if (itemName === 'Recycle SIM') {
-      isSaving = false;
-      document.querySelectorAll('.modal-overlay').forEach(modal => modal.classList.remove('active'));
-      if (typeof window.triggerStoreRecycleSale === 'function') {
-          window.triggerStoreRecycleSale();
-      } else if (typeof window.Amolnama?.triggerStoreRecycleSale === 'function') {
-          window.Amolnama.triggerStoreRecycleSale();
-      }
-      return;
-  }
-
-  if (isSimOrMnpSale(itemName)) {
-      document.querySelectorAll('.modal-overlay').forEach(modal => modal.classList.remove('active'));
-      addTransactionToCloud('Item', itemName, price, 1, (price > 0 && AppState.isMfs) ? "MFS" : "Cash");
-      setTimeout(() => { isSaving = false; }, 300);
-      return;
-  }
-
-  addTransactionToCloud('Item', itemName, price, 1, (price > 0 && AppState.isMfs) ? "MFS" : "Cash");
-
-  setTimeout(() => {
-    document.querySelectorAll('.modal-overlay').forEach(modal => modal.classList.remove('active'));
-    isSaving = false; // Release the lock after the UI clears
-  }, 300); // 300ms window perfectly absorbs physical screen double-taps
 }
 
 // ==========================================
 //    CORE TRANSACTION SAVER
 // ==========================================
-export function addTransactionToCloud(type, name, amount, qty, payment, cashAmt = 0, mfsAmt = 0, onboarding = null) {
-    if(!AppState.currentUser) {
-        return;
+/**
+ * Best-effort fresh stock check before writing a tracked-item sale
+ * (audit P0-4, partial-safe): re-reads today's desk transactions and the
+ * session opening from Firestore and recomputes availability, shrinking the
+ * two-tab/two-device race window. Residual risk: without a server-side
+ * transactional stock counter, two truly simultaneous sales can still both
+ * pass; this check only catches sales that have already landed.
+ * Returns { ok:true } | { ok:false, insufficient:true, available } |
+ *         { ok:false, offline:true, error } | { ok:false, error }
+ */
+export async function verifyStockBeforeWrite(txLike) {
+    const trackAs = getNormalizedTrackAs(txLike?.trackAs || txLike?.name);
+    const qty = Math.abs(Math.trunc(num(txLike?.qty)));
+    if (!trackAs || qty <= 0 || !(AppState.globalInventoryGroups || []).includes(trackAs)) {
+        return { ok: true, tracked: false };
     }
-    
-    // Prevent transactions if the desk hasn't been opened
+    if (txLike.name === 'Physical Cash' || txLike.name === 'ERS Flexiload') {
+        return { ok: true, tracked: false };
+    }
+    const deskId = txLike.deskId || AppState.currentDeskId;
+    const dateStr = txLike.dateStr || getStrictDate();
+    const sessionId = txLike.sessionId || AppState.currentSessionId;
+    if (!deskId) return { ok: true, tracked: true };
+    if (!isOnline()) return { ok: false, offline: true, tracked: true };
+
+    try {
+        const [txSnap, sessionSnap] = await Promise.all([
+            getDocs(query(collection(db, 'transactions'), where('dateStr', '==', dateStr), where('deskId', '==', deskId))),
+            sessionId ? getDoc(doc(db, 'sessions', sessionId)) : Promise.resolve(null)
+        ]);
+        let openingInv = AppState.currentOpeningInv || {};
+        if (sessionSnap && typeof sessionSnap.exists === 'function' && sessionSnap.exists()) {
+            const sData = sessionSnap.data() || {};
+            if (sData.openingBalances && sData.openingBalances.inventory) {
+                openingInv = sData.openingBalances.inventory;
+            }
+        }
+        let available = getOpeningStockFor(openingInv, trackAs, txLike.name);
+        const fetchedDocIds = new Set();
+        txSnap.forEach(d => {
+            fetchedDocIds.add(d.id);
+            const data = d.data() || {};
+            if (data.isDeleted) return;
+            if (getNormalizedTrackAs(data.trackAs || data.name) !== trackAs) return;
+            available += getInventoryChange(data);
+        });
+        // Count this device's not-yet-synced sales too, so a queued sale of
+        // the last unit still blocks the next one here.
+        (AppState.transactions || []).forEach(localTx => {
+            if (!localTx || localTx.isDeleted) return;
+            if (!localTx.isPending && !localTx.isOffline) return;
+            if (localTx.docId && fetchedDocIds.has(localTx.docId)) return;
+            if (txLike.clientTxId && localTx.clientTxId === txLike.clientTxId) return;
+            if (!txBelongsToDeskOnDate(localTx, { deskId, sessionId, dateStr })) return;
+            if (getNormalizedTrackAs(localTx.trackAs || localTx.name) !== trackAs) return;
+            available += getInventoryChange(localTx);
+        });
+        if (available < qty) {
+            return { ok: false, insufficient: true, available, trackAs, tracked: true };
+        }
+        return { ok: true, available, trackAs, tracked: true };
+    } catch (e) {
+        if (isQueueableOfflineError(e)) return { ok: false, offline: true, error: e, tracked: true };
+        return { ok: false, error: e, tracked: true };
+    }
+}
+
+export async function addTransactionToCloud(type, name, amount, qty, payment, cashAmt = 0, mfsAmt = 0, onboarding = null) {
+    if (!AppState.currentUser) {
+        return { ok: false, reason: 'no-user' };
+    }
     if (!AppState.currentSessionId) {
         showAppAlert("Desk Closed", "You must open your desk and verify your float before making transactions.");
-        return;
+        return { ok: false, reason: 'desk-closed' };
     }
 
     const isGPOnboarding = isSimOrMnpSale(name) && !name.toLowerCase().includes('skitto');
     const isSkittoOnboarding = isSimOrMnpSale(name) && name.toLowerCase().includes('skitto');
 
     if (type === 'Item' && (isGPOnboarding || isSkittoOnboarding) && onboarding === null) {
-        promptSimOnboarding(name, (firstCall, appReg) => {
-            if (firstCall !== null) {
-                addTransactionToCloud(type, name, amount, qty, payment, cashAmt, mfsAmt, { firstCall, appReg });
-            } else {
-                showFlashMessage("Sale aborted.");
-            }
+        return new Promise((resolve) => {
+            promptSimOnboarding(name, (firstCall, appReg) => {
+                if (firstCall !== null) {
+                    resolve(addTransactionToCloud(type, name, amount, qty, payment, cashAmt, mfsAmt, { firstCall, appReg }));
+                } else {
+                    showFlashMessage("Sale aborted.");
+                    resolve({ ok: false, reason: 'aborted' });
+                }
+            });
         });
-        return;
     }
 
-    const safeAmount = Number(amount);
-    const safeQty = parseInt(qty, 10);
-    if (!Number.isFinite(safeAmount) || safeAmount < 0 || !Number.isFinite(safeQty) || safeQty <= 0) {
-        showAppAlert("Invalid Input", "Transaction amount or quantity is invalid.");
-        return;
+    const validated = validateSaleInputs(type, amount, qty, payment, cashAmt, mfsAmt);
+    if (!validated.ok) {
+        showAppAlert("Invalid Input", validated.message);
+        return { ok: false, reason: 'invalid' };
     }
-    amount = safeAmount;
-    qty = safeQty;
-
-    if (payment === 'Cash') { cashAmt = amount; mfsAmt = 0; }
-    if (payment === 'MFS') { cashAmt = 0; mfsAmt = amount; }
+    amount = validated.amount;
+    qty = validated.qty;
+    payment = validated.payment;
+    cashAmt = validated.cashAmt;
+    mfsAmt = validated.mfsAmt;
 
     let catItem = Object.values(AppState.globalCatalog).find(c => c.name === name);
-    let trackAs = catItem ? (catItem.trackAs === '' ? '' : (catItem.trackAs || name)) : name; 
+    let trackAs = catItem ? (catItem.trackAs === '' ? '' : (catItem.trackAs || name)) : name;
     let cat = catItem ? catItem.cat : 'unknown';
 
-    const todayStr = getStrictDate();
-    let effectiveSessionId = AppState.currentSessionId;
-    if (AppState.currentDeskId && !isSessionForDate(effectiveSessionId, AppState.currentSessionDate, todayStr)) {
-        effectiveSessionId = getDeterministicSessionId(AppState.currentDeskId, todayStr);
-        ensureFreshTodaySession({ silent: true }).catch(() => {});
+    // Await a stale-session refresh before stamping (audit P2-8); never
+    // swallow its failure and stamp yesterday's session on today's sale.
+    let todayStr = getStrictDate();
+    if (AppState.currentDeskId && !isSessionForDate(AppState.currentSessionId, AppState.currentSessionDate, todayStr)) {
+        try {
+            const refreshed = await ensureFreshTodaySession({ silent: true });
+            todayStr = getStrictDate();
+            if (!refreshed || !AppState.currentSessionId || !isSessionForDate(AppState.currentSessionId, AppState.currentSessionDate, todayStr)) {
+                showAppAlert("Session Expired", "Your desk session is not for today and could not be refreshed. Please re-open your desk and try again.");
+                return { ok: false, reason: 'stale-session' };
+            }
+        } catch (e) {
+            console.error("Session refresh failed before sale:", e);
+            showAppAlert("Session Expired", "Your desk session could not be refreshed. Please re-open your desk and try again.");
+            return { ok: false, reason: 'stale-session', error: e };
+        }
     }
+    const effectiveSessionId = AppState.currentSessionId;
 
+    // Deterministic idempotency key (audit P1-6): retries and offline sync
+    // reuse this doc id instead of creating duplicate money.
+    const clientTxId = generateUuid();
+    const docId = `tx_${clientTxId}`;
     const auditMeta = getImpersonationAuditMeta(AppState);
     const tx = {
-        id: generateTxId(), receiptNo: generateReceiptNo(), type: type, name: name, trackAs: trackAs, cat: cat, amount: amount, qty: qty,
+        id: generateTxId(), clientTxId, docId, receiptNo: generateReceiptNo(), type: type, name: name, trackAs: trackAs, cat: cat, amount: amount, qty: qty,
         payment: payment, cashAmt: cashAmt, mfsAmt: mfsAmt, isDeleted: false,
         time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
         dateStr: todayStr,
@@ -333,100 +484,298 @@ export function addTransactionToCloud(type, name, amount, qty, payment, cashAmt 
         ...(auditMeta || {}),
         timestamp: serverTimestamp()
     };
+    if (onboarding) tx.onboarding = onboarding;
 
-    if (onboarding) {
-        tx.onboarding = onboarding;
+    let forceQueue = !isOnline();
+    if (!forceQueue) {
+        const stockCheck = await verifyStockBeforeWrite(tx);
+        if (stockCheck.insufficient) {
+            showAppAlert("Insufficient Stock", `You only have ${num(stockCheck.available)}x ${stockCheck.trackAs || trackAs} available in your drawer. You cannot complete this transaction.`);
+            return { ok: false, reason: 'stock', available: stockCheck.available };
+        }
+        if (stockCheck.offline) {
+            forceQueue = true;
+        } else if (!stockCheck.ok && stockCheck.error) {
+            // Best-effort check: a read failure (e.g. permissions) should not
+            // block the write; setDoc below surfaces any real rejection.
+            console.warn("Fresh stock check skipped:", stockCheck.error);
+        }
     }
 
     // --- OPTIMISTIC UI INJECTION ---
-    // Push to local state immediately with a pending flag so the UI shows it instantly
-    AppState.transactions.push({ ...tx, isPending: true });
-    
-    // Force the UI to repaint instantly without waiting for the Firestore roundtrip
-    if (typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(AppState.currentDeskId);
-    if (typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
-    if (typeof window.renderAppUI === 'function') window.renderAppUI(); // Updates visual stock limits
+    const optimisticTx = { ...tx, isPending: true };
+    AppState.transactions.push(optimisticTx);
+    renderTxViews();
     // -------------------------------
 
-    let confirmMsg = type === 'ERS' ? `ERS ${amount} Tk Logged!` : `${qty}x ${name} Logged!`;
-
-    addDoc(collection(db, 'transactions'), tx).then(() => {
-        // Success: The listener will pick it up, or if we rely on optimistic updates, it just stays.
-    }).catch(e => {
-        console.warn("Database Error (Quota/Offline): Queuing transaction locally", e);
-        
-        const localTxIndex = AppState.transactions.findIndex(t => t.id === tx.id);
-        if (localTxIndex > -1) {
-            AppState.transactions[localTxIndex].isPending = false;
-            AppState.transactions[localTxIndex].isOffline = true;
+    const confirmMsg = type === 'ERS' ? `ERS ${amount} Tk Logged!` : `${qty}x ${name} Logged!`;
+    const finishQueued = () => {
+        optimisticTx.isPending = false;
+        optimisticTx.isOffline = true;
+        const safeTx = { ...tx, queuedByUid: queuedByUid() };
+        delete safeTx.timestamp;
+        delete safeTx.isPending;
+        delete safeTx.isOffline;
+        if (queueOfflineEntry(safeTx) < 0) {
+            const idx = AppState.transactions.findIndex(t => t.clientTxId === clientTxId);
+            if (idx > -1) AppState.transactions.splice(idx, 1);
+            renderTxViews();
+            showAppAlert("NOT Saved", "This device could not store the offline sale (storage full or blocked). The sale was NOT saved. Please note it on paper and inform your manager.");
+            return { ok: false, reason: 'queue-failed', tx: optimisticTx };
         }
-
-        const parsedOffline = safeStorageGetJson('amolnama_offline_txs', []);
-        let offlineTxs = Array.isArray(parsedOffline) ? parsedOffline : [];
-        const safeTx = { ...tx };
-        delete safeTx.timestamp; // Remove Firebase serverTimestamp
-        offlineTxs.push(safeTx);
-        safeStorageSet('amolnama_offline_txs', offlineTxs);
-        
         showFlashMessage("Saved Offline (Pending Sync)");
-        
-        if (typeof window.renderAppUI === 'function') window.renderAppUI(); 
-        if (typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
-        if (typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(AppState.currentDeskId);
-    });
+        renderTxViews();
+        if (AppState.isMfs && typeof window !== 'undefined' && typeof window.toggleMFS === 'function') window.toggleMFS();
+        return { ok: true, queued: true, tx: optimisticTx };
+    };
 
-    showFlashMessage(confirmMsg);
+    if (forceQueue) return finishQueued();
 
-    if (AppState.isMfs && typeof window.toggleMFS === 'function') {
-        window.toggleMFS();
+    try {
+        // Flaky-link guard (review B1): navigator.onLine can be true while
+        // the write never settles, locking the till. On timeout, fall back
+        // to the custom offline queue; the deterministic doc id makes the
+        // later replay idempotent even if this write eventually lands.
+        let writeTimedOut = false;
+        await Promise.race([
+            setDoc(doc(db, 'transactions', docId), tx),
+            new Promise(resolve => setTimeout(() => { writeTimedOut = true; resolve(); }, 8000))
+        ]);
+        if (writeTimedOut) return finishQueued();
+        optimisticTx.isPending = false;
+        showFlashMessage(confirmMsg);
+        renderTxViews();
+        if (AppState.isMfs && typeof window !== 'undefined' && typeof window.toggleMFS === 'function') window.toggleMFS();
+        return { ok: true, queued: false, tx: optimisticTx };
+    } catch (e) {
+        if (isQueueableOfflineError(e)) {
+            console.warn("Offline: queuing transaction locally", e);
+            return finishQueued();
+        }
+        // Permission/quota/invalid: roll back the optimistic entry and tell
+        // the agent plainly; do NOT queue a write the server rejected.
+        const idx = AppState.transactions.findIndex(t => t.clientTxId === clientTxId);
+        if (idx > -1) AppState.transactions.splice(idx, 1);
+        renderTxViews();
+        console.error("Transaction write rejected:", e);
+        const code = String(e?.code || '');
+        showAppAlert("Save Failed", code.includes('permission-denied')
+            ? "Permission denied. This sale was NOT saved. Please contact your manager."
+            : code.includes('resource-exhausted')
+                ? "Database quota reached. This sale was NOT saved. Please inform your manager before retrying."
+                : "This sale could not be saved and was NOT queued. Please check and try again.");
+        return { ok: false, reason: 'write-failed', error: e };
     }
+}
+
+// --- Offline queue helpers (audit P1-6/P1-7) ---
+function queueEntryTx(entry) {
+    if (!entry || typeof entry !== 'object') return null;
+    return entry.kind === 'recycle_sale' ? (entry.tx || null) : entry;
+}
+
+function deriveClientTxId(tx) {
+    if (tx && tx.clientTxId) return String(tx.clientTxId);
+    // Legacy entries queued before clientTxId existed: derive a stable id
+    // from agentId + numeric id + receiptNo so retries reuse the same doc.
+    const raw = `${tx?.agentId || 'unknown'}_${tx?.id ?? ''}_${tx?.receiptNo || ''}`;
+    return `legacy_${raw.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+}
+
+function queueEntryKey(entry) {
+    const tx = queueEntryTx(entry);
+    return tx ? deriveClientTxId(tx) : null;
+}
+
+function queueEntryOwnedByCurrentUser(entry) {
+    const uids = currentUidSet();
+    if (uids.size === 0) return false;
+    if (entry && entry.queuedByUid) return uids.has(entry.queuedByUid);
+    const tx = queueEntryTx(entry);
+    if (tx && tx.queuedByUid) return uids.has(tx.queuedByUid);
+    // Legacy entries have no queuedByUid: bind by the creating agent.
+    if (tx && tx.agentId) return uids.has(tx.agentId);
+    return false;
+}
+
+function normalizeTxForSync(tx) {
+    const clientTxId = deriveClientTxId(tx);
+    const docId = `tx_${clientTxId}`;
+    const clean = { ...tx, clientTxId, docId };
+    delete clean.timestamp;
+    delete clean.isPending;
+    delete clean.isOffline;
+    delete clean.queuedByUid;
+    delete clean.kind;
+    if (clean.amount !== undefined) clean.amount = roundMoney(clean.amount);
+    if (clean.cashAmt !== undefined) clean.cashAmt = roundMoney(clean.cashAmt);
+    if (clean.mfsAmt !== undefined) clean.mfsAmt = roundMoney(clean.mfsAmt);
+    if (clean.qty !== undefined) clean.qty = Math.trunc(num(clean.qty));
+    if (clean.id !== undefined) clean.id = num(clean.id);
+    clean.timestamp = serverTimestamp();
+    return clean;
+}
+
+function readOfflineQueue() {
+    const parsed = safeStorageGetJson('amolnama_offline_txs', []);
+    return Array.isArray(parsed) ? parsed : [];
+}
+
+function removeQueueEntryByKey(key) {
+    const queue = readOfflineQueue();
+    const next = queue.filter(entry => !(queueEntryKey(entry) === key && queueEntryOwnedByCurrentUser(entry)));
+    safeStorageSet('amolnama_offline_txs', next);
+    return next;
+}
+
+async function syncGenericQueuedTx(tx) {
+    const clean = normalizeTxForSync(tx);
+    const txRef = doc(db, 'transactions', clean.docId);
+    // Create-if-absent at the deterministic id: a commit-but-lost-response
+    // retry finds the doc already there and must not clobber later edits.
+    await runTransaction(db, async (txn) => {
+        const existing = await txn.get(txRef);
+        if (!existing.exists()) txn.set(txRef, clean);
+    });
+    return clean;
+}
+
+async function syncRecycleSaleEntry(entry) {
+    const tx = queueEntryTx(entry);
+    const simId = entry.simId || tx?.recycleSimId;
+    if (!tx) {
+        const err = new Error('Recycle sale entry is missing its transaction.');
+        err.code = 'recycle-conflict';
+        throw err;
+    }
+    // Untracked recycle sale (no SIM record): plain deterministic tx sync.
+    if (!simId) return syncGenericQueuedTx(tx);
+    const clean = normalizeTxForSync({ ...tx, recycleSimId: simId });
+    const txRef = doc(db, 'transactions', clean.docId);
+    const simRef = doc(db, 'recycle_sims', simId);
+    const agentName = clean.agentName || AppState.userNickname || AppState.userDisplayName || 'Agent';
+    await runTransaction(db, async (txn) => {
+        const [simSnap, txSnap] = await Promise.all([txn.get(simRef), txn.get(txRef)]);
+        if (!simSnap.exists()) {
+            const err = new Error('Recycle SIM record no longer exists.');
+            err.code = 'recycle-conflict';
+            throw err;
+        }
+        const sim = simSnap.data() || {};
+        if (sim.status === 'arrived' || sim.status === 'scheduled') {
+            if (!txSnap.exists()) txn.set(txRef, clean);
+            txn.update(simRef, {
+                status: 'completed',
+                previousStatus: sim.status,
+                completedAt: serverTimestamp(),
+                completedBy: agentName,
+                soldBy: agentName,
+                updatedBy: agentName,
+                updatedById: AppState.currentUser?.uid || '',
+                updatedAt: serverTimestamp(),
+                completedTxClientTxId: clean.clientTxId,
+                completedTxDocId: clean.docId,
+                history: arrayUnion({
+                    status: 'completed',
+                    timestamp: new Date().toISOString(),
+                    by: agentName,
+                    note: 'Completed via offline recycle sale sync.',
+                    txClientTxId: clean.clientTxId,
+                    txDocId: clean.docId
+                })
+            });
+            return;
+        }
+        if (sim.status === 'completed') {
+            const history = Array.isArray(sim.history) ? sim.history : [];
+            const completedByThisTx = txSnap.exists()
+                || sim.completedTxClientTxId === clean.clientTxId
+                || sim.completedTxDocId === clean.docId
+                || history.some(h => h && (h.txClientTxId === clean.clientTxId || h.clientTxId === clean.clientTxId || h.txDocId === clean.docId));
+            if (completedByThisTx) {
+                if (!txSnap.exists()) txn.set(txRef, clean);
+                return;
+            }
+        }
+        const err = new Error(`Recycle SIM is '${sim.status || 'unknown'}', not available for this queued sale.`);
+        err.code = 'recycle-conflict';
+        throw err;
+    });
+    return clean;
 }
 
 window.syncOfflineTransactions = async function() {
     if (isSyncing) return;
-    
+    if (!AppState.currentUser) return;
+
     // Multi-tab concurrency guard using localStorage
     const syncLockKey = 'amolnama_sync_lock';
     let syncLockTime = 0;
     try { syncLockTime = parseInt(localStorage.getItem(syncLockKey) || '0', 10) || 0; } catch (_) {}
     const now = Date.now();
     if (syncLockTime && (now - syncLockTime < 15000)) {
-        // Already syncing in another tab (lock valid for 15s)
         return;
     }
-    
+
     isSyncing = true;
     safeStorageSet(syncLockKey, String(Date.now()));
-    
-    // Periodically update the lock during long syncs
     const lockUpdater = setInterval(() => {
         safeStorageSet(syncLockKey, String(Date.now()));
     }, 5000);
 
     try {
         const rawSessions = safeStorageGetJson('amolnama_offline_sessions', []);
-        const rawTxs = safeStorageGetJson('amolnama_offline_txs', []);
         let offlineSessions = Array.isArray(rawSessions) ? rawSessions : [];
-        let offlineTxs = Array.isArray(rawTxs) ? rawTxs : [];
-        
-        if (offlineSessions.length === 0 && offlineTxs.length === 0) return;
+        let offlineTxs = readOfflineQueue();
+
+        // Dedupe our own queue by clientTxId before syncing; other users'
+        // entries are kept untouched for their next login.
+        const seenKeys = new Set();
+        const dedupedQueue = [];
+        let dedupeChanged = false;
+        for (const entry of offlineTxs) {
+            const key = queueEntryKey(entry);
+            if (key && queueEntryOwnedByCurrentUser(entry)) {
+                if (seenKeys.has(key)) { dedupeChanged = true; continue; }
+                seenKeys.add(key);
+            }
+            dedupedQueue.push(entry);
+        }
+        if (dedupeChanged) {
+            offlineTxs = dedupedQueue;
+            safeStorageSet('amolnama_offline_txs', offlineTxs);
+        }
+
+        const ownedSessions = offlineSessions.filter(sess => {
+            const owner = sess?.queuedByUid || sess?.data?.queuedByUid || sess?.data?.openedByUid;
+            return !owner || currentUidSet().has(owner);
+        });
+        const ownedTxs = offlineTxs.filter(entry => queueEntryOwnedByCurrentUser(entry));
+        const skippedCount = (offlineSessions.length - ownedSessions.length) + (offlineTxs.length - ownedTxs.length);
+
+        if (ownedSessions.length === 0 && ownedTxs.length === 0) return;
 
         if (typeof window.showAppAlert === 'function') {
-            window.showAppAlert("Syncing", `Attempting to sync ${offlineTxs.length} transactions...`);
+            window.showAppAlert("Syncing", `Attempting to sync ${ownedTxs.length} transactions...`);
         }
 
         let successCount = 0;
         let failedCount = 0;
+        let conflictMessage = '';
 
-        // 1. Sync Sessions First
-        for (let i = offlineSessions.length - 1; i >= 0; i--) {
-            const sess = offlineSessions[i];
+        // 1. Sync Sessions First: create-if-absent only. An existing session
+        // doc (with real opening balances/status) is never overwritten by a
+        // stale offline payload (audit P1-7).
+        for (const sess of ownedSessions) {
             if (!sess || !sess.id || !sess.data) continue;
             try {
+                const sessRef = doc(db, 'sessions', sess.id);
                 const dataToSync = { ...sess.data, openedAt: serverTimestamp() };
-                await setDoc(doc(db, 'sessions', sess.id), dataToSync);
-                
-                // Re-read latest offlineSessions in case another operation/tab modified it
+                delete dataToSync.queuedByUid;
+                await runTransaction(db, async (txn) => {
+                    const existing = await txn.get(sessRef);
+                    if (!existing.exists()) txn.set(sessRef, dataToSync);
+                });
                 const latestSessions = safeStorageGetJson('amolnama_offline_sessions', []);
                 offlineSessions = Array.isArray(latestSessions) ? latestSessions : [];
                 const idx = offlineSessions.findIndex(s => s && s.id === sess.id);
@@ -437,7 +786,7 @@ window.syncOfflineTransactions = async function() {
             } catch (e) {
                 console.error("Failed to sync session:", e);
                 failedCount++;
-                break; // Stop on quota error
+                break;
             }
         }
 
@@ -449,51 +798,56 @@ window.syncOfflineTransactions = async function() {
             return;
         }
 
-        // 2. Sync Transactions
-        for (let i = offlineTxs.length - 1; i >= 0; i--) {
-            // Re-read current list to ensure index safety and prevent array mutation conflicts
-            const latestTxs = safeStorageGetJson('amolnama_offline_txs', []);
-            offlineTxs = Array.isArray(latestTxs) ? latestTxs : [];
-            if (i >= offlineTxs.length) {
-                i = offlineTxs.length - 1;
-                if (i < 0) break;
-            }
-            const tx = offlineTxs[i];
-            if (!tx) continue;
-            
-            // Re-inject a fresh serverTimestamp since we stripped it when saving locally
-            tx.timestamp = serverTimestamp();
-
+        // 2. Sync Transactions in queued (chronological) order.
+        for (const entry of ownedTxs) {
+            const key = queueEntryKey(entry);
+            if (!key) continue;
+            // Skip if another tab already removed it.
+            if (!readOfflineQueue().some(e => queueEntryKey(e) === key && queueEntryOwnedByCurrentUser(e))) continue;
             try {
-                await addDoc(collection(db, 'transactions'), tx);
-                
-                // Success: remove it by matching unique transaction ID
-                const refreshedTxs = safeStorageGetJson('amolnama_offline_txs', []);
-                offlineTxs = Array.isArray(refreshedTxs) ? refreshedTxs : [];
-                const idx = offlineTxs.findIndex(t => t && t.id === tx.id);
-                if (idx > -1) {
-                    offlineTxs.splice(idx, 1);
-                    safeStorageSet('amolnama_offline_txs', offlineTxs);
-                }
+                const syncedTx = entry.kind === 'recycle_sale'
+                    ? await syncRecycleSaleEntry(entry)
+                    : await syncGenericQueuedTx(queueEntryTx(entry));
+                const remaining = removeQueueEntryByKey(key);
                 successCount++;
-                if (typeof window.renderOfflineBanner === 'function') window.renderOfflineBanner(offlineTxs.length);
+                invalidateAfterTxMutation(syncedTx);
+                if (typeof window.renderOfflineBanner === 'function') window.renderOfflineBanner(remaining.length);
             } catch (e) {
                 console.error("Failed to sync transaction during bulk sync:", e);
                 failedCount++;
-                break; // Stop immediately if we hit a quota error or true offline state
+                const code = String(e?.code || '');
+                const permanent = code.includes('permission-denied')
+                    || code.includes('invalid-argument')
+                    || code === 'recycle-conflict';
+                if (permanent) {
+                    // Quarantine poison entries so one bad record cannot
+                    // block every later sale forever (review H1). Kept in a
+                    // dead-letter list for manager review, never dropped.
+                    if (e && e.code === 'recycle-conflict') conflictMessage = e.message;
+                    const dead = safeStorageGetJson('amolnama_dead_letter_txs', []);
+                    const deadList = Array.isArray(dead) ? dead : [];
+                    deadList.push({ entry, errorCode: code, errorMessage: String(e?.message || ''), quarantinedAt: new Date().toISOString() });
+                    safeStorageSet('amolnama_dead_letter_txs', deadList);
+                    removeQueueEntryByKey(key);
+                    continue;
+                }
+                break; // Transient failure: keep this and later entries queued.
             }
         }
 
         if (window.updateNetworkStatus) window.updateNetworkStatus();
 
+        const remainingOwned = readOfflineQueue().filter(entry => queueEntryOwnedByCurrentUser(entry)).length;
         if (failedCount > 0) {
             if (typeof window.showAppAlert === 'function') {
-                window.showAppAlert("Sync Paused", `Synced ${successCount}. Stopped because the database is still locked or offline. Remaining: ${offlineTxs.length}`);
+                window.showAppAlert("Sync Paused", conflictMessage
+                    ? `Synced ${successCount}. A queued recycle sale needs manager review: ${conflictMessage} It has been kept in the offline queue. Remaining: ${remainingOwned}`
+                    : `Synced ${successCount}. Stopped because the database is still locked or offline. Remaining: ${remainingOwned}`);
             }
-        } else {
-            if (typeof window.showAppAlert === 'function') {
-                window.showAppAlert("Sync Complete", "All offline transactions have been securely pushed to the database!");
-            }
+        } else if (typeof window.showAppAlert === 'function') {
+            window.showAppAlert("Sync Complete", skippedCount > 0
+                ? `All your offline transactions have been securely pushed to the database! (${skippedCount} entr${skippedCount === 1 ? 'y' : 'ies'} belonging to another user kept for their login.)`
+                : "All offline transactions have been securely pushed to the database!");
         }
     } finally {
         clearInterval(lockUpdater);
@@ -509,7 +863,12 @@ window.syncOfflineTransactions = async function() {
 function findTxById(list, id) {
     if (id === null || id === undefined || id === '') return null;
     const needle = String(id);
-    return (list || []).find(t => t && (String(t.id) === needle || (t.docId && String(t.docId) === needle))) || null;
+    const items = list || [];
+    // Prefer globally-unique ids: numeric ids are millisecond timestamps and
+    // can collide across devices (review M7).
+    return items.find(t => t && ((t.docId && String(t.docId) === needle) || (t.clientTxId && String(t.clientTxId) === needle)))
+        || items.find(t => t && String(t.id) === needle)
+        || null;
 }
 
 function normalizeDocIdParam(docId) {
@@ -517,7 +876,130 @@ function normalizeDocIdParam(docId) {
     return String(docId);
 }
 
+// --- Historical mutation lock (audit P1-12) ---
+export function isHistoricalTx(tx) {
+    return Boolean(tx && tx.dateStr && tx.dateStr !== getStrictDate());
+}
+
+/**
+ * Gate for edit/delete/restore/permanent-delete of a transaction.
+ * Today's transactions pass. Historical ones: only admin/owner/center_manager
+ * (manager is blocked), and at commit time a non-empty reason is required via
+ * window.prompt. With { promptForReason:false } this is a silent pre-check
+ * (e.g. before opening the edit modal) that never prompts.
+ * Returns { ok:true, historical, reason } or { ok:false, historical }.
+ */
+export function checkHistoricalMutation(tx, actionLabel = 'change', { promptForReason = true } = {}) {
+    if (!isHistoricalTx(tx)) return { ok: true, historical: false, reason: null };
+    if (!HISTORICAL_PRIVILEGED_ROLES.includes(AppState.currentUserRole)) {
+        showAppAlert("Action Blocked", `Transactions from ${tx.dateStr} are locked. Only an Admin, Owner, or Center Manager can ${actionLabel} a historical transaction.`);
+        return { ok: false, historical: true };
+    }
+    if (!promptForReason) return { ok: true, historical: true, reason: null };
+    if (typeof window === 'undefined' || typeof window.prompt !== 'function') {
+        showAppAlert("Action Blocked", "A reason is required to change a historical transaction, but no prompt is available.");
+        return { ok: false, historical: true };
+    }
+    const reason = window.prompt(`This transaction is from ${tx.dateStr} (historical). Enter the reason for this ${actionLabel}:`);
+    if (!reason || !String(reason).trim()) {
+        showFlashMessage("Historical change cancelled: reason required.");
+        return { ok: false, historical: true };
+    }
+    return { ok: true, historical: true, reason: String(reason).trim() };
+}
+
+function deskSnapshotInvalidationOp(batch, deskId) {
+    if (!deskId || deskId === 'Admin' || deskId === 'null') return;
+    batch.set(doc(db, 'desks', deskId), {
+        closingSnapshotValid: false,
+        closingSnapshotInvalidatedAt: serverTimestamp(),
+        closingSnapshotInvalidatedByUid: AppState.currentUser?.uid || null
+    }, { merge: true });
+}
+
+function trashAuditTombstone(tx, docId, historicalReason) {
+    return {
+        docId,
+        clientTxId: tx?.clientTxId || null,
+        id: num(tx?.id),
+        receiptNo: tx?.receiptNo || null,
+        name: tx?.name || null,
+        type: tx?.type || null,
+        amount: num(tx?.amount),
+        qty: num(tx?.qty),
+        payment: tx?.payment || null,
+        dateStr: tx?.dateStr || null,
+        deskId: tx?.deskId || null,
+        sessionId: tx?.sessionId || null,
+        agentId: tx?.agentId || null,
+        agentName: tx?.agentName || null,
+        recycleSimId: tx?.recycleSimId || null,
+        deletedBy: tx?.deletedBy || null,
+        deletedAt: tx?.deletedAt || null,
+        permanentlyDeletedBy: AppState.userNickname || AppState.userDisplayName || null,
+        permanentlyDeletedByUid: AppState.currentUser?.uid || null,
+        permanentlyDeletedAt: serverTimestamp(),
+        historicalPermanentDeleteReason: historicalReason || null
+    };
+}
+
+// Best-effort recycle SIM revert for permanent deletion: only when the SIM
+// is completed and no other live (non-deleted) sale references it.
+async function planRecycleSimRevert(tx, deletingDocIds, plannedSimIds = null) {
+    const simId = tx?.recycleSimId;
+    if (!simId) return null;
+    if (plannedSimIds) {
+        if (plannedSimIds.has(simId)) return null;
+        plannedSimIds.add(simId);
+    }
+    try {
+        const simRef = doc(db, 'recycle_sims', simId);
+        const simSnap = await getDoc(simRef);
+        if (!simSnap.exists()) return null;
+        const sim = simSnap.data() || {};
+        if (sim.status !== 'completed') return null;
+        const salesSnap = await getDocs(query(collection(db, 'transactions'), where('recycleSimId', '==', simId)));
+        let otherLiveSale = false;
+        salesSnap.forEach(d => {
+            const data = d.data() || {};
+            if (!data.isDeleted && !deletingDocIds.has(d.id)) otherLiveSale = true;
+        });
+        if (otherLiveSale) return null;
+        const revertStatus = sim.previousStatus || 'arrived';
+        const agentStr = AppState.userNickname || AppState.userDisplayName || 'Agent';
+        return {
+            ref: simRef,
+            data: {
+                status: revertStatus,
+                completedAt: null,
+                completedBy: null,
+                soldBy: null,
+                completedTxClientTxId: null,
+                completedTxDocId: null,
+                updatedBy: agentStr,
+                updatedAt: serverTimestamp(),
+                history: arrayUnion({
+                    status: revertStatus,
+                    timestamp: new Date().toISOString(),
+                    by: agentStr,
+                    note: `Sale transaction permanently deleted; status restored to ${revertStatus}.`,
+                    txClientTxId: tx.clientTxId || null,
+                    txDocId: tx.docId || null
+                })
+            }
+        };
+    } catch (e) {
+        console.warn("Could not plan recycle SIM revert:", e);
+        return null;
+    }
+}
+
 export function isTransactionModifiable(tx, action) {
+    if (!tx) return false;
+    // Historical lock applies to everyone, including admin/owner deletes.
+    if (!checkHistoricalMutation(tx, action, { promptForReason: false }).ok) {
+        return false;
+    }
     if (['admin', 'owner'].includes(AppState.currentUserRole) && action === 'delete') {
         return true;
     }
@@ -595,13 +1077,13 @@ export function openEditTx(id) {
         metaEl.style.display = parts.length > 0 ? 'block' : 'none';
     }
 
-    const currentQty = parseInt(tx.qty, 10) || 1;
+    const currentQty = Math.trunc(num(tx.qty)) || 1;
     const lockSingleQty = tx.type === 'ERS' || (!canSelectMultiQty(tx.name) && currentQty === 1);
     if (qtyEl) {
         qtyEl.value = currentQty;
         qtyEl.disabled = lockSingleQty;
     }
-    if (amtEl) amtEl.value = tx.amount !== undefined && tx.amount !== null ? tx.amount : 0;
+    if (amtEl) amtEl.value = num(tx.amount);
     if (notesEl) notesEl.value = tx.notes || '';
 
     const showOnboarding = Boolean(tx.onboarding || (tx.type === 'Item' && isSimOrMnpSale(tx.name)));
@@ -617,7 +1099,7 @@ export function openEditTx(id) {
 
     const paymentSelect = document.getElementById('edit-tx-payment');
     const splitFields = document.getElementById('edit-split-fields');
-    const isSplit = tx.payment === 'Split' || ((Number(tx.cashAmt) || 0) > 0 && (Number(tx.mfsAmt) || 0) > 0);
+    const isSplit = tx.payment === 'Split' || (num(tx.cashAmt) > 0 && num(tx.mfsAmt) > 0);
     const resolvedMethod = isSplit ? 'Split' : (tx.payment === 'MFS' ? 'MFS' : 'Cash');
 
     if (paymentSelect) paymentSelect.value = resolvedMethod;
@@ -630,12 +1112,12 @@ export function openEditTx(id) {
     if (splitFields) {
         if (resolvedMethod === 'Split') {
             splitFields.style.display = 'flex';
-            if (cashEl) cashEl.value = tx.cashAmt ?? 0;
-            if (mfsEl) mfsEl.value = tx.mfsAmt ?? 0;
+            if (cashEl) cashEl.value = num(tx.cashAmt);
+            if (mfsEl) mfsEl.value = num(tx.mfsAmt);
         } else {
             splitFields.style.display = 'none';
-            if (cashEl) cashEl.value = resolvedMethod === 'Cash' ? (tx.amount || 0) : 0;
-            if (mfsEl) mfsEl.value = resolvedMethod === 'MFS' ? (tx.amount || 0) : 0;
+            if (cashEl) cashEl.value = resolvedMethod === 'Cash' ? num(tx.amount) : 0;
+            if (mfsEl) mfsEl.value = resolvedMethod === 'MFS' ? num(tx.amount) : 0;
         }
     }
     if (paymentSelect && paymentSelect.tagName === 'SELECT') {
@@ -670,9 +1152,9 @@ export function toggleEditSplitFields() {
 
     if (method === 'Split') {
         splitFields.style.display = 'flex';
-        const total = parseFloat(amtEl?.value) || 0;
-        const curCash = parseFloat(cashEl?.value) || 0;
-        const curMfs = parseFloat(mfsEl?.value) || 0;
+        const total = num(amtEl?.value);
+        const curCash = num(cashEl?.value);
+        const curMfs = num(mfsEl?.value);
         if (Math.abs((curCash + curMfs) - total) > 0.01 || (curCash === 0 && curMfs === 0 && total > 0)) {
             if (cashEl) cashEl.value = total;
             if (mfsEl) mfsEl.value = 0;
@@ -688,11 +1170,11 @@ export function autoCalcEditTotal() {
     if (tx.type === 'ERS') return;
          
     let catItem = Object.values(AppState.globalCatalog).find(c => c.name === tx.name);
-    let unitPrice = catItem ? catItem.price : (tx.qty > 0 ? (tx.amount / tx.qty) : 0);
-    let newQty = parseInt(document.getElementById('edit-tx-qty')?.value, 10) || 0;
-         
+    let unitPrice = catItem ? num(catItem.price) : (num(tx.qty) > 0 ? (num(tx.amount) / num(tx.qty)) : 0);
+    let newQty = Math.trunc(num(document.getElementById('edit-tx-qty')?.value));
+
     const amtEl = document.getElementById('edit-tx-amount');
-    if (amtEl) amtEl.value = Math.round((unitPrice * newQty) * 100) / 100;
+    if (amtEl) amtEl.value = roundMoney(unitPrice * newQty);
     updateSplitTotal();
 }
 
@@ -700,19 +1182,17 @@ export function updateSplitTotal() {
     const paymentVal = document.getElementById('edit-tx-payment')?.value;
     if (paymentVal !== 'Split') return;
 
-    let totalAmount = parseFloat(document.getElementById('edit-tx-amount')?.value) || 0;
+    let totalAmount = num(document.getElementById('edit-tx-amount')?.value);
     let cashInput = document.getElementById('edit-tx-cash');
     let mfsInput = document.getElementById('edit-tx-mfs');
     if (!cashInput || !mfsInput) return;
 
-    const roundMoney = (val) => Math.round(Math.max(0, val) * 100) / 100;
-          
     if (typeof document !== 'undefined' && document.activeElement === mfsInput) {
-        let mfsAmt = parseFloat(mfsInput.value) || 0;
-        cashInput.value = roundMoney(totalAmount - mfsAmt);
+        let mfsAmt = num(mfsInput.value);
+        cashInput.value = roundMoney(Math.max(0, totalAmount - mfsAmt));
     } else {
-        let cashAmt = parseFloat(cashInput.value) || 0;
-        mfsInput.value = roundMoney(totalAmount - cashAmt);
+        let cashAmt = num(cashInput.value);
+        mfsInput.value = roundMoney(Math.max(0, totalAmount - cashAmt));
     }
 }
 
@@ -733,7 +1213,11 @@ export async function saveTxEdit() {
     try {
         tx = findTxById(AppState.transactions, AppState.ui.currentEditTxId);
         if (!tx) return;
-        
+        // Re-check modifiability + historical lock at commit time (P1-12).
+        if (!isTransactionModifiable(tx, 'edit')) return;
+        const historicalCheck = checkHistoricalMutation(tx, 'edit');
+        if (!historicalCheck.ok) return;
+
         const qtyEl = document.getElementById('edit-tx-qty');
         const amtEl = document.getElementById('edit-tx-amount');
         const cashEl = document.getElementById('edit-tx-cash');
@@ -749,19 +1233,19 @@ export async function saveTxEdit() {
         clearInputError(mfsEl);
 
         const rawQty = String(qtyEl?.value ?? '').trim();
-        const newQty = rawQty === '' ? NaN : parseInt(rawQty, 10);
+        const newQty = rawQty === '' ? NaN : Number(rawQty);
         const rawAmt = String(amtEl?.value ?? '').trim();
         const newAmountRaw = rawAmt === '' ? NaN : Number(rawAmt);
-        const newAmount = !Number.isFinite(newAmountRaw) ? NaN : Math.round(newAmountRaw * 100) / 100;
+        const newAmount = !Number.isFinite(newAmountRaw) ? NaN : roundMoney(newAmountRaw);
              
-        if (!Number.isFinite(newQty) || newQty <= 0) {
+        if (!Number.isFinite(newQty) || !Number.isInteger(newQty) || newQty < 1 || newQty > MAX_TX_QTY) {
             markInputError(qtyEl);
-            showAppAlert("Invalid Edit", "Quantities must be 1 or greater.");
+            showAppAlert("Invalid Edit", `Quantity must be a whole number between 1 and ${MAX_TX_QTY.toLocaleString('en-IN')}.`);
             return;
         }
-        if (!Number.isFinite(newAmount) || newAmount < 0) {
+        if (!Number.isFinite(newAmount) || newAmount < 0 || newAmount > MAX_TX_AMOUNT) {
             markInputError(amtEl);
-            showAppAlert("Invalid Edit", "Please enter a valid non-negative Total Tk amount.");
+            showAppAlert("Invalid Edit", `Total Tk must be between 0 and ${MAX_TX_AMOUNT.toLocaleString('en-IN')}.`);
             return;
         }
         if (tx.type === 'ERS' && newAmount <= 0) {
@@ -770,11 +1254,25 @@ export async function saveTxEdit() {
             return;
         }
 
+        // Sanity-confirm amounts that diverge from catalog price x qty (P2-7).
+        if (tx.type !== 'ERS') {
+            const catItemForPrice = Object.values(AppState.globalCatalog).find(c => c.name === tx.name);
+            const catalogPrice = catItemForPrice ? Number(catItemForPrice.price) : NaN;
+            if (Number.isFinite(catalogPrice) && catalogPrice > 0) {
+                const expectedAmount = roundMoney(catalogPrice * newQty);
+                if (Math.abs(newAmount - expectedAmount) > 0.01
+                    && typeof window !== 'undefined' && typeof window.confirm === 'function'
+                    && !window.confirm(`Total ${newAmount} Tk differs from catalog price ${catalogPrice} Tk x ${newQty} = ${expectedAmount} Tk. Save anyway?`)) {
+                    return;
+                }
+            }
+        }
+
         let method = document.getElementById('edit-tx-payment')?.value || 'Cash';
         if (!['Cash', 'MFS', 'Split'].includes(method)) method = 'Cash';
 
         let finalCash = 0, finalMfs = 0;
-        let diff = newQty - (parseInt(tx.qty, 10) || 1);
+        let diff = newQty - (Math.trunc(num(tx.qty)) || 1);
          
         const affectsMyDrawerStock = !tx.sessionId || txBelongsToDeskOnDate(tx, {
             deskId: AppState.currentDeskId,
@@ -799,14 +1297,20 @@ export async function saveTxEdit() {
                 showAppAlert("Invalid Split", "Cash and MFS portions cannot be negative.");
                 return;
             }
-            if (Math.abs((finalCash + finalMfs) - newAmount) > 0.01) {
+            if (Math.abs((roundMoney(finalCash) + roundMoney(finalMfs)) - newAmount) > 0.01) {
                 markInputError(cashEl);
                 markInputError(mfsEl);
                 showAppAlert("Error", "Cash + MFS must equal Total Tk.");
                 return;
             }
-            finalCash = Math.round(finalCash * 100) / 100;
-            finalMfs = Math.round(finalMfs * 100) / 100;
+            // Exact split (P2-6): cash + mfs === amount after rounding.
+            finalCash = roundMoney(finalCash);
+            finalMfs = roundMoney(newAmount - finalCash);
+            if (finalMfs < 0) {
+                markInputError(cashEl);
+                showAppAlert("Invalid Split", "Cash portion cannot exceed Total Tk.");
+                return;
+            }
         }
 
         const nextNotes = notesEl ? notesEl.value.trim() : (tx.notes || '');
@@ -834,10 +1338,17 @@ export async function saveTxEdit() {
         }
         
         let prevTxState = {
-            qty: tx.qty, amount: tx.amount, payment: tx.payment, cashAmt: tx.cashAmt, mfsAmt: tx.mfsAmt,
+            editId: generateUuid(),
+            qty: num(tx.qty), amount: num(tx.amount), payment: tx.payment, cashAmt: num(tx.cashAmt), mfsAmt: num(tx.mfsAmt),
+            notes: tx.notes || '',
+            newValues: {
+                qty: newQty, amount: newAmount, payment: method, cashAmt: finalCash, mfsAmt: finalMfs, notes: nextNotes,
+                ...(nextOnboarding !== undefined ? { onboarding: nextOnboarding } : {})
+            },
+            ...(historicalCheck.historical ? { historicalEditReason: historicalCheck.reason } : {}),
             editedAt: new Date().toISOString(), editedBy: AppState.userNickname || AppState.userDisplayName, editedByUid: AppState.currentUser.uid
         };
-        let updatedEditHistory = tx.editHistory ? [...tx.editHistory, prevTxState] : [prevTxState];
+        let updatedEditHistory = Array.isArray(tx.editHistory) ? [...tx.editHistory, prevTxState] : [prevTxState];
         
         prevSnapshot = {
             qty: tx.qty,
@@ -848,7 +1359,8 @@ export async function saveTxEdit() {
             notes: tx.notes,
             onboarding: tx.onboarding ? { ...tx.onboarding } : undefined,
             isEdited: tx.isEdited,
-            editHistory: tx.editHistory ? [...tx.editHistory] : undefined
+            editHistory: Array.isArray(tx.editHistory) ? [...tx.editHistory] : undefined,
+            historicalEditReason: tx.historicalEditReason
         };
 
         setButtonLoading(submitBtn, true, 'Updating...');
@@ -863,6 +1375,7 @@ export async function saveTxEdit() {
         if (nextOnboarding !== undefined) tx.onboarding = nextOnboarding;
         tx.isEdited = true;
         tx.editHistory = updatedEditHistory;
+        if (historicalCheck.historical) tx.historicalEditReason = historicalCheck.reason;
 
         const targetDeskId = tx.deskId || AppState.currentDeskId;
         if (targetDeskId && typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(targetDeskId);
@@ -877,14 +1390,28 @@ export async function saveTxEdit() {
             mfsAmt: finalMfs,
             notes: nextNotes,
             isEdited: true,
-            editHistory: updatedEditHistory
+            // arrayUnion (P2-9): concurrent editors append, never clobber.
+            editHistory: arrayUnion(prevTxState),
+            ...(historicalCheck.historical ? {
+                historicalEditReason: historicalCheck.reason,
+                historicalEditedByUid: AppState.currentUser.uid,
+                historicalEditedAt: serverTimestamp()
+            } : {})
         };
         if (nextOnboarding !== undefined) {
             updatePayload.onboarding = nextOnboarding;
         }
 
         // --- FIRESTORE UPDATE ---
-        await updateDoc(doc(db, 'transactions', tx.docId), updatePayload);
+        if (historicalCheck.historical && tx.deskId) {
+            const batch = writeBatch(db);
+            batch.update(doc(db, 'transactions', tx.docId), updatePayload);
+            deskSnapshotInvalidationOp(batch, tx.deskId);
+            await batch.commit();
+        } else {
+            await updateDoc(doc(db, 'transactions', tx.docId), updatePayload);
+        }
+        invalidateAfterTxMutation(tx);
         AppState.needsRender.floor = true;
         if (typeof document !== 'undefined' && document.getElementById('tab-floor')?.classList.contains('active') && typeof window.renderLiveFloorTab === 'function') {
             window.renderLiveFloorTab();
@@ -905,6 +1432,8 @@ export async function saveTxEdit() {
             tx.isEdited = prevSnapshot.isEdited;
             if (prevSnapshot.editHistory !== undefined) tx.editHistory = prevSnapshot.editHistory;
             else delete tx.editHistory;
+            if (prevSnapshot.historicalEditReason !== undefined) tx.historicalEditReason = prevSnapshot.historicalEditReason;
+            else delete tx.historicalEditReason;
 
             const targetDeskId = tx.deskId || AppState.currentDeskId;
             if (targetDeskId && typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(targetDeskId);
@@ -924,7 +1453,7 @@ export async function saveTxEdit() {
 
 export function deleteTransaction(docId, localId) {
     if (!AppState.currentUser) return;
-    
+
     const resolvedDocId = normalizeDocIdParam(docId);
     let tx = (resolvedDocId && AppState.transactions.find(t => t.docId === resolvedDocId)) || findTxById(AppState.transactions, localId);
     if (tx && !isTransactionModifiable(tx, 'delete')) return;
@@ -932,17 +1461,24 @@ export function deleteTransaction(docId, localId) {
 
     showAppAlert("Delete Item", tx && tx.transferGroupId ? "This is a transfer. Deleting it will delete both sending and receiving sides. Proceed?" : "Are you sure you want to move this transaction to the trash?", true, async () => {
         if (isSaving) return;
+        // Historical lock re-checked at commit time, with reason (P1-12).
+        const historicalCheck = tx ? checkHistoricalMutation(tx, 'delete') : { ok: true, historical: false, reason: null };
+        if (!historicalCheck.ok) return;
         isSaving = true;
 
         let nowStr = new Date().toString();
         let agentStr = AppState.userNickname || AppState.userDisplayName;
+        const deletePayload = {
+            isDeleted: true, deletedBy: agentStr, deletedByUid: AppState.currentUser.uid, deletedAt: nowStr,
+            ...(historicalCheck.historical ? { historicalDeleteReason: historicalCheck.reason } : {})
+        };
 
-        // Optimistic local update
-        if (tx) tx.isDeleted = true;
+        if (tx) {
+            tx.isDeleted = true;
+            if (historicalCheck.historical) tx.historicalDeleteReason = historicalCheck.reason;
+        }
         const targetDeskId = tx?.deskId || AppState.currentDeskId;
-        if (targetDeskId && typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(targetDeskId);
-        if (typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
-        if (typeof window.renderAppUI === 'function') window.renderAppUI();
+        renderTxViews(targetDeskId);
 
         let resolvedFinalDocId = finalDocId;
         if (!resolvedFinalDocId && tx) {
@@ -961,52 +1497,73 @@ export function deleteTransaction(docId, localId) {
                 if (tx && tx.transferGroupId) {
                     const groupSnap = await getDocs(query(collection(db, 'transactions'), where('transferGroupId', '==', tx.transferGroupId)));
                     const batch = writeBatch(db);
+                    const deskIds = new Set();
                     groupSnap.forEach(tDoc => {
-                        batch.update(doc(db, 'transactions', tDoc.id), { isDeleted: true, deletedBy: agentStr, deletedByUid: AppState.currentUser.uid, deletedAt: nowStr });
+                        batch.update(doc(db, 'transactions', tDoc.id), deletePayload);
+                        const data = tDoc.data() || {};
+                        if (data.deskId) deskIds.add(data.deskId);
                         let localTx = AppState.transactions.find(t => t.docId === tDoc.id);
                         if (localTx) localTx.isDeleted = true;
                     });
+                    if (historicalCheck.historical) deskIds.forEach(d => deskSnapshotInvalidationOp(batch, d));
+                    await batch.commit();
+                } else if (historicalCheck.historical && tx?.deskId) {
+                    const batch = writeBatch(db);
+                    batch.update(doc(db, 'transactions', resolvedFinalDocId), deletePayload);
+                    deskSnapshotInvalidationOp(batch, tx.deskId);
                     await batch.commit();
                 } else {
-                    await updateDoc(doc(db, 'transactions', resolvedFinalDocId), { isDeleted: true, deletedBy: agentStr, deletedByUid: AppState.currentUser.uid, deletedAt: nowStr });
+                    await updateDoc(doc(db, 'transactions', resolvedFinalDocId), deletePayload);
                 }
+                if (tx) invalidateAfterTxMutation(tx);
 
-                // If this was a Recycle SIM sale transaction, revert the SIM status in Firestore back to its previous status (e.g. arrived)
+                // Recycle SIM sale trashed: revert SIM to previous status
+                // (unless another live sale still references it).
                 if (tx && (tx.recycleSimId || tx.isRecycleSale || tx.name === 'Recycle SIM' || tx.notes?.includes('Recycle SIM:'))) {
                     try {
                         let targetSimId = tx.recycleSimId;
                         if (!targetSimId && tx.notes) {
                             const match = tx.notes.match(/Recycle SIM:\s*(01[3-9]\d{8})/);
                             if (match && match[1]) {
-                                const q = query(collection(db, 'recycle_sims'), where('recycledNumber', '==', match[1]));
-                                const qSnap = await getDocs(q);
-                                if (!qSnap.empty) {
-                                    targetSimId = qSnap.docs[0].id;
-                                }
+                                const qSnap = await getDocs(query(collection(db, 'recycle_sims'), where('recycledNumber', '==', match[1])));
+                                if (!qSnap.empty) targetSimId = qSnap.docs[0].id;
                             }
                         }
-
                         if (targetSimId) {
                             const simRef = doc(db, 'recycle_sims', targetSimId);
                             const simSnap = await getDoc(simRef);
                             if (simSnap.exists()) {
-                                const simData = simSnap.data();
+                                const simData = simSnap.data() || {};
                                 if (simData.status === 'completed') {
-                                    const revertStatus = simData.previousStatus || 'arrived';
-                                    await updateDoc(simRef, {
-                                        status: revertStatus,
-                                        completedAt: null,
-                                        completedBy: null,
-                                        soldBy: null,
-                                        updatedBy: agentStr,
-                                        updatedAt: serverTimestamp(),
-                                        history: [...(simData.history || []), {
+                                    let otherLiveSale = false;
+                                    if (tx.recycleSimId) {
+                                        const salesSnap = await getDocs(query(collection(db, 'transactions'), where('recycleSimId', '==', targetSimId)));
+                                        salesSnap.forEach(d => {
+                                            const data = d.data() || {};
+                                            if (!data.isDeleted && d.id !== resolvedFinalDocId) otherLiveSale = true;
+                                        });
+                                    }
+                                    if (!otherLiveSale) {
+                                        const revertStatus = simData.previousStatus || 'arrived';
+                                        await updateDoc(simRef, {
                                             status: revertStatus,
-                                            timestamp: new Date().toISOString(),
-                                            by: agentStr,
-                                            note: `Sale transaction deleted from ledger; status restored to ${revertStatus}.`
-                                        }]
-                                    });
+                                            completedAt: null,
+                                            completedBy: null,
+                                            soldBy: null,
+                                            completedTxClientTxId: null,
+                                            completedTxDocId: null,
+                                            updatedBy: agentStr,
+                                            updatedAt: serverTimestamp(),
+                                            history: arrayUnion({
+                                                status: revertStatus,
+                                                timestamp: new Date().toISOString(),
+                                                by: agentStr,
+                                                note: `Sale transaction deleted from ledger; status restored to ${revertStatus}.`,
+                                                txClientTxId: tx.clientTxId || null,
+                                                txDocId: resolvedFinalDocId
+                                            })
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -1015,12 +1572,10 @@ export function deleteTransaction(docId, localId) {
                     }
                 }
 
-                showFlashMessage(navigator.onLine ? "Moved to Trash!" : "Offline: Trash queued");
+                showFlashMessage(isOnline() ? "Moved to Trash!" : "Offline: Trash queued");
             } catch(e) {
-                if (tx) tx.isDeleted = false; // Rollback on failure
-                if (targetDeskId && typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(targetDeskId);
-                if (typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
-                if (typeof window.renderAppUI === 'function') window.renderAppUI();
+                if (tx) tx.isDeleted = false;
+                renderTxViews(targetDeskId);
                 showAppAlert("Delete Failed", "Could not move to trash.");
                 console.error(e);
             } finally {
@@ -1028,9 +1583,7 @@ export function deleteTransaction(docId, localId) {
             }
         } else {
             if (tx) tx.isDeleted = false;
-            if (targetDeskId && typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(targetDeskId);
-            if (typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
-            if (typeof window.renderAppUI === 'function') window.renderAppUI();
+            renderTxViews(targetDeskId);
             showAppAlert("Sync Pending", "This transaction is still syncing to the cloud. Please try again in a moment.");
             isSaving = false;
         }
@@ -1041,30 +1594,34 @@ export function openTrash() { renderTrash(); openModal('modal-trash'); }
 
 export function renderTrash() {
     const canPermanentlyDelete = ['admin', 'owner'].includes(AppState.currentUserRole);
+    const visibleTrash = AppState.trashTransactions || [];
     const emptyTrashBtn = document.getElementById('btn-empty-trash');
     if (emptyTrashBtn) {
         emptyTrashBtn.style.display = canPermanentlyDelete ? '' : 'none';
+        emptyTrashBtn.textContent = `Empty All (${visibleTrash.length})`;
     }
 
     let html = '';
-    if(AppState.trashTransactions.length === 0) html = '<div class="empty-state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg><p>Trash is empty</p><span>Deleted transactions appear here for 30 days before permanent removal.</span></div>';
+    if (visibleTrash.length === 0) html = '<div class="empty-state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg><p>Trash is empty</p><span>Deleted transactions stay here until an admin permanently deletes them.</span></div>';
     else {
-        [...AppState.trashTransactions].sort((a,b) => b.id - a.id).forEach(tx => {
+        [...visibleTrash].sort((a, b) => num(b?.id) - num(a?.id)).forEach(tx => {
             let safeDocId = tx.docId ? `'${escapeJsSingleQuote(tx.docId)}'` : `null`;
+            let safeLocalId = `'${escapeJsSingleQuote(String(tx.id ?? ''))}'`;
             const permDeleteBtnHtml = canPermanentlyDelete ? `
-                            <button type="button" class="btn-outline" style="padding:6px 12px; font-size:0.85rem; height:auto; color: var(--danger-text); border-color: var(--danger-border); gap: 6px; background: var(--danger-bg);" onclick="permanentlyDeleteTx(${safeDocId}, ${tx.id})">
+                            <button type="button" class="btn-outline" style="padding:6px 12px; font-size:0.85rem; height:auto; color: var(--danger-text); border-color: var(--danger-border); gap: 6px; background: var(--danger-bg);" onclick="permanentlyDeleteTx(${safeDocId}, ${safeLocalId})">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg> Delete
                             </button>` : '';
             html += `
                 <div style="border:1px solid var(--border-color); padding:12px; margin-bottom:8px; border-radius:8px; background: var(--surface-color);">
                     <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
-                        <strong style="color: var(--text-primary); text-decoration: line-through;">${tx.qty}x ${escapeHtml(tx.name)}</strong> 
-                        <span class="tabular-nums" style="font-weight:bold; color: var(--danger-text);">${tx.amount} Tk</span>
+                        <strong style="color: var(--text-primary); text-decoration: line-through;">${num(tx.qty)}x ${escapeHtml(tx.name)}</strong>
+                        <span class="tabular-nums" style="font-weight:bold; color: var(--danger-text);">${num(tx.amount)} Tk</span>
                     </div>
+                    <div style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:4px;">${escapeHtml(tx.dateStr || '')} ${escapeHtml(tx.time || '')} | ${escapeHtml(tx.agentName || 'Unknown agent')}${tx.deletedBy ? ` | Deleted by ${escapeHtml(tx.deletedBy)}` : ''}</div>
                     <div style="display:flex; justify-content:space-between; align-items:center;">
-                        <span style="font-size:0.8rem; color:var(--text-secondary);">${escapeHtml(tx.time)} | ${escapeHtml(tx.payment)}</span>
+                        <span style="font-size:0.8rem; color:var(--text-secondary);">${escapeHtml(tx.payment || '')}</span>
                         <div style="display:flex; gap: 8px;">
-                            <button type="button" class="btn-outline" style="padding:6px 12px; font-size:0.85rem; height:auto; color: var(--success-text); border-color: var(--success-border); gap: 6px;" onclick="restoreTx(${safeDocId}, ${tx.id})">
+                            <button type="button" class="btn-outline" style="padding:6px 12px; font-size:0.85rem; height:auto; color: var(--success-text); border-color: var(--success-border); gap: 6px;" onclick="restoreTx(${safeDocId}, ${safeLocalId})">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg> Restore
                             </button>
                             ${permDeleteBtnHtml}
@@ -1079,54 +1636,115 @@ export function renderTrash() {
 }
 
 export async function restoreTx(docId, localId) {
-    if(!AppState.currentUser) return;
+    if (!AppState.currentUser) return;
     if (isSaving) return;
-    isSaving = true;
 
+    const resolvedDocId = normalizeDocIdParam(docId);
+    let tx = (resolvedDocId && AppState.trashTransactions.find(t => t.docId === resolvedDocId)) || findTxById(AppState.trashTransactions, localId);
+    const finalDocId = resolvedDocId || tx?.docId || '';
+    if (!finalDocId || !tx) return;
+
+    // Ownership + historical lock re-checked at commit time (P1-12).
+    // (Not isTransactionModifiable: restoring a transfer pair is allowed.)
+    const isPrivilegedRestore = ['admin', 'owner', 'manager', 'center_manager'].includes(AppState.currentUserRole);
+    if (!isPrivilegedRestore && tx.transferGroupId) {
+        showAppAlert("Action Blocked", "Transfer pairs can only be restored by a manager or admin. Please ask your manager.");
+        return;
+    }
+    if (!isPrivilegedRestore && tx.agentId && tx.agentId !== AppState.currentUser.uid) {
+        showAppAlert("Action Blocked", "You can only restore transactions that you created.");
+        return;
+    }
+    if (tx.isOffline) {
+        showAppAlert("Action Blocked", "Offline transactions cannot be modified until they are synced to the live database.");
+        return;
+    }
+    if (!tx.transferGroupId && !passStockFirewall(tx.name, num(tx.qty))) return;
+    const historicalCheck = checkHistoricalMutation(tx, 'restore');
+    if (!historicalCheck.ok) return;
+
+    isSaving = true;
     let nowStr = new Date().toString();
     let agentStr = AppState.userNickname || AppState.userDisplayName;
+    const restorePayload = {
+        isDeleted: false, isRestored: true, restoredBy: agentStr, restoredByUid: AppState.currentUser.uid, restoredAt: nowStr,
+        ...(historicalCheck.historical ? { historicalRestoreReason: historicalCheck.reason } : {})
+    };
 
-    if(docId) {
-        try {
-            let tx = AppState.trashTransactions.find(t => t.docId === docId);
-            if (tx) {
-                if (tx.transferGroupId) {
-                    const groupSnap = await getDocs(query(collection(db, 'transactions'), where('transferGroupId', '==', tx.transferGroupId)));
-                    
-                    // Verify firewall for the sender's side (since restoring transfer consumes stock from sender)
-                    for (const tDoc of groupSnap.docs) {
-                        const tData = tDoc.data();
-                        if (tData.type === 'transfer_out' && !passStockFirewall(tData.name, tData.qty)) {
-                            isSaving = false;
-                            return;
+    try {
+        if (tx.transferGroupId) {
+            const groupSnap = await getDocs(query(collection(db, 'transactions'), where('transferGroupId', '==', tx.transferGroupId)));
+            for (const tDoc of groupSnap.docs) {
+                const tData = tDoc.data();
+                if (tData.type === 'transfer_out' && !passStockFirewall(tData.name, num(tData.qty))) {
+                    return;
+                }
+            }
+            const batch = writeBatch(db);
+            const deskIds = new Set();
+            groupSnap.forEach(tDoc => {
+                batch.update(doc(db, 'transactions', tDoc.id), restorePayload);
+                const data = tDoc.data() || {};
+                if (data.deskId) deskIds.add(data.deskId);
+                let localTx = AppState.trashTransactions.find(t => t.docId === tDoc.id);
+                if (localTx) localTx.isDeleted = false;
+            });
+            if (historicalCheck.historical) deskIds.forEach(d => deskSnapshotInvalidationOp(batch, d));
+            await batch.commit();
+            showFlashMessage(isOnline() ? "Transfer Restored!" : "Offline: Restore queued");
+        } else {
+            if (!passStockFirewall(tx.name, num(tx.qty))) {
+                return;
+            }
+            const batch = writeBatch(db);
+            batch.update(doc(db, 'transactions', finalDocId), restorePayload);
+            if (historicalCheck.historical) deskSnapshotInvalidationOp(batch, tx.deskId);
+
+            // Mirror recycle SIM: restoring the sale re-completes the SIM
+            // when it is back in arrived/scheduled (audit P1-11).
+            if (tx.recycleSimId) {
+                try {
+                    const simRef = doc(db, 'recycle_sims', tx.recycleSimId);
+                    const simSnap = await getDoc(simRef);
+                    if (simSnap.exists()) {
+                        const sim = simSnap.data() || {};
+                        if (sim.status === 'arrived' || sim.status === 'scheduled') {
+                            batch.update(simRef, {
+                                status: 'completed',
+                                previousStatus: sim.status,
+                                completedAt: serverTimestamp(),
+                                completedBy: agentStr,
+                                soldBy: agentStr,
+                                updatedBy: agentStr,
+                                updatedById: AppState.currentUser.uid,
+                                updatedAt: serverTimestamp(),
+                                completedTxClientTxId: tx.clientTxId || null,
+                                completedTxDocId: finalDocId,
+                                history: arrayUnion({
+                                    status: 'completed',
+                                    timestamp: new Date().toISOString(),
+                                    by: agentStr,
+                                    note: 'Sale transaction restored from trash; SIM re-completed.',
+                                    txClientTxId: tx.clientTxId || null,
+                                    txDocId: finalDocId
+                                })
+                            });
                         }
                     }
-
-                    const batch = writeBatch(db);
-                    groupSnap.forEach(tDoc => {
-                        batch.update(doc(db, 'transactions', tDoc.id), { isDeleted: false, isRestored: true, restoredBy: agentStr, restoredByUid: AppState.currentUser.uid, restoredAt: nowStr });
-                        let localTx = AppState.trashTransactions.find(t => t.docId === tDoc.id);
-                        if (localTx) localTx.isDeleted = false;
-                    });
-                    await batch.commit();
-                    showFlashMessage(navigator.onLine ? "Transfer Restored!" : "Offline: Restore queued");
-                } else {
-                    if (!passStockFirewall(tx.name, tx.qty)) {
-                        isSaving = false;
-                        return;
-                    }
-                    await updateDoc(doc(db, 'transactions', docId), { isDeleted: false, isRestored: true, restoredBy: agentStr, restoredByUid: AppState.currentUser.uid, restoredAt: nowStr });
-                    showFlashMessage(navigator.onLine ? `${tx.name} Restored!` : "Offline: Restore queued");
+                } catch (simErr) {
+                    console.warn("Could not mirror recycle SIM on restore:", simErr);
                 }
-                setTimeout(() => { renderTrash(); if(AppState.trashTransactions.length === 0) closeModal('modal-trash'); }, 500);
             }
-        } catch(e) {
-            showAppAlert("Restore Failed", "Could not restore. Please check your connection.");
-            console.error("Restore error:", e);
-        } finally {
-            isSaving = false;
+            await batch.commit();
+            tx.isDeleted = false;
+            showFlashMessage(isOnline() ? `${tx.name} Restored!` : "Offline: Restore queued");
         }
-    } else {
+        invalidateAfterTxMutation(tx);
+        setTimeout(() => { renderTrash(); if (AppState.trashTransactions.length === 0) closeModal('modal-trash'); }, 500);
+    } catch (e) {
+        showAppAlert("Restore Failed", "Could not restore. Please check your connection.");
+        console.error("Restore error:", e);
+    } finally {
         isSaving = false;
     }
 }
@@ -1139,29 +1757,48 @@ export function permanentlyDeleteTx(docId, localId) {
     const resolvedDocId = normalizeDocIdParam(docId);
     let tx = (resolvedDocId && AppState.trashTransactions.find(t => t.docId === resolvedDocId)) || findTxById(AppState.trashTransactions, localId);
     const finalDocId = resolvedDocId || tx?.docId || '';
+    if (tx && !checkHistoricalMutation(tx, 'permanently delete', { promptForReason: false }).ok) return;
     showAppAlert("Permanent Delete", tx && tx.transferGroupId ? "This is a transfer. Permanently deleting it will erase both sides forever. Proceed?" : "This transaction will be permanently erased. This cannot be undone.", true, async () => {
         if (isSaving) return;
+        const historicalCheck = tx ? checkHistoricalMutation(tx, 'permanently delete') : { ok: true, historical: false, reason: null };
+        if (!historicalCheck.ok) return;
+        if (!finalDocId) return;
         isSaving = true;
-        if (finalDocId) {
-            try {
-                if (tx && tx.transferGroupId) {
-                    const groupSnap = await getDocs(query(collection(db, 'transactions'), where('transferGroupId', '==', tx.transferGroupId)));
-                    const batch = writeBatch(db);
-                    groupSnap.forEach(tDoc => {
-                        batch.delete(doc(db, 'transactions', tDoc.id));
-                    });
-                    await batch.commit();
-                } else {
-                    await deleteDoc(doc(db, 'transactions', finalDocId));
-                }
-                showFlashMessage(navigator.onLine ? "Permanently Deleted!" : "Offline: Delete queued");
-            } catch(e) {
-                showAppAlert("Delete Failed", "Could not permanently delete.");
-                console.error(e);
-            } finally {
-                isSaving = false;
+        try {
+            const batch = writeBatch(db);
+            const deletingDocIds = new Set();
+            const deskIds = new Set();
+            const txsToDelete = [];
+            if (tx && tx.transferGroupId) {
+                const groupSnap = await getDocs(query(collection(db, 'transactions'), where('transferGroupId', '==', tx.transferGroupId)));
+                groupSnap.forEach(tDoc => {
+                    deletingDocIds.add(tDoc.id);
+                    const data = { ...(tDoc.data() || {}), docId: tDoc.id };
+                    txsToDelete.push(data);
+                    if (data.deskId) deskIds.add(data.deskId);
+                });
+            } else {
+                deletingDocIds.add(finalDocId);
+                txsToDelete.push(tx || { docId: finalDocId });
+                if (tx?.deskId) deskIds.add(tx.deskId);
             }
-        } else {
+            const plannedSimIds = new Set();
+            for (const delTx of txsToDelete) {
+                batch.delete(doc(db, 'transactions', delTx.docId));
+                batch.set(doc(db, 'trash_audit', delTx.docId), trashAuditTombstone(delTx, delTx.docId, historicalCheck.reason));
+                const simRevert = await planRecycleSimRevert(delTx, deletingDocIds, plannedSimIds);
+                if (simRevert) batch.update(simRevert.ref, simRevert.data);
+            }
+            if (historicalCheck.historical) deskIds.forEach(d => deskSnapshotInvalidationOp(batch, d));
+            await batch.commit();
+            if (tx) invalidateAfterTxMutation(tx);
+            AppState.trashTransactions = AppState.trashTransactions.filter(t => !deletingDocIds.has(t.docId));
+            renderTrash();
+            showFlashMessage(isOnline() ? "Permanently Deleted!" : "Offline: Delete queued");
+        } catch (e) {
+            showAppAlert("Delete Failed", "Could not permanently delete.");
+            console.error(e);
+        } finally {
             isSaving = false;
         }
     }, "Delete Forever");
@@ -1172,32 +1809,61 @@ export async function emptyTrash() {
         showAppAlert("Access Denied", "Only an Admin or System Owner can permanently empty the trash.");
         return;
     }
-    if(AppState.trashTransactions.length === 0) return;
-    showAppAlert("Empty Trash", "Are you sure you want to permanently delete ALL items in the trash?", true, async () => {
+    // Only the visible trash items are emptied, and the count is labelled.
+    const visibleItems = (AppState.trashTransactions || []).filter(t => t && t.docId);
+    if (visibleItems.length === 0) return;
+    const hasHistorical = visibleItems.some(t => isHistoricalTx(t));
+    if (hasHistorical && !HISTORICAL_PRIVILEGED_ROLES.includes(AppState.currentUserRole)) {
+        showAppAlert("Action Blocked", "Trash contains historical transactions that your role cannot permanently delete.");
+        return;
+    }
+    showAppAlert("Empty Trash", `Are you sure you want to permanently delete ${visibleItems.length} visible item${visibleItems.length === 1 ? '' : 's'} in the trash?`, true, async () => {
         if (isSaving) return;
+        // One reason covers the whole historical empty (P1-12).
+        let historicalReason = null;
+        if (hasHistorical) {
+            const check = checkHistoricalMutation(visibleItems.find(t => isHistoricalTx(t)), 'empty trash');
+            if (!check.ok) return;
+            historicalReason = check.reason;
+        }
         isSaving = true;
-        
-        const idsToDelete = AppState.trashTransactions.map(t => t.docId).filter(id => id);
-        
         try {
-            // Wait for all deletes to resolve BEFORE clearing the local arrays and UI
-            await Promise.all(idsToDelete.map(id => deleteDoc(doc(db, 'transactions', id))));
-            
-            AppState.trashTransactions = [];
+            const deletingDocIds = new Set(visibleItems.map(t => t.docId));
+            const ops = [];
+            const deskIds = new Set();
+            const plannedSimIds = new Set();
+            for (const tx of visibleItems) {
+                ops.push(batch => batch.delete(doc(db, 'transactions', tx.docId)));
+                ops.push(batch => batch.set(doc(db, 'trash_audit', tx.docId), trashAuditTombstone(tx, tx.docId, historicalReason)));
+                if (isHistoricalTx(tx) && tx.deskId) deskIds.add(tx.deskId);
+                const simRevert = await planRecycleSimRevert(tx, deletingDocIds, plannedSimIds);
+                if (simRevert) ops.push(batch => batch.update(simRevert.ref, simRevert.data));
+            }
+            if (hasHistorical) {
+                deskIds.forEach(d => ops.push(batch => deskSnapshotInvalidationOp(batch, d)));
+            }
+            // Chunked batches of at most 400 operations (Firestore limit 500).
+            for (let start = 0; start < ops.length; start += 400) {
+                const batch = writeBatch(db);
+                ops.slice(start, start + 400).forEach(op => op(batch));
+                await batch.commit();
+            }
+            visibleItems.forEach(tx => invalidateAfterTxMutation(tx));
+            AppState.trashTransactions = AppState.trashTransactions.filter(t => !deletingDocIds.has(t.docId));
             renderTrash();
             closeModal('modal-trash');
-            showFlashMessage("Trash Emptied!");
-        } catch(e) {
+            showFlashMessage(`Trash Emptied (${visibleItems.length})!`);
+        } catch (e) {
             showAppAlert("Error", "Failed to empty trash completely. Check connection.");
             console.error("Error emptying trash:", e);
         } finally {
             isSaving = false;
         }
-    }, "Empty Trash");
+    }, `Empty Trash (${visibleItems.length})`);
 }
 
 export function showAuditTrail(txId) {
-    let tx = AppState.transactions.find(t => t.id == txId) || AppState.trashTransactions.find(t => t.id == txId);
+    let tx = findTxById(AppState.transactions, txId) || findTxById(AppState.trashTransactions, txId);
     if (!tx) return;
     
     let msg = `Receipt: ${tx.receiptNo || tx.id}\nCreated by: ${tx.agentName} at ${tx.time}\n`;
@@ -1210,7 +1876,7 @@ export function showAuditTrail(txId) {
         msg += `--- EDIT HISTORY ---\n`;
         tx.editHistory.forEach((edit, idx) => {
             let d = new Date(edit.editedAt).toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'});
-            msg += `[${idx+1}] Changed by ${edit.editedBy} at ${d}.\nPrevious State: ${edit.qty}x, ${edit.amount} Tk (${edit.payment})\n\n`;
+            msg += `[${idx+1}] Changed by ${edit.editedBy} at ${d}.\nPrevious State: ${num(edit.qty)}x, ${num(edit.amount)} Tk (${edit.payment})${edit.historicalEditReason ? `\nHistorical reason: ${edit.historicalEditReason}` : ''}\n\n`;
         });
     }
     
@@ -1231,7 +1897,10 @@ export function showAuditTrail(txId) {
     
     if (tx.isDeleted) {
         let dd = tx.deletedAt ? new Date(tx.deletedAt).toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}) : 'Unknown';
-        msg += `--- DELETED ---\nDeleted by ${tx.deletedBy || 'Unknown'} at ${dd}\n\n`;
+        msg += `--- DELETED ---\nDeleted by ${tx.deletedBy || 'Unknown'} at ${dd}${tx.historicalDeleteReason ? `\nHistorical reason: ${tx.historicalDeleteReason}` : ''}\n\n`;
+    }
+    if (tx.historicalRestoreReason) {
+        msg += `--- HISTORICAL RESTORE ---\nReason: ${tx.historicalRestoreReason}\n\n`;
     }
     
     showAppAlert("Transaction Audit Trail", msg);
