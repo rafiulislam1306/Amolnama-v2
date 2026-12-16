@@ -576,7 +576,7 @@
     </div>
 
     <!-- SEND STOCK MODAL (TO TARGET DESK) -->
-    <div id="modal-transfer" class="modal-overlay" style="z-index: 9500;">
+    <div id="modal-transfer" class="modal-overlay" data-dirty-guard="true" style="z-index: 9500;">
         <div class="bottom-sheet" style="padding: 24px; max-width: 480px; margin: 0 auto; border-radius: 24px 24px 0 0; background: var(--bg-color);">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color);">
                 <h3 style="color: var(--purple-text); margin: 0; font-size: 1.15rem; font-weight: 800; display: flex; align-items: center; gap: 8px;">
@@ -585,7 +585,7 @@
                     </span>
                     Send Stock to Desk
                 </h3>
-                <button type="button" class="hub-close-btn" aria-label="Close Send Stock to Desk" onclick="closeModal('modal-transfer')">✕</button>
+                <button type="button" class="hub-close-btn" aria-label="Close Send Stock to Desk" onclick="requestCloseModal('modal-transfer')">✕</button>
             </div>
             
             <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Transferring inventory to <strong id="transfer-target-name" style="color: var(--text-primary);">Desk Name</strong>.</p>
@@ -603,13 +603,13 @@
             
             <div style="display: flex; flex-direction: column; gap: 10px;">
                 <button type="button" class="btn-primary-full" style="height: 48px; border-radius: 14px; font-weight: 700; background: #7c3aed;" onclick="executeTransfer()">CONFIRM TRANSFER</button>
-                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="closeModal('modal-transfer')">Cancel</button>
+                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="requestCloseModal('modal-transfer')">Cancel</button>
             </div>
         </div>
     </div>
 
     <!-- DRAWER CASH ACTIONS MODAL -->
-    <div id="modal-manager-cash" class="modal-overlay" style="z-index: 9500;">
+    <div id="modal-manager-cash" class="modal-overlay" data-dirty-guard="true" style="z-index: 9500;">
         <div class="bottom-sheet" style="padding: 24px; max-width: 480px; margin: 0 auto; border-radius: 24px 24px 0 0; background: var(--bg-color);">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color);">
                 <h3 style="color: var(--success-text); margin: 0; font-size: 1.15rem; font-weight: 800; display: flex; align-items: center; gap: 8px;">
@@ -618,7 +618,7 @@
                     </span>
                     Drawer Cash Actions
                 </h3>
-                <button type="button" class="hub-close-btn" aria-label="Close Drawer Cash Actions" onclick="closeModal('modal-manager-cash')">✕</button>
+                <button type="button" class="hub-close-btn" aria-label="Close Drawer Cash Actions" onclick="requestCloseModal('modal-manager-cash')">✕</button>
             </div>
 
             <div class="admin-form-card" style="padding: 16px; margin-bottom: 20px;">
@@ -671,13 +671,13 @@
             
             <div style="display: flex; flex-direction: column; gap: 10px;">
                 <button type="button" class="btn-primary-full" style="height: 48px; border-radius: 14px; font-weight: 700; background: #047857;" onclick="saveManagerCash()">SAVE ACTION</button>
-                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="closeModal('modal-manager-cash')">Cancel</button>
+                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="requestCloseModal('modal-manager-cash')">Cancel</button>
             </div>
         </div>
     </div>
 
     <!-- RECEIVE MAIN STOCK MODAL -->
-    <div id="modal-main-stock" class="modal-overlay" style="z-index: 9500;">
+    <div id="modal-main-stock" class="modal-overlay" data-dirty-guard="true" style="z-index: 9500;">
         <div class="bottom-sheet" style="padding: 24px; max-width: 480px; margin: 0 auto; border-radius: 24px 24px 0 0; background: var(--bg-color);">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color);">
                 <h3 style="color: var(--info-text); margin: 0; font-size: 1.15rem; font-weight: 800; display: flex; align-items: center; gap: 8px;">
@@ -686,7 +686,7 @@
                     </span>
                     Receive Main Stock
                 </h3>
-                <button type="button" class="hub-close-btn" aria-label="Close Receive Main Stock" onclick="closeModal('modal-main-stock')">✕</button>
+                <button type="button" class="hub-close-btn" aria-label="Close Receive Main Stock" onclick="requestCloseModal('modal-main-stock')">✕</button>
             </div>
 
             <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Log physical items brought from the main center inventory into your drawer.</p>
@@ -704,13 +704,13 @@
             
             <div style="display: flex; flex-direction: column; gap: 10px;">
                 <button type="button" class="btn-primary-full" style="height: 48px; border-radius: 14px; font-weight: 700; background: #0369a1;" onclick="saveMainStock()">ADD TO DRAWER</button>
-                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="closeModal('modal-main-stock')">Cancel</button>
+                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="requestCloseModal('modal-main-stock')">Cancel</button>
             </div>
         </div>
     </div>
 
     <!-- RETURN TO MAIN STOCK MODAL -->
-    <div id="modal-return-stock" class="modal-overlay" style="z-index: 9500;">
+    <div id="modal-return-stock" class="modal-overlay" data-dirty-guard="true" style="z-index: 9500;">
         <div class="bottom-sheet" style="padding: 24px; max-width: 480px; margin: 0 auto; border-radius: 24px 24px 0 0; background: var(--bg-color);">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color);">
                 <h3 style="color: var(--danger-text); margin: 0; font-size: 1.15rem; font-weight: 800; display: flex; align-items: center; gap: 8px;">
@@ -719,7 +719,7 @@
                     </span>
                     Return to Main Stock
                 </h3>
-                <button type="button" class="hub-close-btn" aria-label="Close Return to Main Stock" onclick="closeModal('modal-return-stock')">✕</button>
+                <button type="button" class="hub-close-btn" aria-label="Close Return to Main Stock" onclick="requestCloseModal('modal-return-stock')">✕</button>
             </div>
 
             <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Log physical items returned to the vault, or correct a double-count.</p>
@@ -737,13 +737,13 @@
             
             <div style="display: flex; flex-direction: column; gap: 10px;">
                 <button type="button" class="btn-primary-full" style="height: 48px; border-radius: 14px; font-weight: 700; background: #dc2626;" onclick="saveReturnStock()">RETURN FROM DRAWER</button>
-                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="closeModal('modal-return-stock')">Cancel</button>
+                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="requestCloseModal('modal-return-stock')">Cancel</button>
             </div>
         </div>
     </div>
 
     <!-- DESK TRANSFER MODAL -->
-    <div id="modal-desk-transfer" class="modal-overlay" style="z-index: 9500;">
+    <div id="modal-desk-transfer" class="modal-overlay" data-dirty-guard="true" style="z-index: 9500;">
         <div class="bottom-sheet" style="padding: 24px; max-width: 480px; margin: 0 auto; border-radius: 24px 24px 0 0; background: var(--bg-color);">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color);">
                 <h3 style="color: var(--purple-text); margin: 0; font-size: 1.15rem; font-weight: 800; display: flex; align-items: center; gap: 8px;">
@@ -752,7 +752,7 @@
                     </span>
                     Transfer Stock to Desk
                 </h3>
-                <button type="button" class="hub-close-btn" aria-label="Close Transfer Stock to Desk" onclick="closeModal('modal-desk-transfer')">✕</button>
+                <button type="button" class="hub-close-btn" aria-label="Close Transfer Stock to Desk" onclick="requestCloseModal('modal-desk-transfer')">✕</button>
             </div>
 
             <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Send physical items to another active desk.</p>
@@ -776,7 +776,7 @@
             
             <div style="display: flex; flex-direction: column; gap: 10px;">
                 <button type="button" id="desk-transfer-btn" class="btn-primary-full" style="height: 48px; border-radius: 14px; font-weight: 700; background: #7c3aed;" onclick="executeDeskTransfer()">SEND TO DESK</button>
-                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="closeModal('modal-desk-transfer')">Cancel</button>
+                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="requestCloseModal('modal-desk-transfer')">Cancel</button>
             </div>
         </div>
     </div>
@@ -1501,7 +1501,7 @@
     </div>
 
     <!-- ADD RECYCLE SIM MODAL -->
-    <div id="modal-add-recycle-sim" class="modal-overlay" style="z-index: 9700;">
+    <div id="modal-add-recycle-sim" class="modal-overlay" data-dirty-guard="true" style="z-index: 9700;">
         <div class="bottom-sheet" style="padding: 24px; max-width: 480px; margin: 0 auto; border-radius: 24px 24px 0 0; background: var(--bg-color);">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color);">
                 <h3 style="color: var(--accent-color); margin: 0; font-size: 1.15rem; font-weight: 800; display: flex; align-items: center; gap: 8px;">
@@ -1510,7 +1510,7 @@
                     </span>
                     New Recycle SIM Entry
                 </h3>
-                <button type="button" class="hub-close-btn" aria-label="Close New Recycle SIM Entry" onclick="closeModal('modal-add-recycle-sim')">✕</button>
+                <button type="button" class="hub-close-btn" aria-label="Close New Recycle SIM Entry" onclick="requestCloseModal('modal-add-recycle-sim')">✕</button>
             </div>
             
             <div style="display: flex; flex-direction: column; gap: 14px; margin-bottom: 20px;">
@@ -1544,13 +1544,13 @@
 
             <div style="display: flex; flex-direction: column; gap: 10px;">
                 <button type="button" class="btn-primary-full" style="height: 48px; border-radius: 14px; font-weight: 700;" onclick="Amolnama.submitRecycleApplication()">SAVE ENTRY</button>
-                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="closeModal('modal-add-recycle-sim')">Cancel</button>
+                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="requestCloseModal('modal-add-recycle-sim')">Cancel</button>
             </div>
         </div>
     </div>
 
     <!-- UPDATE RECYCLE SIM STATUS MODAL -->
-    <div id="modal-recycle-status-update" class="modal-overlay" style="z-index: 9700;">
+    <div id="modal-recycle-status-update" class="modal-overlay" data-dirty-guard="true" style="z-index: 9700;">
         <div class="bottom-sheet" style="padding: 24px; max-width: 480px; margin: 0 auto; border-radius: 24px 24px 0 0; background: var(--bg-color);">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color);">
                 <h3 style="color: var(--accent-color); margin: 0; font-size: 1.15rem; font-weight: 800; display: flex; align-items: center; gap: 8px;">
@@ -1559,7 +1559,7 @@
                     </span>
                     Update SIM Status
                 </h3>
-                <button type="button" class="hub-close-btn" aria-label="Close Update SIM Status" onclick="closeModal('modal-recycle-status-update')">✕</button>
+                <button type="button" class="hub-close-btn" aria-label="Close Update SIM Status" onclick="requestCloseModal('modal-recycle-status-update')">✕</button>
             </div>
             
             <input type="hidden" id="status-update-id">
@@ -1630,7 +1630,7 @@
             <div style="display: flex; flex-direction: column; gap: 10px;">
                 <button type="button" id="btn-save-recycle-status" class="btn-primary-full" style="height: 48px; border-radius: 14px; font-weight: 700;" onclick="Amolnama.saveRecycleStatusUpdate()">SAVE CHANGES</button>
                 <button type="button" id="btn-delete-recycle-sim" class="action-btn" style="width: 100%; border-color: var(--danger-border); color: var(--danger-text); background: var(--danger-bg); border-radius: 14px; padding: 12px; font-weight: 700; display: none;" onclick="Amolnama.deleteRecycleSimEntry()">DELETE ENTRY</button>
-                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="closeModal('modal-recycle-status-update')">Cancel</button>
+                <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="requestCloseModal('modal-recycle-status-update')">Cancel</button>
             </div>
         </div>
     </div>
@@ -1742,7 +1742,7 @@
     </nav>
 
     <!-- LINK PHONE & PIN MODAL -->
-    <div id="modal-link-phone" class="modal-overlay" style="z-index: 9800;">
+    <div id="modal-link-phone" class="modal-overlay" data-dirty-guard="true" style="z-index: 9800;">
         <div class="bottom-sheet" style="padding: 24px; max-width: 480px; margin: 0 auto; border-radius: 24px 24px 0 0; background: var(--bg-color);">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color);">
                 <h3 style="color: var(--success-text); margin: 0; font-size: 1.15rem; font-weight: 800; display: flex; align-items: center; gap: 8px;">
@@ -1751,7 +1751,7 @@
                     </span>
                     Set Up Phone & Security PIN
                 </h3>
-                <button type="button" class="hub-close-btn" aria-label="Close Set Up Phone and PIN" onclick="closeModal('modal-link-phone')">✕</button>
+                <button type="button" class="hub-close-btn" aria-label="Close Set Up Phone and PIN" onclick="requestCloseModal('modal-link-phone')">✕</button>
             </div>
 
             <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Set your mobile number and a 6 to 8-digit PIN to instantly sign into this exact account anytime without SMS delays.</p>
@@ -1785,7 +1785,7 @@
 
             <div id="link-phone-error" role="alert" aria-live="assertive" aria-atomic="true" style="color: var(--danger-text); font-size: 0.85rem; text-align: center; margin-top: 4px; min-height: 18px;"></div>
             
-            <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 8px;" onclick="closeModal('modal-link-phone')">Cancel</button>
+            <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 8px;" onclick="requestCloseModal('modal-link-phone')">Cancel</button>
         </div>
     </div>
 

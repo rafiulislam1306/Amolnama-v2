@@ -10,6 +10,9 @@ const modalOpenerMap = new Map();
 // Open-order modal stack (P2-20): Escape/focus-trap act on the most recently
 // opened modal, not the last one in DOM order.
 const modalStack = [];
+// Modals staff typed into (opt-in via data-dirty-guard): warn before a
+// user-initiated close throws the typing away (UI polish round).
+const dirtyModals = new Set();
 let inertedElements = [];
 
 export function getTopModalId() {
@@ -257,7 +260,7 @@ export function showAppAlert(title, message, isConfirm = false, confirmCallback 
             alertModal.setAttribute('aria-describedby', 'app-alert-message');
         }
         // Destructive confirms focus Cancel so reflexive Enter cannot confirm (P3-12)
-        const destructive = isConfirm && /delete|remove|nuke|empty|kick|destroy|erase|wipe|clear all|reset/i.test(`${title} ${confirmText}`);
+        const destructive = isConfirm && /delete|remove|nuke|empty|kick|destroy|erase|wipe|clear all|reset|discard/i.test(`${title} ${confirmText}`);
         if (alertModal.dataset) {
             alertModal.dataset.focusTarget = destructive ? 'app-alert-cancel' : 'app-alert-confirm';
         }
@@ -343,11 +346,102 @@ export function showFlashMessage(text) {
     }, 2700);
 }
 
+
+// Sheet drag-dismiss: 25% of a tall sheet is a long thumb travel, so cap
+// the distance; keep a floor so a small sheet does not close on a nudge.
+export function sheetDismissThreshold(sheetHeight) {
+    const h = Number(sheetHeight) || 0;
+    if (h <= 0) return 96;
+    return Math.min(140, Math.max(72, h * 0.22));
+}
+
+// Height actually visible above the soft keyboard.
+export function computeVisualViewportHeight(innerHeight, visualHeight) {
+    const inner = Number(innerHeight) || 0;
+    const visual = Number(visualHeight) || 0;
+    if (visual > 0 && (inner <= 0 || visual <= inner)) return Math.round(visual);
+    return Math.round(inner);
+}
+
+let visualViewportBound = false;
+export function initVisualViewport() {
+    if (visualViewportBound || typeof window === 'undefined' || typeof document === 'undefined') return;
+    visualViewportBound = true;
+    const apply = () => {
+        const vv = window.visualViewport;
+        const h = computeVisualViewportHeight(window.innerHeight, vv && vv.height);
+        if (h > 0 && document.documentElement && document.documentElement.style) {
+            document.documentElement.style.setProperty('--vvh', `${h}px`);
+        }
+    };
+    apply();
+    if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+        window.visualViewport.addEventListener('resize', apply);
+        window.visualViewport.addEventListener('scroll', apply);
+    }
+    if (typeof window.addEventListener === 'function') {
+        window.addEventListener('orientationchange', () => setTimeout(apply, 250));
+    }
+    // Keep the focused field (and its submit button below it) visible
+    // when the keyboard opens inside a sheet.
+    if (typeof document.addEventListener === 'function') {
+        document.addEventListener('focusin', (e) => {
+            const el = e && e.target;
+            if (!el || typeof el.scrollIntoView !== 'function') return;
+            if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return;
+            const modal = typeof el.closest === 'function' ? el.closest('.modal-overlay.active') : null;
+            if (!modal) return;
+            setTimeout(() => {
+                try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
+            }, 280);
+        });
+    }
+}
+
+export function isModalDirty(modalId) {
+    return dirtyModals.has(modalId);
+}
+
+// User-initiated close (X / Cancel / overlay tap / Escape / drag): if the
+// staff member typed into a guarded form, confirm before discarding.
+// Programmatic closeModal() after a successful save stays instant.
+export function requestCloseModal(modalId) {
+    if (!dirtyModals.has(modalId)) {
+        closeModal(modalId);
+        return true;
+    }
+    showAppAlert(
+        'Discard Changes?',
+        'You typed something in this form. Closing now will discard it.',
+        true,
+        () => closeModal(modalId),
+        'Discard'
+    );
+    return false;
+}
+
+function bindDirtyGuard(modalEl, modalId) {
+    if (!modalEl || !modalEl.dataset || modalEl.dataset.dirtyGuard !== 'true') return;
+    dirtyModals.delete(modalId);
+    if (modalEl.dataset.dirtyBound === 'true' || typeof modalEl.addEventListener !== 'function') return;
+    modalEl.dataset.dirtyBound = 'true';
+    const mark = (e) => {
+        const el = e && e.target;
+        if (!el || !['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return;
+        if (el.type === 'search' || /search/i.test(el.id || '')) return;
+        if (modalEl.classList && modalEl.classList.contains('active')) dirtyModals.add(modalId);
+    };
+    modalEl.addEventListener('input', mark);
+    modalEl.addEventListener('change', mark);
+}
+
 export function openModal(modalId) {
     if (typeof document === 'undefined') return;
     ensureModalFocusTrap();
     const modalEl = document.getElementById(modalId);
     if (!modalEl) return;
+    initVisualViewport();
+    bindDirtyGuard(modalEl, modalId);
 
     const currentActive = document.activeElement;
     if (currentActive && typeof modalEl.contains === 'function' && !modalEl.contains(currentActive)) {
@@ -409,6 +503,7 @@ export function closeModal(modalId) {
     if (modalId === 'modal-app-alert') {
         alertConfirmCallback = null;
     }
+    dirtyModals.delete(modalId);
     const overlay = document.getElementById(modalId);
     const stackIdx = modalStack.indexOf(modalId);
     if (stackIdx >= 0) modalStack.splice(stackIdx, 1);
@@ -617,7 +712,7 @@ export function setupBottomSheetDrag() {
             isDragging = false;
             
             let delta = currentY - startY;
-            let threshold = sheet.offsetHeight * 0.25; // 25% threshold to trigger a close
+            let threshold = sheetDismissThreshold(sheet.offsetHeight);
             
             // Re-apply the smooth bezier transition for the snap-back or close animation
             sheet.style.transition = 'transform 0.25s cubic-bezier(0.16, 1, 0.3, 1)';
@@ -629,7 +724,12 @@ export function setupBottomSheetDrag() {
                 // Wait for the animation to finish, then safely remove it from the DOM
                 setTimeout(() => {
                     let modal = sheet.closest('.modal-overlay');
-                    if (modal) closeModal(modal.id);
+                    if (modal && !requestCloseModal(modal.id)) {
+                        // Dirty form: staff chose to keep typing, snap back.
+                        sheet.style.transform = 'translateY(0)';
+                        setTimeout(() => { sheet.style.transform = ''; sheet.style.transition = ''; }, 250);
+                        return;
+                    }
                     
                     // Reset the inline styles so it works normally the next time it's opened
                     setTimeout(() => { sheet.style.transform = ''; sheet.style.transition = ''; }, 50);

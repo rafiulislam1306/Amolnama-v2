@@ -2,7 +2,7 @@
 // ==========================================
 //    1. IMPORTS & CONFIGURATION
 // ==========================================
-import { showAppAlert, executeAlertConfirm, showFlashMessage, openModal, closeModal, getTopModalId, initDatePickerLabels, showTooltip, initNetworkStatus, setupBottomSheetDrag, initCustomDropdowns, markInputError, clearInputError, scrollPillIntoView } from './utils/ui-helpers.js';
+import { showAppAlert, executeAlertConfirm, showFlashMessage, openModal, closeModal, requestCloseModal, getTopModalId, initDatePickerLabels, showTooltip, initNetworkStatus, setupBottomSheetDrag, initCustomDropdowns, markInputError, clearInputError, scrollPillIntoView } from './utils/ui-helpers.js';
 import { initPWA, installPWA } from './features/pwa.js';
 import { initAuth, signInWithGoogle, logout, openProfileHub, copyActiveSessionId, showPhoneLoginView, hidePhoneLoginView, resetPhoneLoginView, signInWithPhoneAndPin, openLinkPhoneModal, linkPhoneAndPin, togglePinVisibility, initTheme, toggleDarkMode, applyTheme, isDarkModeActive, impersonateUser, exitImpersonation, syncImpersonationBanner } from './features/auth.js';
 import { AppState } from './core/state.js';
@@ -73,7 +73,7 @@ initPWA();
 // ==========================================
 window.Amolnama = {
     signInWithGoogle, logout, openProfileHub, copyActiveSessionId, toggleDarkMode, applyTheme, isDarkModeActive, impersonateUser, exitImpersonation, syncImpersonationBanner, executeAlertConfirm, showTooltip,
-    openModal, closeModal, showAppAlert, showFlashMessage, switchTab, markInputError, clearInputError,
+    openModal, closeModal, requestCloseModal, showAppAlert, showFlashMessage, switchTab, markInputError, clearInputError,
     handleMyDrawerNav, ersKeyPress, ersBackspace, ersClear, ersAddPreset, saveErs, selectItem,
     stepQty, onQtySliderChange, onQtyInputChange, saveQuantity, toggleMFS, getPhysicalItems,
     getInventoryChange, passStockFirewall, switchStoreCategory, loadFloorMap,
@@ -355,7 +355,7 @@ window.clearLedgerFacet = clearLedgerFacet;
 
 window.addEventListener('click', (event) => {
     if (event.target.classList.contains('modal-overlay') && !['modal-auth', 'splash-screen', 'modal-desk-select', 'pending-approval-screen', 'idle-lock-screen', 'modal-pending-approval', 'modal-session-lock', 'modal-nicknames', 'modal-app-alert', 'modal-close-desk', 'modal-edit-tx', 'modal-sim-onboarding', 'modal-select-recycle-sim'].includes(event.target.id)) {
-        closeModal(event.target.id);
+        requestCloseModal(event.target.id);
     }
 });
 
@@ -385,8 +385,8 @@ document.addEventListener('keydown', (event) => {
                     cancelSimOnboarding();
                 } else if (topModal.id === 'modal-edit-tx') {
                     cancelTxEdit();
-                } else if (typeof closeModal === 'function') {
-                    closeModal(topModal.id);
+                } else if (typeof requestCloseModal === 'function') {
+                    requestCloseModal(topModal.id);
                 } else if (typeof window.closeModal === 'function') {
                     window.closeModal(topModal.id);
                 } else {
