@@ -150,6 +150,10 @@
     </div>
     <section id="tab-ers" class="tab-content active">
         <div class="ers-container">
+            <div class="ers-today-bar" role="status" aria-live="polite">
+                <span class="ers-today-label">Ajker ERS</span>
+                <span class="ers-today-total tabular-nums" id="ers-today-total">0 Tk</span>
+            </div>
             <div class="ers-display-wrapper">
                 <div class="ers-currency">Tk</div>
                 <div class="ers-display" id="ers-display" role="status" aria-live="polite" aria-atomic="true" aria-label="ERS amount in Taka" data-digits="1" title="Keyboard: digits type, C clears, Ctrl+Enter saves Cash, Ctrl+Shift+Enter saves MFS">0</div>
@@ -176,11 +180,11 @@
                 <button type="button" class="keypad-btn backspace-btn" aria-label="Backspace" onclick="ersBackspace()">⌫</button>
             </div>
             <div style="display: flex; gap: 12px; width: 100%; margin-bottom: 4px;">
-                <button type="button" class="save-ers-btn btn-cash" title="Save as Cash (Ctrl+Enter)" onclick="saveErs('Cash')">
+                <button type="button" id="ers-save-cash" class="save-ers-btn btn-cash" title="Save as Cash (Ctrl+Enter)" onclick="saveErs('Cash')" disabled aria-disabled="true">
                     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
                     <span style="font-size: 1.05rem; letter-spacing: 1px;">CASH</span>
                 </button>
-                <button type="button" class="save-ers-btn btn-mfs" title="Save as MFS (Ctrl+Shift+Enter)" onclick="saveErs('MFS')">
+                <button type="button" id="ers-save-mfs" class="save-ers-btn btn-mfs" title="Save as MFS (Ctrl+Shift+Enter)" onclick="saveErs('MFS')" disabled aria-disabled="true">
                     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></svg>
                     <span style="font-size: 1.05rem; letter-spacing: 1px;">MFS</span>
                 </button>

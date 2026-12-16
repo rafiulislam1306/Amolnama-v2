@@ -9,6 +9,7 @@ import { passStockFirewall, getInventoryChange, getNormalizedTrackAs, getOpening
 import { invalidateAfterTxMutation } from '../utils/read-cache.js';
 import { ensureFreshTodaySession } from './desk.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
+import { isErsSaveDisabled, computeErsTodayTotal } from '../utils/redesign-helpers.js';
 import { writeGuardedTransactions, runGuardedMutation, guardGroupForTx, guardEntryForTx, isStockGuardError, createGuardCheck } from './stock-guard-write.js';
 
 const fmt = (value) => num(value).toLocaleString('en-IN');
@@ -44,6 +45,7 @@ function isQueueableOfflineError(e) {
 }
 
 function renderTxViews(deskId = AppState.currentDeskId) {
+    updateErsDisplay();
     if (deskId && typeof window !== 'undefined' && typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(deskId);
     if (typeof window !== 'undefined' && typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
     if (typeof window !== 'undefined' && typeof window.renderAppUI === 'function') window.renderAppUI();
@@ -110,10 +112,29 @@ function validateSaleInputs(type, amount, qty, payment, cashAmt, mfsAmt) {
 //    ERS KEYPAD LOGIC
 // ==========================================
 
-export function updateErsDisplay() { 
+export function updateErsDisplay() {
     const ersDisplay = document.getElementById('ers-display');
     if (ersDisplay) {
-        ersDisplay.innerText = Number(AppState.ui.currentErsAmount).toLocaleString('en-IN'); 
+        ersDisplay.innerText = Number(AppState.ui.currentErsAmount).toLocaleString('en-IN');
+        ersDisplay.dataset.digits = String(String(AppState.ui.currentErsAmount).length);
+    }
+    // Approved redesign: empty amount = save disabled (no invalid-input alert
+    // for the most common accidental tap); today's ERS total always visible.
+    const disabled = isErsSaveDisabled(AppState.ui.currentErsAmount);
+    for (const id of ['ers-save-cash', 'ers-save-mfs']) {
+        const btn = document.getElementById(id);
+        if (btn) {
+            btn.disabled = disabled;
+            btn.setAttribute('aria-disabled', disabled ? 'true' : 'false');
+        }
+    }
+    const todayEl = document.getElementById('ers-today-total');
+    if (todayEl) {
+        const total = computeErsTodayTotal(AppState.transactions, {
+            dateStr: getStrictDate(),
+            agentId: AppState.currentUser?.uid || null
+        });
+        todayEl.innerText = `${total.toLocaleString('en-IN')} Tk`;
     }
 }
 

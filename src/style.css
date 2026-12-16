@@ -4332,3 +4332,116 @@ button:active, [role="button"]:active { -webkit-tap-highlight-color: transparent
 div:has(> #report-date-picker:focus-visible) {
     outline: 3px solid var(--accent-color); outline-offset: 2px; border-radius: 8px;
 }
+
+/* ============================================================
+   APPROVED REDESIGN (2026-12-16) — existing app, perfected in place.
+   Same tabs/flow/positions staff know; one design system over all
+   screens/states. Tokens first, then component refinements.
+   ============================================================ */
+:root {
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px;
+  --radius-sm: 10px; --radius-md: 14px; --radius-lg: 18px; --radius-xl: 24px;
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.10);
+  --shadow-lg: 0 18px 48px rgba(15, 23, 42, 0.18);
+  --hairline: var(--border-color);
+  --surface-strong: var(--surface-color);
+  --cash-color: #15803d; --cash-bg: #16a34a;
+  --mfs-color: #7c3aed; --mfs-bg: #8b5cf6;
+  --tap-min: 44px;
+  --transition-fast: 140ms ease;
+}
+:root[data-theme="dark"] {
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.55);
+  --surface-strong: #1c2a38;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+    --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.55);
+    --surface-strong: #1c2a38;
+  }
+}
+
+/* Type + numbers */
+.tab-content { line-height: 1.45; }
+.section-header { letter-spacing: 0.08em; font-weight: 800; }
+.tabular-nums, .ers-display, .ers-today-total { font-variant-numeric: tabular-nums; }
+
+/* Inputs: 16px prevents focus zoom on Android; clear sunlight borders */
+input, textarea, select { font-size: 16px; }
+.search-bar, .settings-input, .admin-label + input { min-height: var(--tap-min); border-radius: var(--radius-md); }
+
+/* Header + bottom nav: familiar positions, clearer active state */
+header { box-shadow: var(--shadow-sm); }
+.bottom-nav { box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.08); padding-bottom: env(safe-area-inset-bottom); }
+.nav-item { min-height: 56px; border-radius: var(--radius-md); transition: color var(--transition-fast), background var(--transition-fast); }
+.nav-item.active { color: var(--accent-color); font-weight: 800; }
+.nav-item:active { transform: scale(0.97); }
+
+/* ERS: today total bar, calmer display, thumb-first save row */
+.ers-today-bar {
+  display: flex; justify-content: space-between; align-items: center;
+  background: var(--surface-color); border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);
+  padding: 10px 16px; margin-bottom: var(--space-3); min-height: var(--tap-min);
+}
+.ers-today-label { font-size: 0.82rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-secondary); }
+.ers-today-total { font-size: 1.15rem; font-weight: 900; color: var(--accent-color); }
+.ers-display-wrapper { border-radius: var(--radius-xl); box-shadow: var(--shadow-sm); }
+.keypad-btn { min-height: 60px; border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); transition: transform var(--transition-fast), background var(--transition-fast); }
+.keypad-btn:active { transform: scale(0.96); }
+.ers-preset-chip { min-height: var(--tap-min); border-radius: 999px; font-weight: 800; }
+.save-ers-btn { min-height: 60px; border-radius: var(--radius-lg); box-shadow: var(--shadow-md); }
+.save-ers-btn.btn-cash { background: var(--cash-bg); color: #fff; }
+.save-ers-btn.btn-mfs { background: var(--mfs-bg); color: #fff; }
+.save-ers-btn:disabled { opacity: 0.38 !important; box-shadow: none !important; }
+
+/* Store: sticky controls already in place; rows read at a glance */
+.store-pill { min-height: var(--tap-min); border-radius: 999px; font-weight: 700; }
+.store-pill.active { background: var(--accent-color); color: #fff; border-color: transparent; }
+.store-item-row { min-height: 64px; border-radius: var(--radius-md); margin: var(--space-2); box-shadow: var(--shadow-sm); transition: transform var(--transition-fast); }
+.store-item-row:active, .store-item-row.is-pressed { transform: scale(0.99); }
+.store-item-row.is-low-stock { border-color: var(--warning-border); }
+.store-stock-note.is-low { color: var(--warning-text); background: var(--warning-bg); border: 1px solid var(--warning-border); border-radius: 999px; padding: 2px 8px; font-weight: 800; }
+.store-stock-note.is-out { color: var(--danger-text); font-weight: 800; }
+.store-mfs-banner { border-radius: var(--radius-md); font-weight: 800; }
+
+/* Drawer / Floor / Center cards + ledger */
+.desk-action-card { border-radius: var(--radius-lg) !important; box-shadow: var(--shadow-sm) !important; min-height: 88px; }
+.desk-action-card:active { transform: scale(0.98); }
+.ledger-filter-bar, .admin-form-card { border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); }
+.history-item { border-radius: var(--radius-md); }
+.close-live-variance {
+  margin-top: var(--space-3); padding: 12px 14px; border-radius: var(--radius-md);
+  border: 1px solid var(--border-color); background: var(--surface-color);
+  font-weight: 800; font-size: 0.95rem; color: var(--text-secondary);
+}
+.close-live-variance[data-state="exact"] { color: var(--success-text); background: var(--success-bg); border-color: var(--success-border); }
+.close-live-variance[data-state="over"] { color: var(--info-text); background: var(--info-bg); border-color: var(--info-border); }
+.close-live-variance[data-state="short"] { color: var(--danger-text); background: var(--danger-bg); border-color: var(--danger-border); }
+
+/* Sheets/modals: same bottom-sheet habit, softer + safer */
+.bottom-sheet { border-radius: var(--radius-xl) var(--radius-xl) 0 0; box-shadow: var(--shadow-lg); }
+.btn-primary-full, .btn-outline { min-height: 52px; border-radius: var(--radius-md); font-weight: 800; }
+.hub-close-btn, .modal-close { min-width: var(--tap-min); min-height: var(--tap-min); }
+
+/* Auth / pending / idle: calm, one primary action */
+.auth-provider-btn { min-height: 56px; border-radius: var(--radius-md) !important; }
+#pending-approval-screen, #idle-lock-screen { text-align: center; }
+
+/* States: offline, flash, empty, update — designed, not raw */
+#offline-banner { font-weight: 800; letter-spacing: 0.02em; }
+.flash-pill { border-radius: 999px; box-shadow: var(--shadow-md); font-weight: 800; }
+.empty-state { border-radius: var(--radius-lg); }
+.pwa-update-banner { border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); }
+.pwa-update-reload { min-height: var(--tap-min); border-radius: var(--radius-md); font-weight: 900; }
+
+/* Smoothness without motion sickness */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

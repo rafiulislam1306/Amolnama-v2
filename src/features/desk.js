@@ -8,6 +8,7 @@ import { showAppAlert, showFlashMessage, openModal, closeModal } from '../utils/
 import { getInventoryChange, getNormalizedTrackAs } from './inventory.js';
 import { canUserPerformCashActions, openManagerCashModal } from './transfers.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
+import { computeLiveCashVariance, formatLiveVarianceLabel } from '../utils/redesign-helpers.js';
 import { priorityInventorySortOrder } from '../core/constants.js';
 import {
     ReadCache,
@@ -1271,10 +1272,11 @@ export async function initiateCloseDesk() {
                     <div class="tabular-nums" style="font-size: 2rem; font-weight: 900; color: var(--success-text);">${fmtMoney(expectedCash)} Tk</div>
                     <div class="tabular-nums" style="font-size: 0.85rem; font-weight: 600; color: var(--success-text); margin-top: 4px;">Expected MFS: ${fmtMoney(expectedMfs)} Tk</div>
                     <label for="close-actual-cash" style="display:block; font-size:0.8rem; font-weight:800; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px; margin:16px 0 6px;">Physical Cash Counted (Tk) *</label>
-                    <input type="number" id="close-actual-cash" min="0" step="0.01" inputmode="decimal" placeholder="Count the drawer cash" style="width:100%; box-sizing:border-box; padding:12px; border:1px solid var(--border-color); border-radius:10px; font-weight:800; font-size:1.05rem;">
+                    <input type="number" id="close-actual-cash" min="0" step="0.01" inputmode="decimal" placeholder="Count the drawer cash" oninput="updateCloseDeskVariance()" style="width:100%; box-sizing:border-box; padding:12px; border:1px solid var(--border-color); border-radius:10px; font-weight:800; font-size:1.05rem;">
                     <label for="close-retained-float" style="display:block; font-size:0.8rem; font-weight:800; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px; margin:14px 0 6px;">Retained Float Left in Drawer (Tk)</label>
                     <input type="number" id="close-retained-float" min="0" step="0.01" inputmode="decimal" placeholder="0" value="0" style="width:100%; box-sizing:border-box; padding:12px; border:1px solid var(--border-color); border-radius:10px; font-weight:800;">
                     <div style="font-size:0.8rem; color: var(--text-secondary); margin-top:8px;">Manager drop = counted cash − retained float.</div>
+                    <div id="close-live-variance" class="close-live-variance" role="status" aria-live="polite">Counted cash likhle variance ekhane dekhabe.</div>
                 </div>
 
                 <div style="font-size: 0.8rem; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 12px;">Count Physical Stock</div>
@@ -1294,6 +1296,18 @@ export async function initiateCloseDesk() {
         console.error("Could not load desk closing summary:", e);
         showAppAlert("Error", "Could not load desk closing summary. Check connection.");
     }
+}
+
+/** Approved redesign: live cash variance while counting (display only;
+ *  submit still recomputes fresh expected balances). */
+export function updateCloseDeskVariance() {
+    const input = document.getElementById('close-actual-cash');
+    const el = document.getElementById('close-live-variance');
+    if (!el) return null;
+    const result = computeLiveCashVariance(expectedClosingStats.cash, input ? input.value : '');
+    el.innerText = formatLiveVarianceLabel(result);
+    el.dataset.state = result ? result.state : 'pending';
+    return result;
 }
 
 export async function submitClosingReport() {
