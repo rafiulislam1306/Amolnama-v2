@@ -18,7 +18,7 @@ const manifest = JSON.parse(read('public', 'manifest.json'));
 
 test('index: zoom allowed, CSP meta, no CDN PDF scripts', () => {
     assert.doesNotMatch(indexHtml, /maximum-scale|user-scalable=no/);
-    assert.match(indexHtml, /name="viewport" content="width=device-width, initial-scale=1\.0, viewport-fit=cover"/);
+    assert.match(indexHtml, /name="viewport" content="width=device-width, initial-scale=1\.0, viewport-fit=cover(, interactive-widget=resizes-content)?"/);
     assert.match(indexHtml, /http-equiv="Content-Security-Policy"/);
     for (const directive of [
         "script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com",

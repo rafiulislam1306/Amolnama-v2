@@ -370,8 +370,9 @@ export function initVisualViewport() {
     const apply = () => {
         const vv = window.visualViewport;
         const h = computeVisualViewportHeight(window.innerHeight, vv && vv.height);
-        if (h > 0 && document.documentElement && document.documentElement.style) {
-            document.documentElement.style.setProperty('--vvh', `${h}px`);
+        const rootStyle = document.documentElement && document.documentElement.style;
+        if (h > 0 && rootStyle && typeof rootStyle.setProperty === 'function') {
+            try { rootStyle.setProperty('--vvh', `${h}px`); } catch (_) {}
         }
     };
     apply();
