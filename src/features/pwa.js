@@ -79,11 +79,11 @@ function showUpdateBanner() {
     banner.setAttribute('aria-live', 'polite');
 
     const text = document.createElement('span');
-    text.textContent = 'App update ready.';
+    text.textContent = 'Notun version ready — sale shesh kore Refresh tap korun.';
     const reloadBtn = document.createElement('button');
     reloadBtn.type = 'button';
     reloadBtn.className = 'pwa-update-reload';
-    reloadBtn.textContent = 'Reload';
+    reloadBtn.textContent = 'Refresh';
     reloadBtn.addEventListener('click', () => {
         if (hasDirtyInput()) {
             showAppAlert(
@@ -135,8 +135,20 @@ export function initPWA() {
                       trackWaitingWorker(reg.waiting);
                   }
                   reg.update().catch(() => {});
-                  // POS open all day: re-check hourly
+                  // POS open all day: re-check hourly, and whenever staff
+                  // bring the app back to the front (throttled) so a new
+                  // version is noticed the same day, not next restart.
                   setInterval(() => { reg.update().catch(() => {}); }, UPDATE_CHECK_MS);
+                  let lastUpdateCheck = Date.now();
+                  document.addEventListener('visibilitychange', () => {
+                      if (document.visibilityState !== 'visible') return;
+                      if (Date.now() - lastUpdateCheck < 5 * 60 * 1000) return;
+                      lastUpdateCheck = Date.now();
+                      reg.update().catch(() => {});
+                      if (reg.waiting && navigator.serviceWorker.controller) {
+                          trackWaitingWorker(reg.waiting);
+                      }
+                  });
                   reg.addEventListener('updatefound', () => {
                       const newWorker = reg.installing;
                       if (!newWorker) return;
