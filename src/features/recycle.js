@@ -1,10 +1,9 @@
 // src/features/recycle.js
-import { collection, doc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, limit, serverTimestamp, getDocs } from "firebase/firestore";
+import { collection, doc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, limit, serverTimestamp, getDocs, runTransaction, arrayUnion } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, refreshCustomDropdowns, setButtonLoading, markInputError, clearInputError, scrollPillIntoView } from '../utils/ui-helpers.js';
-import { addTransactionToCloud } from './transactions.js';
-import { getStrictDate, generateReceiptNo, generateTxId, formatToGBDate, formatLocalISODate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, safeStorageSet } from '../utils/helpers.js';
+import { getStrictDate, getBusinessISODate, generateReceiptNo, generateTxId, generateUuid, roundMoney, num, debounce, sanitizePhoneForTel, formatToGBDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, safeStorageSet } from '../utils/helpers.js';
 import { getDeterministicSessionId, isSessionForDate } from '../utils/session-guard.js';
 import { passStockFirewall } from './inventory.js';
 import { ensureFreshTodaySession } from './desk.js';
@@ -30,15 +29,72 @@ let initialContactTimeValue = '';
 let initialContactAgentValue = '';
 let isSavingRecycle = false;
 let recycleCheckoutFromStatusUpdate = false;
+let recycleArchiveHasMore = false;
+
+const MOBILE_REGEX = /^01[3-9]\d{8}$/;
+const RECYCLE_STATUSES = ['applied', 'arrived', 'scheduled', 'completed', 'cancelled'];
+const RECYCLE_DELETE_ROLES = ['admin', 'owner', 'manager', 'center_manager'];
+const MAX_RECYCLE_NOTE_LENGTH = 500;
+const MAX_RECYCLE_SALE_AMOUNT = 999999;
+
+// Real identity for privileged checks: while impersonating, the acting
+// admin's role governs (audit P1-1/P1-4); otherwise the signed-in role.
+function getRealRole() {
+    return (AppState.realUser ? AppState.realUserRole : null) || AppState.currentUserRole || 'user';
+}
+
+// Recycle records are shared shop data: any approved, signed-in staff member
+// may create/update them (existing workflow), but nobody signed out or
+// unapproved may. Deletion is restricted separately (RECYCLE_DELETE_ROLES).
+function requireApprovedLoggedIn() {
+    const role = AppState.currentUserRole;
+    if (!AppState.currentUser?.uid || AppState.currentUserApproved === false
+        || ['pending', 'unapproved', 'disabled'].includes(role)) {
+        showAppAlert("Access Denied", "You must be signed in with an approved account to change recycle SIM records.");
+        return false;
+    }
+    return true;
+}
+
+function isOfflineFirestoreError(err) {
+    const code = String(err?.code || '');
+    if (code === 'unavailable' || code === 'deadline-exceeded' || code.endsWith('/unavailable')) return true;
+    return typeof navigator !== 'undefined' && navigator.onLine === false
+        && code !== 'permission-denied' && code !== 'unauthenticated';
+}
+
+// Tomorrow relative to the Asia/Dhaka business date (audit P2-8), not the
+// device clock.
+function getBusinessTomorrowISODate() {
+    const [y, m, d] = getBusinessISODate().split('-').map(Number);
+    const next = new Date(Date.UTC(y, m - 1, d + 1));
+    return next.toISOString().slice(0, 10);
+}
+
+function isValidISODate(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false;
+    const [y, m, d] = value.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
 
 function getLocalDateTimeString(d = new Date()) {
     const pad = n => String(n).padStart(2, '0');
-    const year = d.getFullYear();
-    const month = pad(d.getMonth() + 1);
-    const day = pad(d.getDate());
-    const hours = pad(d.getHours());
-    const minutes = pad(d.getMinutes());
-    return `${year}-${month}-${day}T${hours}:${minutes}`;
+    // Asia/Dhaka wall time so contact logs agree with the business date
+    // even on a phone set to another timezone (audit P2-8).
+    try {
+        const parts = {};
+        for (const part of new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+        }).formatToParts(d)) {
+            if (part.type !== 'literal') parts[part.type] = part.value;
+        }
+        if (parts.year && parts.month && parts.day) {
+            return `${parts.year}-${parts.month}-${parts.day}T${pad(Number(parts.hour) % 24)}:${parts.minute}`;
+        }
+    } catch (_) { /* fall through to device-local */ }
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 async function populateAgentSelect(preselectedName = '') {
@@ -104,8 +160,8 @@ function formatDate(dateStr) {
 
 // Calculate days difference
 function getDaysDifference(dateStr) {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const [ty, tm, td] = getBusinessISODate().split('-').map(Number);
+    const today = new Date(ty, tm - 1, td);
     const parts = String(dateStr || '').split('-');
     const target = parts.length === 3
         ? new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))
@@ -165,12 +221,21 @@ export async function loadArchivedRecycleSims({ forceRefresh = false } = {}) {
             const archiveQuery = query(
                 collection(db, 'recycle_sims'),
                 where('status', 'in', ARCHIVE_RECYCLE_STATUSES),
-                limit(100)
+                // One extra row detects truncation so the UI can warn
+                // instead of silently hiding older archive entries (P2-11).
+                limit(101)
             );
             const snap = await getDocs(archiveQuery);
-            return snap.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
+            const items = snap.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
+            return { items: items.slice(0, 100), hasMore: items.length > 100 };
         }, { forceRefresh });
-        archivedRecycleSimsList = Array.isArray(archived) ? archived : [];
+        if (Array.isArray(archived)) {
+            archivedRecycleSimsList = archived;
+            recycleArchiveHasMore = archived.length >= 100;
+        } else {
+            archivedRecycleSimsList = Array.isArray(archived?.items) ? archived.items : [];
+            recycleArchiveHasMore = archived?.hasMore === true;
+        }
         recycleArchiveLoaded = true;
         rebuildCombinedRecycleList();
         renderRecycleList();
@@ -335,9 +400,12 @@ export function renderRecycleList() {
             countBar.style.display = 'none';
         } else {
             countBar.style.display = 'flex';
-            countBar.innerHTML = isFiltered
+            const archiveNote = (recycleArchiveLoaded && recycleArchiveHasMore)
+                ? `<span style="color: var(--warning-text); font-weight: 700;">Archive shows latest 100 — older completed/cancelled entries may exist.</span>`
+                : '';
+            countBar.innerHTML = (isFiltered
                 ? `<span>Showing ${filteredList.length} of ${recycleSimsList.length} entries</span><button type="button" class="ledger-reset-link" onclick="Amolnama.resetRecycleFilters()">Reset</button>`
-                : `<span>${recycleSimsList.length} tracked SIM${recycleSimsList.length === 1 ? '' : 's'}</span>`;
+                : `<span>${recycleSimsList.length} tracked SIM${recycleSimsList.length === 1 ? '' : 's'}</span>`) + archiveNote;
         }
     }
 
@@ -406,7 +474,7 @@ export function renderRecycleList() {
         if (sim.alternativeNumber) {
             const pulseClass = simNeedsCall(sim) ? ' new-pulse' : '';
             callButton = `
-                <a href="tel:${escapeHtml(sim.alternativeNumber)}" onclick="event.stopPropagation();" onkeydown="event.stopPropagation();" class="recycle-call-action-btn${pulseClass}" title="Call Customer" aria-label="Call customer ${escapeHtml(sim.alternativeNumber)}">
+                <a href="tel:${sanitizePhoneForTel(sim.alternativeNumber)}" onclick="event.stopPropagation();" onkeydown="event.stopPropagation();" class="recycle-call-action-btn${pulseClass}" title="Call Customer" aria-label="Call customer ${escapeHtml(sim.alternativeNumber)}">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
                 </a>
             `;
@@ -475,13 +543,21 @@ export function renderRecycleList() {
     container.innerHTML = html;
 }
 
+const debouncedRenderRecycleList = debounce(() => renderRecycleList(), 150);
+
 export function filterRecycleList() {
     const searchInput = document.getElementById('recycle-search');
     const searchQuery = searchInput ? searchInput.value.trim() : '';
     if (shouldLoadRecycleArchive({ activeFilterStatus, searchQuery, archiveLoaded: recycleArchiveLoaded })) {
         loadArchivedRecycleSims();
     }
-    renderRecycleList();
+    // Debounce per-keystroke re-renders (P2-17); calls from buttons/tests
+    // (search box not focused) render immediately.
+    if (typeof document !== 'undefined' && document.activeElement === searchInput && searchInput) {
+        debouncedRenderRecycleList();
+    } else {
+        renderRecycleList();
+    }
 }
 
 export function clearRecycleSearch() {
@@ -538,9 +614,7 @@ export function openAddRecycleModal() {
     }
     const dateInput = document.getElementById('add-recycle-date');
     if (dateInput) {
-        const tomorrow = new Date();
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        dateInput.value = formatLocalISODate(tomorrow);
+        dateInput.value = getBusinessTomorrowISODate();
     }
     onAddRecycleStatusChange();
     openModal('modal-add-recycle-sim');
@@ -556,6 +630,7 @@ export function onAddRecycleStatusChange() {
 
 export async function submitRecycleApplication() {
     if (isSavingRecycle) return;
+    if (!requireApprovedLoggedIn()) return;
 
     const numberEl = document.getElementById('add-recycle-number');
     const altEl = document.getElementById('add-recycle-alt');
@@ -578,20 +653,27 @@ export async function submitRecycleApplication() {
         return;
     }
 
-    if (initialStatus === 'scheduled' && !followUpDate) {
+    if (!['applied', 'arrived', 'scheduled'].includes(initialStatus)) {
+        showAppAlert("Invalid Status", "Please choose a valid initial status.");
+        return;
+    }
+    if (notes.length > MAX_RECYCLE_NOTE_LENGTH) {
+        showAppAlert("Note Too Long", `Notes must be ${MAX_RECYCLE_NOTE_LENGTH} characters or fewer.`);
+        return;
+    }
+    if (initialStatus === 'scheduled' && !isValidISODate(followUpDate)) {
         markInputError(dateEl);
-        showAppAlert("Missing Input", "Please select a scheduled pickup date.");
+        showAppAlert("Missing Input", "Please select a valid scheduled pickup date.");
         return;
     }
 
     // Basic Validation: must be valid mobile numbers (e.g. 11 digits)
-    const mobileRegex = /^01[3-9]\d{8}$/;
-    if (!mobileRegex.test(number)) {
+    if (!MOBILE_REGEX.test(number)) {
         markInputError(numberEl);
         showAppAlert("Invalid Number", "The recycled SIM number must be a valid 11-digit mobile number starting with 01.");
         return;
     }
-    if (!mobileRegex.test(alt)) {
+    if (!MOBILE_REGEX.test(alt)) {
         markInputError(altEl);
         showAppAlert("Invalid Number", "The alternative contact number must be a valid 11-digit mobile number starting with 01.");
         return;
@@ -611,7 +693,9 @@ export async function submitRecycleApplication() {
         updatedBy: AppState.userNickname || AppState.userDisplayName,
         updatedById: AppState.currentUser?.uid || '',
         updatedAt: serverTimestamp(),
+        ...(getImpersonationAuditMeta(AppState) || {}),
         history: [{
+            historyId: generateUuid(),
             status: initialStatus,
             timestamp: new Date().toISOString(),
             by: AppState.userNickname || AppState.userDisplayName,
@@ -684,7 +768,7 @@ export function openUpdateRecycleStatusModal(id) {
     const callLink = document.getElementById('status-update-call-link');
     if (callLink) {
         if (sim.alternativeNumber) {
-            callLink.href = `tel:${sim.alternativeNumber}`;
+            callLink.href = `tel:${sanitizePhoneForTel(sim.alternativeNumber)}`;
             callLink.setAttribute('aria-label', `Call customer ${sim.alternativeNumber}`);
             callLink.style.display = 'inline-flex';
         } else {
@@ -722,9 +806,7 @@ export function openUpdateRecycleStatusModal(id) {
         dateInput.value = sim.followUpDate;
     } else {
         // Default tomorrow
-        const tomorrow = new Date();
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        dateInput.value = formatLocalISODate(tomorrow);
+        dateInput.value = getBusinessTomorrowISODate();
     }
 
     onRecycleStatusChangeSelect();
@@ -732,7 +814,7 @@ export function openUpdateRecycleStatusModal(id) {
     
     const deleteBtn = document.getElementById('btn-delete-recycle-sim');
     if (deleteBtn) {
-        deleteBtn.style.display = ['admin', 'owner'].includes(AppState.currentUserRole) ? 'block' : 'none';
+        deleteBtn.style.display = RECYCLE_DELETE_ROLES.includes(getRealRole()) ? 'block' : 'none';
     }
 
     openModal('modal-recycle-status-update');
@@ -822,6 +904,7 @@ export function onRecycleStatusChangeSelect() {
 
 export async function saveRecycleStatusUpdate() {
     if (isSavingRecycle) return;
+    if (!requireApprovedLoggedIn()) return;
     const id = document.getElementById('status-update-id').value;
     const newStatus = document.getElementById('status-update-select').value;
     const dateInput = document.getElementById('status-update-date');
@@ -832,9 +915,17 @@ export async function saveRecycleStatusUpdate() {
     const sim = recycleSimsList.find(s => s.id === id);
     if (!sim) return;
 
-    if (newStatus === 'scheduled' && !followUpDate) {
+    if (!RECYCLE_STATUSES.includes(newStatus)) {
+        showAppAlert("Invalid Status", "Please choose a valid status.");
+        return;
+    }
+    if (note.length > MAX_RECYCLE_NOTE_LENGTH) {
+        showAppAlert("Note Too Long", `Notes must be ${MAX_RECYCLE_NOTE_LENGTH} characters or fewer.`);
+        return;
+    }
+    if (newStatus === 'scheduled' && !isValidISODate(followUpDate)) {
         markInputError(dateInput);
-        showAppAlert("Missing Input", "Please select a follow-up/pickup date.");
+        showAppAlert("Missing Input", "Please select a valid follow-up/pickup date.");
         return;
     }
 
@@ -869,6 +960,7 @@ export async function saveRecycleStatusUpdate() {
 
     const now = new Date();
     const historyItem = {
+        historyId: generateUuid(),
         status: newStatus,
         timestamp: now.toISOString(),
         by: currentAgentName,
@@ -881,7 +973,10 @@ export async function saveRecycleStatusUpdate() {
         updatedById: AppState.currentUser?.uid || '',
         updatedAt: serverTimestamp(),
         notes: note,
-        history: [...(sim.history || []), historyItem]
+        // arrayUnion so concurrent editors don't clobber history (P2-9);
+        // historyId makes every entry unique so union never dedupes it away.
+        history: arrayUnion(historyItem),
+        ...(getImpersonationAuditMeta(AppState) || {})
     };
 
     // ONLY update lastContactedAt and lastContactedBy if user clicked or modified the contact fields!
@@ -924,8 +1019,9 @@ export async function deleteRecycleSimEntry() {
     const sim = recycleSimsList.find(s => s.id === id);
     if (!sim) return;
 
-    if (!['admin', 'owner'].includes(AppState.currentUserRole)) {
-        showAppAlert("Access Denied", "🔒 Only an Admin or System Owner can delete recycle SIM entries.");
+    if (!requireApprovedLoggedIn()) return;
+    if (!RECYCLE_DELETE_ROLES.includes(getRealRole())) {
+        showAppAlert("Access Denied", "🔒 Only a Manager, Center Manager, Admin or System Owner can delete recycle SIM entries.");
         return;
     }
 
@@ -1006,13 +1102,14 @@ function openRecycleSaleCheckoutForSIM(simId) {
 
 export async function confirmRecycleSimSale() {
     if (isSavingRecycle) return;
+    if (!requireApprovedLoggedIn()) return;
 
     const selectEl = document.getElementById('recycle-select-sale-number');
     const payEl = document.getElementById('recycle-sale-payment');
     if (!selectEl || !payEl) return;
     const selectVal = selectEl.value;
-    const payment = payEl.value || 'Cash';
-    
+    const payment = ['Cash', 'MFS'].includes(payEl.value) ? payEl.value : 'Cash';
+
     // Prevent sales while viewing historical dates
     const datePicker = document.getElementById('report-date-picker');
     if (datePicker && datePicker.value && formatToGBDate(datePicker.value) !== getStrictDate()) {
@@ -1037,8 +1134,7 @@ export async function confirmRecycleSimSale() {
             showAppAlert("Missing Input", "Please enter the Recycled SIM Number.");
             return;
         }
-        const mobileRegex = /^01[3-9]\d{8}$/;
-        if (!mobileRegex.test(manualNum)) {
+        if (!MOBILE_REGEX.test(manualNum)) {
             markInputError(manualEl);
             showAppAlert("Invalid Number", "The SIM number must be a valid 11-digit mobile number starting with 01.");
             return;
@@ -1047,23 +1143,36 @@ export async function confirmRecycleSimSale() {
     } else {
         const sim = recycleSimsList.find(s => s.id === selectVal);
         if (!sim) return;
+        if (!['arrived', 'scheduled'].includes(sim.status)) {
+            showAppAlert("Already Sold", "This recycle SIM is no longer available for sale. Refresh the tracker and try again.");
+            return;
+        }
         simId = sim.id;
-        finalRecycleNumber = sim.recycledNumber;
+        finalRecycleNumber = String(sim.recycledNumber || '');
+        if (!MOBILE_REGEX.test(finalRecycleNumber)) {
+            showAppAlert("Invalid Number", "The tracked SIM number is not a valid 11-digit mobile number. Fix the tracker entry before selling.");
+            return;
+        }
     }
 
     let customNote = '';
     const statusNoteEl = recycleCheckoutFromStatusUpdate ? document.getElementById('status-update-note') : null;
     if (statusNoteEl && statusNoteEl.value.trim()) {
-        customNote = statusNoteEl.value.trim();
+        customNote = statusNoteEl.value.trim().slice(0, MAX_RECYCLE_NOTE_LENGTH);
     }
 
     const catalogItem = AppState.globalCatalog["sim_recycle"] || { name: 'Recycle SIM', price: 400 };
-    const price = catalogItem.price || 400;
+    const price = roundMoney(num(catalogItem.price, 400));
+    if (!(price > 0) || price > MAX_RECYCLE_SALE_AMOUNT) {
+        showAppAlert("Invalid Price", "The Recycle SIM catalog price is invalid. Ask a manager to fix the catalog price.");
+        return;
+    }
     const note = `Recycle SIM: ${finalRecycleNumber}` + (customNote ? ` (${customNote})` : '');
 
     if (!passStockFirewall(catalogItem.name, 1)) return;
 
     isSavingRecycle = true;
+    const saleParams = { catalogItem, price, payment, note, customNote, simId, finalRecycleNumber };
 
     // Prompt onboarding before saving
     if (typeof window.Amolnama?.promptSimOnboarding === 'function') {
@@ -1073,104 +1182,55 @@ export async function confirmRecycleSimSale() {
                 showFlashMessage("Sale aborted.");
                 return;
             }
-
             try {
-                // 1. Log transaction in cloud with onboarding and recycle metadata
-                addTransactionToCloudWithRecycleDetails('Item', catalogItem.name, price, 1, payment, note, { firstCall, appReg }, simId, finalRecycleNumber);
-
-                // 2. Update status of the tracking SIM to Completed
-                if (simId) {
-                    const sim = recycleSimsList.find(s => s.id === simId);
-                    const timestamp = new Date().toISOString();
-                    const agentName = AppState.userNickname || AppState.userDisplayName || 'Agent';
-
-                    const historyItem = {
-                        status: 'completed',
-                        timestamp: timestamp,
-                        by: agentName,
-                        note: customNote ? `Completed: ${customNote}` : 'Completed via direct Store Checkout sale.'
-                    };
-
-                    const updateData = {
-                        status: 'completed',
-                        previousStatus: sim ? (sim.status || 'arrived') : 'arrived',
-                        completedAt: serverTimestamp(),
-                        completedBy: agentName,
-                        soldBy: agentName,
-                        updatedBy: agentName,
-                        updatedById: AppState.currentUser?.uid || '',
-                        updatedAt: serverTimestamp(),
-                        history: [...((sim && sim.history) || []), historyItem]
-                    };
-
-                    try {
-                        await updateDoc(doc(db, 'recycle_sims', simId), updateData);
-                    } catch (e) {
-                        console.error("Error updating recycle status to completed:", e);
-                    }
-                }
-
-                recycleCheckoutFromStatusUpdate = false;
-                closeModal('modal-select-recycle-sim');
-                showFlashMessage(`Logged Recycle SIM (${finalRecycleNumber}) Sale!`);
+                await executeRecycleSale({ ...saleParams, onboarding: { firstCall, appReg } });
             } finally {
                 isSavingRecycle = false;
             }
         });
     } else {
-        // Fallback
         try {
-            addTransactionToCloudWithRecycleDetails('Item', catalogItem.name, price, 1, payment, note, { firstCall: false, appReg: false }, simId, finalRecycleNumber);
-            if (simId) {
-                const sim = recycleSimsList.find(s => s.id === simId);
-                const timestamp = new Date().toISOString();
-                const agentName = AppState.userNickname || AppState.userDisplayName || 'Agent';
-
-                const historyItem = {
-                    status: 'completed',
-                    timestamp: timestamp,
-                    by: agentName,
-                    note: customNote ? `Completed: ${customNote}` : 'Completed via direct Store Checkout sale.'
-                };
-
-                const updateData = {
-                    status: 'completed',
-                    previousStatus: sim ? (sim.status || 'arrived') : 'arrived',
-                    completedAt: serverTimestamp(),
-                    completedBy: agentName,
-                    soldBy: agentName,
-                    updatedBy: agentName,
-                    updatedById: AppState.currentUser?.uid || '',
-                    updatedAt: serverTimestamp(),
-                    history: [...((sim && sim.history) || []), historyItem]
-                };
-
-                try {
-                    await updateDoc(doc(db, 'recycle_sims', simId), updateData);
-                } catch (e) {
-                    console.error("Error updating recycle status to completed:", e);
-                }
-            }
-            recycleCheckoutFromStatusUpdate = false;
-            closeModal('modal-select-recycle-sim');
-            showFlashMessage(`Logged Recycle SIM (${finalRecycleNumber}) Sale!`);
+            await executeRecycleSale({ ...saleParams, onboarding: { firstCall: false, appReg: false } });
         } finally {
             isSavingRecycle = false;
         }
     }
 }
 
-// Special wrapper to ensure note field is populated with the recycle number
-function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, payment, notesStr, onboarding = null, recycleSimId = null, recycledNumber = '') {
-    if(!AppState.currentUser) return;
-    if (!AppState.currentSessionId) return;
+// Single execution path for both onboarding branches (was duplicated).
+async function executeRecycleSale({ catalogItem, price, payment, note, customNote, simId, finalRecycleNumber, onboarding }) {
+    const result = await addTransactionToCloudWithRecycleDetails(
+        'Item', catalogItem.name, price, 1, payment, note, onboarding, simId, finalRecycleNumber, { customNote }
+    );
+    if (!result?.ok) return; // wrapper already alerted and rolled back
+    recycleCheckoutFromStatusUpdate = false;
+    closeModal('modal-select-recycle-sim');
+    showFlashMessage(result.offline
+        ? "Saved Offline (Pending Sync)"
+        : `Logged Recycle SIM (${finalRecycleNumber}) Sale!`);
+}
 
-    let cashAmt = payment === 'Cash' ? amount : 0;
-    let mfsAmt = payment === 'MFS' ? amount : 0;
+// Recycle SIM sale as ONE Firestore transaction (audit P1-11): the sale
+// transaction document and the SIM status transition commit together or not
+// at all, and the SIM is re-read inside the transaction so the same number
+// cannot be sold twice. Untracked sales skip the SIM read/write.
+// Deterministic doc id tx_${clientTxId} makes retries/offline sync
+// idempotent (P1-6); the numeric id is kept for existing reports.
+async function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, payment, notesStr, onboarding = null, recycleSimId = null, recycledNumber = '', { customNote = '' } = {}) {
+    if (!AppState.currentUser?.uid || !AppState.currentSessionId) {
+        showAppAlert("Desk Closed", "You must be signed in with an open desk before making transactions.");
+        return { ok: false };
+    }
 
-    let catItem = Object.values(AppState.globalCatalog).find(c => c.name === name);
-    let trackAs = catItem ? (catItem.trackAs === '' ? '' : (catItem.trackAs || name)) : name; 
-    let cat = catItem ? catItem.cat : 'unknown';
+    const safeAmount = roundMoney(num(amount));
+    const safeQty = Math.max(1, Math.trunc(num(qty, 1)) || 1);
+    const safePayment = ['Cash', 'MFS'].includes(payment) ? payment : 'Cash';
+    const cashAmt = safePayment === 'Cash' ? safeAmount : 0;
+    const mfsAmt = safePayment === 'MFS' ? safeAmount : 0;
+
+    const catItem = Object.values(AppState.globalCatalog || {}).find(c => c && c.name === name);
+    const trackAs = catItem ? (catItem.trackAs === '' ? '' : (catItem.trackAs || name)) : name;
+    const cat = catItem ? catItem.cat : 'unknown';
 
     const todayStr = getStrictDate();
     let effectiveSessionId = AppState.currentSessionId;
@@ -1179,62 +1239,155 @@ function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, paymen
         ensureFreshTodaySession({ silent: true }).catch(() => {});
     }
 
+    const clientTxId = generateUuid();
+    const docId = `tx_${clientTxId}`;
+    const agentName = AppState.userNickname || AppState.userDisplayName || 'Agent';
     const auditMeta = getImpersonationAuditMeta(AppState);
     const tx = {
-        id: generateTxId(), 
-        receiptNo: generateReceiptNo(), 
-        type: type, 
-        name: name, 
-        trackAs: trackAs, 
-        cat: cat, 
-        amount: amount, 
-        qty: qty,
-        payment: payment, 
-        cashAmt: cashAmt, 
-        mfsAmt: mfsAmt, 
+        id: generateTxId(),
+        clientTxId,
+        docId,
+        receiptNo: generateReceiptNo(),
+        type,
+        name,
+        trackAs,
+        cat,
+        amount: safeAmount,
+        qty: safeQty,
+        payment: safePayment,
+        cashAmt,
+        mfsAmt,
         isDeleted: false,
-        time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
+        time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dhaka' }),
         dateStr: todayStr,
-        deskId: AppState.currentDeskId, 
-        sessionId: effectiveSessionId, 
-        agentId: AppState.currentUser.uid, 
-        agentName: AppState.userNickname || AppState.userDisplayName,
+        deskId: AppState.currentDeskId,
+        sessionId: effectiveSessionId,
+        agentId: AppState.currentUser.uid,
+        agentName,
         notes: notesStr, // Save the recycle number inside the transaction notes!
-        recycleSimId: recycleSimId,
-        recycledNumber: recycledNumber,
+        recycleSimId: recycleSimId || null,
+        recycledNumber,
         isRecycleSale: true,
         ...(auditMeta || {}),
         timestamp: serverTimestamp()
     };
-
     if (onboarding) {
         tx.onboarding = onboarding;
     }
 
-    // Optimistic UI updates
-    AppState.transactions.push({ ...tx, isPending: true });
-    
-    if (typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(AppState.currentDeskId);
-    if (typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
-    if (typeof window.renderAppUI === 'function') window.renderAppUI();
+    // Optimistic UI: pending sale + SIM shown completed so it cannot be
+    // re-sold from this device while the write settles / waits for sync.
+    const optimisticTx = { ...tx, isPending: true };
+    delete optimisticTx.timestamp;
+    AppState.transactions.push(optimisticTx);
+    const localSim = recycleSimId ? recycleSimsList.find(s => s.id === recycleSimId) : null;
+    const previousLocalStatus = localSim?.status;
+    if (localSim) {
+        localSim.status = 'completed';
+        localSim.soldBy = agentName;
+        localSim.completedBy = agentName;
+    }
+    const rerender = () => {
+        if (typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(AppState.currentDeskId);
+        if (typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
+        if (typeof window.renderAppUI === 'function') window.renderAppUI();
+        renderRecycleList();
+        populateStoreRecycleSaleOptions();
+    };
+    rerender();
 
-    addDoc(collection(db, 'transactions'), tx).then(() => {
-        // Success
-    }).catch(e => {
-        console.warn("Offline error queuing transaction", e);
-        // Fallback local storage
-        const localTxIndex = AppState.transactions.findIndex(t => t.id === tx.id);
-        if (localTxIndex > -1) {
-            AppState.transactions[localTxIndex].isPending = false;
-            AppState.transactions[localTxIndex].isOffline = true;
+    const rollbackOptimistic = () => {
+        const idx = AppState.transactions.findIndex(t => t.clientTxId === clientTxId);
+        if (idx > -1) AppState.transactions.splice(idx, 1);
+        if (localSim && previousLocalStatus) localSim.status = previousLocalStatus;
+        rerender();
+    };
+
+    try {
+        await runTransaction(db, async (txn) => {
+            let simRef = null;
+            let previousStatus = null;
+            if (recycleSimId) {
+                simRef = doc(db, 'recycle_sims', recycleSimId);
+                const simSnap = await txn.get(simRef);
+                if (!simSnap.exists()) {
+                    const err = new Error('Recycle SIM entry no longer exists.');
+                    err.code = 'recycle-not-found';
+                    throw err;
+                }
+                previousStatus = simSnap.data().status;
+                if (!['arrived', 'scheduled'].includes(previousStatus)) {
+                    const err = new Error('Recycle SIM already sold or cancelled.');
+                    err.code = 'recycle-not-available';
+                    throw err;
+                }
+            }
+            txn.set(doc(db, 'transactions', docId), tx);
+            if (simRef) {
+                txn.update(simRef, {
+                    status: 'completed',
+                    previousStatus,
+                    completedAt: serverTimestamp(),
+                    completedBy: agentName,
+                    soldBy: agentName,
+                    updatedBy: agentName,
+                    updatedById: AppState.currentUser.uid,
+                    updatedAt: serverTimestamp(),
+                    history: arrayUnion({
+                        historyId: generateUuid(),
+                        status: 'completed',
+                        timestamp: new Date().toISOString(),
+                        by: agentName,
+                        note: customNote ? `Completed: ${customNote}` : 'Completed via direct Store Checkout sale.',
+                        clientTxId
+                    }),
+                    ...(auditMeta || {})
+                });
+            }
+        });
+        const localTx = AppState.transactions.find(t => t.clientTxId === clientTxId);
+        if (localTx) localTx.isPending = false;
+        rerender();
+        return { ok: true, offline: false, clientTxId, docId };
+    } catch (e) {
+        if (isOfflineFirestoreError(e)) {
+            // Queue exactly ONE entry; the transactions sync path replays it
+            // as the same deterministic doc + SIM transition (P1-6/P1-11).
+            const safeTx = { ...tx };
+            delete safeTx.timestamp;
+            const parsedOffline = safeStorageGetJson('amolnama_offline_txs', []);
+            const offlineTxs = Array.isArray(parsedOffline) ? parsedOffline : [];
+            if (!offlineTxs.some(entry => entry?.clientTxId === clientTxId || entry?.tx?.clientTxId === clientTxId)) {
+                offlineTxs.push({
+                    kind: 'recycle_sale',
+                    tx: safeTx,
+                    simId: recycleSimId || null,
+                    queuedByUid: AppState.currentUser.uid,
+                    clientTxId
+                });
+                safeStorageSet('amolnama_offline_txs', offlineTxs);
+            }
+            const localTx = AppState.transactions.find(t => t.clientTxId === clientTxId);
+            if (localTx) {
+                localTx.isPending = false;
+                localTx.isOffline = true;
+            }
+            rerender();
+            return { ok: true, offline: true, clientTxId, docId };
         }
-        const parsedOffline = safeStorageGetJson('amolnama_offline_txs', []);
-        let offlineTxs = Array.isArray(parsedOffline) ? parsedOffline : [];
-        const safeTx = { ...tx };
-        delete safeTx.timestamp;
-        offlineTxs.push(safeTx);
-        safeStorageSet('amolnama_offline_txs', offlineTxs);
-        showFlashMessage("Saved Offline (Pending Sync)");
-    });
+        // Permission errors and status conflicts must never be queued as
+        // "offline" (P3-9): roll the optimistic UI back and tell the user.
+        console.error("Recycle SIM sale failed:", e);
+        rollbackOptimistic();
+        if (e?.code === 'recycle-not-available') {
+            showAppAlert("Already Sold", "This recycle SIM was already sold or cancelled. The sale was not recorded.");
+        } else if (e?.code === 'recycle-not-found') {
+            showAppAlert("Entry Missing", "This recycle SIM entry no longer exists. The sale was not recorded.");
+        } else if (e?.code === 'permission-denied' || e?.code === 'unauthenticated') {
+            showAppAlert("Permission Denied", "You do not have permission to record this sale. It was not saved or queued.");
+        } else {
+            showAppAlert("Sale Failed", "Could not record the recycle SIM sale. It was not saved; please try again.");
+        }
+        return { ok: false, error: e };
+    }
 }
-

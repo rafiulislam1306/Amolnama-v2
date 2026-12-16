@@ -2,7 +2,7 @@ import { collection, query, where, getDocs, onSnapshot, doc, getDoc } from "fire
 import { renderLiveFloorTab, autoHealDeskOrphanedTransactions, ensureFreshTodaySession } from './desk.js';
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
-import { getStrictDate, formatToGBDate, formatLocalISODate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson } from '../utils/helpers.js';
+import { getStrictDate, getBusinessISODate, formatToGBDate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, num, roundMoney, debounce } from '../utils/helpers.js';
 import { isSessionForDate, txBelongsToDeskOnDate, isDesklessTransaction } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal } from '../utils/ui-helpers.js';
 import { getPhysicalItems, getNormalizedTrackAs } from './inventory.js';
@@ -25,8 +25,189 @@ import {
 } from '../utils/read-cache.js';
 
 const userCurrency = 'Tk';
-const fmt = (num) => Number(num || 0).toLocaleString('en-IN');
-const getTsMillis = (ts, fallback = 0) => (ts && typeof ts.toMillis === 'function') ? ts.toMillis() : (ts?.seconds ? ts.seconds * 1000 : fallback);
+// Coerce type-confused stored values (audit P0-3) and cap at paisa precision.
+const fmt = (val) => num(val).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const getTsMillis = (ts, fallback = 0) => {
+    if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
+    if (ts && typeof ts.seconds === 'number') return ts.seconds * 1000;
+    if (ts instanceof Date) return ts.getTime();
+    if (typeof ts === 'number' && Number.isFinite(ts)) return ts;
+    if (typeof ts === 'string' && ts) { const parsed = Date.parse(ts); if (Number.isFinite(parsed)) return parsed; }
+    return fallback;
+};
+
+// --- One opening-session rule (audit P2-11): the earliest openedAt session
+// per desk is the morning opening, on every screen. A session with a missing
+// openedAt (pending server timestamp) never beats a valid morning session;
+// ties / all-missing resolve deterministically by session id.
+export function pickOpeningSession(sessions = [], deskId) {
+    const list = (Array.isArray(sessions) ? sessions : []).filter(sess =>
+        sess && (deskId === undefined || sess.deskId === deskId));
+    if (list.length === 0) return null;
+    return [...list].sort((a, b) => {
+        const ta = getTsMillis(a.openedAt, Infinity);
+        const tb = getTsMillis(b.openedAt, Infinity);
+        if (ta !== tb) return ta - tb;
+        return String(a.id ?? '').localeCompare(String(b.id ?? ''));
+    })[0];
+}
+
+export function pickOpeningSessionsByDesk(sessions = []) {
+    const list = Array.isArray(sessions) ? sessions.filter(Boolean) : [];
+    const deskIds = [...new Set(list.map(sess => sess.deskId))];
+    return deskIds.map(deskId => pickOpeningSession(list, deskId)).filter(Boolean);
+}
+
+function pickLatestSession(sessions = [], deskId) {
+    const list = (Array.isArray(sessions) ? sessions : []).filter(sess =>
+        sess && (deskId === undefined || sess.deskId === deskId));
+    if (list.length === 0) return null;
+    return [...list].sort((a, b) => {
+        const ta = getTsMillis(a.openedAt, -Infinity);
+        const tb = getTsMillis(b.openedAt, -Infinity);
+        if (ta !== tb) return tb - ta;
+        return String(b.id ?? '').localeCompare(String(a.id ?? ''));
+    })[0];
+}
+
+// --- Offline merge dedupe (audit P1-7): an offline-queued tx that already
+// reached Firestore must not be counted twice. Identity keys: clientTxId /
+// docId (same namespace — the client UUID becomes the doc id), plus the
+// (agentId + id + receiptNo) composite for legacy queued entries.
+function txIdentityKeys(tx) {
+    if (!tx || typeof tx !== 'object') return [];
+    const keys = [];
+    if (tx.clientTxId) keys.push(`doc:${tx.clientTxId}`);
+    if (tx.docId) keys.push(`doc:${tx.docId}`);
+    if (tx.agentId && tx.id !== undefined && tx.id !== null && tx.receiptNo) {
+        keys.push(`composite:${tx.agentId}|${tx.id}|${tx.receiptNo}`);
+    }
+    return keys;
+}
+
+export function dedupeOfflineTransactions(snapshotTxs = [], offlineTxs = []) {
+    const seen = new Set();
+    (Array.isArray(snapshotTxs) ? snapshotTxs : []).forEach(tx => {
+        txIdentityKeys(tx).forEach(k => seen.add(k));
+    });
+    const result = [];
+    (Array.isArray(offlineTxs) ? offlineTxs : []).forEach(tx => {
+        const keys = txIdentityKeys(tx);
+        if (keys.some(k => seen.has(k))) return; // already in snapshot (or queued twice)
+        keys.forEach(k => seen.add(k));
+        result.push(tx);
+    });
+    return result;
+}
+
+// --- Trash visibility (audit P2-12): privileged roles see every deleted tx
+// from the snapshot; agents only their own. Offline-queued deleted entries
+// are only ever shown to the user who queued them on this device.
+export const PRIVILEGED_ROLES = ['admin', 'owner', 'manager', 'center_manager'];
+export function isPrivilegedRole(role) { return PRIVILEGED_ROLES.includes(role); }
+
+export function mergeTransactionsForDate(rawList = [], offlineTxs = [], { targetDateStr, uid, role } = {}) {
+    const transactions = [];
+    const trashTransactions = [];
+    const privileged = isPrivilegedRole(role);
+    const snapshot = Array.isArray(rawList) ? rawList : [];
+    snapshot.forEach(item => {
+        const tx = { ...item };
+        if (!tx.isDeleted) transactions.push(tx);
+        else if (privileged || (uid && tx.agentId === uid)) trashTransactions.push(tx);
+    });
+    const queuedForDate = (Array.isArray(offlineTxs) ? offlineTxs : [])
+        .map(entry => (entry && entry.kind === 'recycle_sale' && entry.tx)
+            ? { ...entry.tx, queuedByUid: entry.queuedByUid || entry.tx.queuedByUid, isOffline: true }
+            : entry)
+        .filter(tx => tx && tx.dateStr === targetDateStr);
+    dedupeOfflineTransactions(snapshot, queuedForDate).forEach(tx => {
+        if (!tx.isDeleted) transactions.push(tx);
+        else if (uid && (tx.queuedByUid === uid || tx.agentId === uid)) trashTransactions.push(tx);
+    });
+    return { transactions, trashTransactions };
+}
+
+// Latest EOD snapshot deterministically (audit: docs[0] was arbitrary).
+export function pickLatestEodReport(reports = []) {
+    const list = (Array.isArray(reports) ? reports : []).filter(Boolean)
+        .map(r => (r && typeof r.data === 'function') ? { id: r.id, ...r.data() } : r);
+    if (list.length === 0) return null;
+    return [...list].sort((a, b) => {
+        const ta = getTsMillis(a.submittedAt ?? a.createdAt, -Infinity);
+        const tb = getTsMillis(b.submittedAt ?? b.createdAt, -Infinity);
+        if (ta !== tb) return tb - ta;
+        return String(b.id ?? '').localeCompare(String(a.id ?? ''));
+    })[0];
+}
+
+// --- Last-synced indicator + live-region status (created dynamically; the
+// report card container is re-rendered, so this lives as its sibling).
+let lastSyncedAt = null;
+export function updateLastSyncedDisplay({ offline = false } = {}) {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+    const banner = document.getElementById('offline-banner');
+    if (banner && typeof banner.setAttribute === 'function') {
+        banner.setAttribute?.('role', 'status');
+        banner.setAttribute?.('aria-live', 'polite');
+    }
+    let el = document.getElementById('report-last-synced');
+    if (!el) {
+        const anchor = document.getElementById('report-profile-card-container');
+        if (!anchor || !anchor.parentNode || typeof anchor.parentNode.insertBefore !== 'function') return;
+        el = document.createElement('div');
+        el.id = 'report-last-synced';
+        el.setAttribute('role', 'status');
+        el.setAttribute('aria-live', 'polite');
+        el.style.cssText = 'font-size: 0.72rem; font-weight: 600; color: var(--text-secondary); margin: 0 0 8px 0;';
+        anchor.parentNode.insertBefore(el, anchor);
+    }
+    const timeText = lastSyncedAt
+        ? new Date(lastSyncedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Dhaka' })
+        : null;
+    el.textContent = offline
+        ? (timeText ? `Offline — showing queued data · Last synced ${timeText}` : 'Offline — showing queued data · Not synced yet')
+        : (timeText ? `Last synced ${timeText}` : 'Not synced yet');
+}
+
+function markSyncedNow() {
+    lastSyncedAt = Date.now();
+    updateLastSyncedDisplay();
+}
+
+// --- Ledger search debounce (150ms, focus-preserving). main.js still calls
+// render on every keystroke, so renders triggered while the scope's search
+// input is focused with a changed value are coalesced into one render after
+// typing pauses; the input itself is never rewritten while focused.
+const searchRenderState = {
+    personal: { lastValue: '', bypass: false, rerun: null, debounced: null },
+    desk: { lastValue: '', bypass: false, rerun: null, debounced: null }
+};
+function shouldDeferSearchRender(scope, rerun) {
+    if (typeof document === 'undefined') return false;
+    const state = searchRenderState[scope];
+    const input = document.getElementById(`${scope}-ledger-search`);
+    if (!input) return false;
+    if (document.activeElement !== input) { state.lastValue = input.value; return false; }
+    if (state.bypass) { state.bypass = false; state.lastValue = input.value; return false; }
+    if (input.value === state.lastValue) return false;
+    state.rerun = rerun;
+    if (!state.debounced) {
+        state.debounced = debounce(() => { state.bypass = true; if (state.rerun) state.rerun(); }, 150);
+    }
+    state.debounced();
+    return true;
+}
+
+const debouncedSearchRender = {
+    personal: debounce((onRender) => { if (typeof onRender === 'function') onRender(); }, 150),
+    desk: debounce((onRender) => { if (typeof onRender === 'function') onRender(); }, 150)
+};
+export function setLedgerSearch(scope, value, onRender) {
+    const key = scope === 'desk' ? 'desk' : 'personal';
+    setLedgerFilterField(key, 'search', value || '');
+    debouncedSearchRender[key](onRender);
+}
 
 async function fetchSessionsForDateCached(targetDateStr) {
     const isToday = targetDateStr === getStrictDate();
@@ -53,7 +234,7 @@ function getOnboardingBadge(tx) {
     if (!tx.onboarding) return '';
     
     const fc = tx.onboarding.firstCall ? '✓ FC' : '✕ FC';
-    const isSkitto = (tx.name || '').toLowerCase().includes('skitto');
+    const isSkitto = String(tx.name || '').toLowerCase().includes('skitto');
     const appLabel = isSkitto ? 'Skitto' : 'MyGP';
     const app = tx.onboarding.appReg ? `✓ ${appLabel}` : `✕ ${appLabel}`;
     
@@ -90,6 +271,7 @@ export function toggleCenterCashActions() {
 }
 
 export function toggleCenterCashCategory(catKey) {
+    if (!Object.prototype.hasOwnProperty.call(centerCashCategoriesExpanded, catKey)) return;
     centerCashCategoriesExpanded[catKey] = !centerCashCategoriesExpanded[catKey];
     const drill = document.getElementById(`center-cat-${catKey}-drill`);
     const chevron = document.getElementById(`center-cat-${catKey}-chevron`);
@@ -112,13 +294,13 @@ if (typeof window !== 'undefined') {
 
 function classifyCashAction(tx) {
     if (tx.type !== 'adjustment') return null;
-    const name = (tx.name || '').toLowerCase();
-    const pay = (tx.payment || '').toLowerCase();
+    const name = String(tx.name || '').toLowerCase();
+    const pay = String(tx.payment || '').toLowerCase();
     if (name.includes('handset') || tx.handsetModel) return 'handset_cash';
     if (name.includes('expense') || name.includes('donation') || pay.includes('cash out')) return 'expense';
     if (name.includes('float') || name.includes('receive cash') || pay.includes('float') || pay.includes('cash in')) return 'receive_float';
     if (name.includes('drop') || name.includes('handover') || pay.includes('drop')) return 'drop_manager';
-    return (tx.cashAmt !== undefined && tx.cashAmt >= 0) ? 'receive_float' : 'drop_manager';
+    return (tx.cashAmt !== undefined && num(tx.cashAmt) >= 0) ? 'receive_float' : 'drop_manager';
 }
 
 const ledgerFiltersByScope = {
@@ -151,7 +333,8 @@ export function syncLedgerFilterUI(scope = 'personal') {
     if (hiddenCat) hiddenCat.value = state.category;
 
     const searchInput = document.getElementById(`${key}-ledger-search`);
-    if (searchInput && searchInput.value !== state.search) {
+    // Never rewrite the focused search input (would move the cursor / drop focus).
+    if (searchInput && document.activeElement !== searchInput && searchInput.value !== state.search) {
         searchInput.value = state.search;
     }
     const clearBtn = document.getElementById(`${key}-ledger-search-clear`);
@@ -265,6 +448,8 @@ function populateLedgerAgentSelect(scope, scopeTxs) {
 }
 
 export async function renderPersonalReport() {
+    if (shouldDeferSearchRender('personal', () => renderPersonalReport())) return;
+    updateLastSyncedDisplay();
     let myCash = 0, myMfs = 0;
     let myErsCount = 0, myErsTotal = 0;
     let myItemsSold = {}; 
@@ -289,40 +474,28 @@ export async function renderPersonalReport() {
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         if (targetDateStr === getStrictDate()) {
-            floorOpeningCash += parseFloat(AppState.currentOpeningCash) || 0;
+            floorOpeningCash += num(AppState.currentOpeningCash);
             for (let [item, qty] of Object.entries(AppState.currentOpeningInv || {})) {
                 let normKey = getNormalizedTrackAs(item);
                 if (floorInvStats[normKey]) {
-                    floorInvStats[normKey].open += qty;
-                    floorInvStats[normKey].rem += qty;
+                    floorInvStats[normKey].open += num(qty);
+                    floorInvStats[normKey].rem += num(qty);
                 }
             }
         }
     } else {
         try {
             const sessionsList = await fetchSessionsForDateCached(targetDateStr);
-            
-            let deskFirstSessions = {};
 
-            for (const s of sessionsList) {
-                // Group sessions by desk to find the true morning start
-                // FIX: Use Infinity so pending writes (missing timestamps) don't overwrite valid morning sessions
-                let t = getTsMillis(s.openedAt, Infinity);
-                if (!deskFirstSessions[s.deskId] || t < deskFirstSessions[s.deskId].time) {
-                    deskFirstSessions[s.deskId] = { time: t, data: s };
-                }
-            }
-
-            // Apply the true morning opening balances once per desk
-            Object.values(deskFirstSessions).forEach(firstSess => {
-                let s = firstSess.data;
-                floorOpeningCash += parseFloat(s.openingBalances?.cash) || 0;
+            // One opening rule (P2-11): earliest session per desk, same as desk dashboard.
+            pickOpeningSessionsByDesk(sessionsList).forEach(s => {
+                floorOpeningCash += num(s.openingBalances?.cash);
                 let inv = s.openingBalances?.inventory || {};
                 for (let [item, qty] of Object.entries(inv)) {
                     let normKey = getNormalizedTrackAs(item);
                     if (floorInvStats[normKey]) {
-                        floorInvStats[normKey].open += qty;
-                        floorInvStats[normKey].rem += qty;
+                        floorInvStats[normKey].open += num(qty);
+                        floorInvStats[normKey].rem += num(qty);
                     }
                 }
             });
@@ -335,8 +508,8 @@ export async function renderPersonalReport() {
     [...AppState.transactions].reverse().forEach(tx => {
         if (tx.isDeleted) return;
 
-        let safeCashAmt = tx.cashAmt !== undefined ? tx.cashAmt : (tx.payment === 'Cash' ? tx.amount : 0);
-        let safeMfsAmt = tx.mfsAmt !== undefined ? tx.mfsAmt : (tx.payment === 'MFS' ? tx.amount : 0);
+        let safeCashAmt = tx.cashAmt !== undefined ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+        let safeMfsAmt = tx.mfsAmt !== undefined ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
         
         if (tx.type === 'adjustment') {
             floorManagerDrops += safeCashAmt;
@@ -350,22 +523,22 @@ export async function renderPersonalReport() {
             myMfs += safeMfsAmt;
             
             if (tx.name === 'ERS Flexiload') {
-                myErsCount += Math.abs(tx.qty);
-                myErsTotal += tx.amount;
+                myErsCount += Math.abs(num(tx.qty));
+                myErsTotal += num(tx.amount);
             } else if (tx.name !== 'Physical Cash') {
-                myItemsSold[tx.name] = (myItemsSold[tx.name] || 0) + Math.abs(tx.qty); 
+                myItemsSold[tx.name] = (myItemsSold[tx.name] || 0) + Math.abs(num(tx.qty)); 
             }
         }
 
         let normTrackAs = getNormalizedTrackAs(tx.trackAs);
         if (normTrackAs && AppState.globalInventoryGroups.includes(normTrackAs) && floorInvStats[normTrackAs] && tx.name !== 'Physical Cash' && tx.name !== 'ERS Flexiload') {
             let trackAs = normTrackAs;
-            let q = Math.abs(parseInt(tx.qty, 10) || 0);
+            let q = Math.abs(Math.trunc(num(tx.qty)));
             
             if (tx.type === 'transfer_in') { floorInvStats[trackAs].inOut += q; floorInvStats[trackAs].rem += q; }
             else if (tx.type === 'transfer_out') { floorInvStats[trackAs].inOut -= q; floorInvStats[trackAs].rem -= q; }
             else if (tx.type === 'adjustment') {
-                const signedAdj = parseInt(tx.qty, 10) || 0;
+                const signedAdj = Math.trunc(num(tx.qty));
                 floorInvStats[trackAs].inOut += signedAdj;
                 floorInvStats[trackAs].rem += signedAdj;
             }
@@ -393,8 +566,8 @@ export async function renderPersonalReport() {
     const personalIsFiltered = isLedgerFiltered(personalFilterState);
 
     filteredPersonalTxs.forEach(tx => {
-        let safeCashAmt = tx.cashAmt !== undefined ? tx.cashAmt : (tx.payment === 'Cash' ? tx.amount : 0);
-        let safeMfsAmt = tx.mfsAmt !== undefined ? tx.mfsAmt : (tx.payment === 'MFS' ? tx.amount : 0);
+        let safeCashAmt = tx.cashAmt !== undefined ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+        let safeMfsAmt = tx.mfsAmt !== undefined ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
         let payLabel = tx.payment === 'Split' ? `Split (C:${safeCashAmt}/M:${safeMfsAmt})` : tx.payment;
         let badges = '';
         
@@ -421,10 +594,10 @@ export async function renderPersonalReport() {
                 </div>
             `;
 
-        let isOutflow = (tx.type === 'adjustment' && (tx.cashAmt !== undefined ? tx.cashAmt < 0 : true)) || tx.type === 'transfer_out';
+        let isOutflow = (tx.type === 'adjustment' && (tx.cashAmt !== undefined ? num(tx.cashAmt) < 0 : true)) || tx.type === 'transfer_out';
         let dotColor = '#10b981'; // Default Green (ERS)
         if (tx.type === 'adjustment') {
-            dotColor = (tx.cashAmt !== undefined ? tx.cashAmt < 0 : true) ? '#ef4444' : '#10b981'; // Red for Outflow, Green for Inflow
+            dotColor = (tx.cashAmt !== undefined ? num(tx.cashAmt) < 0 : true) ? '#ef4444' : '#10b981'; // Red for Outflow, Green for Inflow
         } else if (tx.type === 'transfer_out' || tx.type === 'transfer_in') {
             dotColor = '#8b5cf6'; // Purple
         } else if (tx.name !== 'ERS Flexiload') {
@@ -438,7 +611,7 @@ export async function renderPersonalReport() {
             <div class="history-item" role="button" tabindex="0" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();this.click();}" style="display: flex; flex-direction: column; padding: 16px; background: var(--surface-strong); border: 1px solid var(--border-color); border-radius: 18px; box-shadow: var(--shadow-soft); margin-bottom: 12px; cursor: pointer; transition: transform 0.4s var(--spring-physics), background-color 0.2s ease;" onpointerdown="this.style.transform='scale(0.975)'" onpointerup="this.style.transform='scale(1)'" onpointerleave="this.style.transform='scale(1)'" onclick="const actions = this.querySelector('.tx-actions'); const chv = this.querySelector('.tx-chevron svg'); if(actions) { const isExp = actions.style.display !== 'none'; actions.style.display = isExp ? 'none' : 'flex'; if(chv) chv.style.transform = isExp ? 'rotate(0deg)' : 'rotate(180deg)'; }">
                 <div style="display: flex; width: 100%; align-items: center; gap: 14px;">
                     <div style="width: 44px; height: 44px; border-radius: 12px; background: ${dotColor}0c; color: ${dotColor}; display: flex; align-items: center; justify-content: center; flex-shrink: 0; border: 1px solid ${dotColor}18; box-shadow: 0 2px 6px ${dotColor}08;">
-                        <span style="font-size: 0.95rem; font-weight: 900;">${tx.qty}x</span>
+                        <span style="font-size: 0.95rem; font-weight: 900;">${fmt(tx.qty)}x</span>
                     </div>
                     <div style="flex: 1; min-width: 0;">
                         <div style="font-size: 1rem; color: var(--text-primary); font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; margin-bottom: 2px;">
@@ -461,7 +634,7 @@ export async function renderPersonalReport() {
                             </div>
                             <div style="display: flex; align-items: center; gap: 4px; color: var(--text-primary); font-weight: 700; flex-shrink: 0;">
                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="opacity: 0.7;"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                                <span style="margin-top: 1px;">${escapeHtml((tx.agentName || 'Unknown').split(' ')[0])}</span>
+                                <span style="margin-top: 1px;">${escapeHtml(String(tx.agentName || 'Unknown').split(' ')[0])}</span>
                             </div>
                             ${getOnboardingBadge(tx)}
                             ${badges}
@@ -469,7 +642,7 @@ export async function renderPersonalReport() {
                     </div>
                     <div style="display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 4px; flex-shrink: 0;">
                         <div class="tabular-nums" style="font-size: 1.25rem; font-weight: 900; color: ${amtColor}; text-align: right; font-family: monospace; display: flex; align-items: baseline; gap: 2px;">
-                            <span>${amtPrefix}${Math.abs(tx.amount || 0)}</span>
+                            <span>${amtPrefix}${fmt(Math.abs(num(tx.amount)))}</span>
                             <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary); font-family: inherit;">Tk</span>
                         </div>
                         <div class="tx-chevron" style="color: var(--text-secondary); opacity: 0.6; display: flex; align-items: center; justify-content: center;">
@@ -482,7 +655,7 @@ export async function renderPersonalReport() {
         `;
     });
 
-    let expectedCenterCash = floorOpeningCash + myCash + floorManagerDrops;
+    let expectedCenterCash = roundMoney(floorOpeningCash + myCash + floorManagerDrops);
     
     const catConfigs = [
         { key: 'drop_manager', title: 'Cash Drop to Manager' },
@@ -513,8 +686,8 @@ export async function renderPersonalReport() {
             `;
         } else {
             drillHTML = txList.map(tx => {
-                let safeCash = tx.cashAmt !== undefined ? tx.cashAmt : (tx.payment === 'Cash' ? tx.amount : 0);
-                let safeMfs = tx.mfsAmt !== undefined ? tx.mfsAmt : (tx.payment === 'MFS' ? tx.amount : 0);
+                let safeCash = tx.cashAmt !== undefined ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+                let safeMfs = tx.mfsAmt !== undefined ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
                 let signedCashText = safeCash >= 0 ? `+${fmt(safeCash)} Tk` : `-${fmt(Math.abs(safeCash))} Tk`;
                 let signedCashColor = safeCash >= 0 ? 'var(--success-text)' : 'var(--danger-text)';
 
@@ -597,7 +770,7 @@ export async function renderPersonalReport() {
                         <div style="width: 42px; height: 42px; border-radius: 12px; background: rgba(99, 102, 241, 0.08); color: #6366f1; display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-shadow: 0 4px 12px rgba(99, 102, 241, 0.08);">
                             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
                         </div>
-                        <h3 style="margin: 0; font-size: 1.25rem; font-weight: 900; color: var(--text-primary); letter-spacing: -0.2px;">Center Report</h3>
+                        <div><h3 style="margin: 0; font-size: 1.25rem; font-weight: 900; color: var(--text-primary); letter-spacing: -0.2px;">Center / Floor Report</h3><div style="font-size: 0.72rem; font-weight: 600; color: var(--text-secondary);">All agents &amp; desks combined</div></div>
                     </div>
                     <button type="button" onclick="downloadReportAsPDF('tab-report', 'Center_Report')" style="background: rgba(var(--accent-rgb, 51, 144, 236), 0.08); border: 1px solid rgba(var(--accent-rgb, 51, 144, 236), 0.25); border-radius: 12px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; color: var(--accent-color); cursor: pointer; transition: all 0.2s ease;" title="Download PDF" aria-label="Download PDF">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
@@ -615,7 +788,7 @@ export async function renderPersonalReport() {
                     <!-- Cash Sales -->
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <span style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.3px;">Cash Sales</span>
-                        <span class="tabular-nums" style="font-size: 1.4rem; font-weight: 800; color: var(--success-text, #15803d);">+${fmt(myCash)} <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">Tk</span></span>
+                        <span class="tabular-nums" style="font-size: 1.4rem; font-weight: 800; color: var(--success-text, #15803d);">${myCash >= 0 ? '+' : ''}${fmt(myCash)} <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">Tk</span></span>
                     </div>
                     
                     <!-- +/- Cash Actions (Interactive Accordion) -->
@@ -646,19 +819,21 @@ export async function renderPersonalReport() {
         `;
     }
 
-    if(document.getElementById('report-total-all')) document.getElementById('report-total-all').innerText = (myCash + myMfs) + ' ' + userCurrency;
-    if(document.getElementById('tot-cash-sales')) {
-        document.getElementById('tot-cash-sales').innerText = fmt(myCash) + ' ' + userCurrency;
-        document.getElementById('tot-cash-sales').style.color = 'var(--info-text)';
-    }
-    if(document.getElementById('tot-mfs')) {
-        document.getElementById('tot-mfs').innerText = fmt(myMfs) + ' ' + userCurrency;
-        document.getElementById('tot-mfs').style.color = 'var(--success-text)';
-    }
-    if(document.getElementById('tot-ers')) {
-        document.getElementById('tot-ers').innerText = fmt(myErsTotal) + ' ' + userCurrency;
-        document.getElementById('tot-ers').style.color = 'var(--warning-text)';
-    }
+    // This screen aggregates every agent/desk — label the index heading honestly.
+    document.querySelectorAll('#tab-report h3').forEach(h => {
+        if (h.textContent.trim() === 'Sales Dashboard') h.textContent = 'Center Sales Dashboard (All Agents)';
+    });
+    const setLiveTotal = (id, value, color) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.setAttribute('aria-live', 'polite');
+        el.innerText = fmt(value) + ' ' + userCurrency;
+        if (color) el.style.color = color;
+    };
+    setLiveTotal('report-total-all', roundMoney(myCash + myMfs));
+    setLiveTotal('tot-cash-sales', myCash, 'var(--info-text)');
+    setLiveTotal('tot-mfs', myMfs, 'var(--success-text)');
+    setLiveTotal('tot-ers', myErsTotal, 'var(--warning-text)');
 
 
 
@@ -676,7 +851,7 @@ export async function renderPersonalReport() {
         invHTML += `
             <div style="display: flex; justify-content: space-between; align-items: center; padding: 14px 4px; border-bottom: 1px solid var(--border-color);">
                 <span style="font-weight: 600; color: var(--text-primary); font-size: 1rem; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 12px;">${escapeHtml(name)}</span>
-                <span class="tabular-nums" style="font-weight: 800; color: var(--text-secondary); font-size: 1.1rem; flex-shrink: 0;">${qty}x</span>
+                <span class="tabular-nums" style="font-weight: 800; color: var(--text-secondary); font-size: 1.1rem; flex-shrink: 0;">${fmt(qty)}x</span>
             </div>
         `;
     }
@@ -709,16 +884,16 @@ export async function renderPersonalReport() {
         for (const [item, d] of sortedFloorInv) {
             hasLiveStock = true;
             
-            let inOutColor = d.inOut > 0 ? 'var(--success-text)' : (d.inOut < 0 ? 'var(--danger-text)' : 'var(--text-secondary)');
-            let inOutStr = d.inOut > 0 ? `+${d.inOut}` : (d.inOut < 0 ? `${d.inOut}` : `0`);
+            let inOutColor = num(d.inOut) > 0 ? 'var(--success-text)' : (num(d.inOut) < 0 ? 'var(--danger-text)' : 'var(--text-secondary)');
+            let inOutStr = num(d.inOut) > 0 ? `+${fmt(d.inOut)}` : (num(d.inOut) < 0 ? `${fmt(d.inOut)}` : `0`);
 
             liveStockHTML += `
                 <div class="tabular-nums" style="display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.2fr); gap: 4px; align-items: center; padding: 12px 4px; border-bottom: 1px dashed var(--border-color); font-size: 0.85rem;">
                     <div style="min-width: 0; font-weight: 700; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 4px; cursor: pointer;" onclick="showTooltip(this, '${escapeJsSingleQuote(item)}')">${escapeHtml(item)}</div>
-                    <div style="text-align: center; color: var(--text-secondary); font-weight: 600;">${d.open}</div>
+                    <div style="text-align: center; color: var(--text-secondary); font-weight: 600;">${fmt(d.open)}</div>
                     <div style="text-align: center; color: ${inOutColor}; font-weight: 700;">${inOutStr}</div>
-                    <div style="text-align: center; color: var(--warning-text); font-weight: 700;">${d.sold}</div>
-                    <div style="text-align: center; color: var(--info-text); font-weight: 800; font-size: 1rem;">${d.rem}</div>
+                    <div style="text-align: center; color: var(--warning-text); font-weight: 700;">${fmt(d.sold)}</div>
+                    <div style="text-align: center; color: var(--info-text); font-weight: 800; font-size: 1rem;">${fmt(d.rem)}</div>
                 </div>
             `;
         }
@@ -733,7 +908,7 @@ export async function renderPersonalReport() {
         ? `Showing ${personalShownCount} transaction${personalShownCount === 1 ? '' : 's'} &middot; ${fmt(personalFilteredVolume)} Tk`
         : `Showing ${personalShownCount} of ${personalTotalCount} &middot; ${fmt(personalFilteredVolume)} Tk`;
     const personalCountBar = historyHTML
-        ? `<div class="ledger-count-bar"><span>${personalCountLabel}</span>${personalIsFiltered ? '<button type="button" class="ledger-reset-link" onclick="resetPersonalFilter()">Reset Filters</button>' : ''}</div>`
+        ? `<div class="ledger-count-bar" role="status" aria-live="polite"><span>${personalCountLabel}</span>${personalIsFiltered ? '<button type="button" class="ledger-reset-link" onclick="resetPersonalFilter()">Reset Filters</button>' : ''}</div>`
         : '';
 
     const personalEmptyHTML = `
@@ -760,7 +935,7 @@ export function buildLifecycleText(txList, openingInv) {
     getPhysicalItems().forEach(item => {
         let openQty = 0;
         Object.entries(openingInv).forEach(([k, v]) => {
-            if (getNormalizedTrackAs(k) === item) openQty += v;
+            if (getNormalizedTrackAs(k) === item) openQty += num(v);
         });
         if (openQty > 0) {
             stats[item] = { open: openQty, in: 0, out: 0, sold: 0, rem: openQty, rev: 0 };
@@ -775,17 +950,17 @@ export function buildLifecycleText(txList, openingInv) {
 
         if (!stats[trackAs]) stats[trackAs] = { open: 0, in: 0, out: 0, sold: 0, rem: 0, rev: 0 };
         hasItems = true;
-        let q = Math.abs(parseInt(tx.qty, 10) || 0);
+        let q = Math.abs(Math.trunc(num(tx.qty)));
         
         if (tx.type === 'transfer_in') { stats[trackAs].in += q; stats[trackAs].rem += q; }
         else if (tx.type === 'transfer_out') { stats[trackAs].out += q; stats[trackAs].rem -= q; }
         else if (tx.type === 'adjustment') {
-            const signedAdj = parseInt(tx.qty, 10) || 0;
+            const signedAdj = Math.trunc(num(tx.qty));
             if (signedAdj >= 0) stats[trackAs].in += signedAdj;
             else stats[trackAs].out += Math.abs(signedAdj);
             stats[trackAs].rem += signedAdj;
         }
-        else { stats[trackAs].sold += q; stats[trackAs].rem -= q; stats[trackAs].rev += (tx.amount || 0); }
+        else { stats[trackAs].sold += q; stats[trackAs].rem -= q; stats[trackAs].rev += num(tx.amount); }
     });
 
     if (!hasItems) return "   No physical items tracked.\n";
@@ -824,11 +999,18 @@ export function downloadReportAsPDF(mode, prefix) {
 }
 
 async function executeDownloadReportAsPDF(mode, prefix) {
-    if (!window.html2pdf) {
-        showAppAlert("Error", "PDF library not loaded.");
+    // Lazy-load the bundled PDF lib on demand (audit P1-20) — no CDN global.
+    let html2pdf;
+    try {
+        const mod = await import('html2pdf.js');
+        html2pdf = mod.default || mod;
+        if (typeof html2pdf !== 'function') throw new Error('html2pdf export missing');
+    } catch (e) {
+        console.error('PDF library failed to load', e);
+        showAppAlert("Error", "PDF library could not be loaded. Check your connection and try again.");
         return;
     }
-    
+
     // Inject dynamic glass overlay loader spinner
     const loader = document.createElement('div');
     loader.id = 'pdf-generation-loader';
@@ -862,12 +1044,12 @@ async function executeDownloadReportAsPDF(mode, prefix) {
 
     try {
         // 1. Gather Context Data
-        let dateStr = formatToGBDate(document.getElementById('report-date-picker').value || getStrictDate());
+        let dateStr = formatToGBDate(document.getElementById('report-date-picker')?.value || getBusinessISODate());
         let rawTime = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
         let fileTimeStr = rawTime.replace(/ /g, '').replace(/:/g, '-'); 
         
         let deskName = "Center Ledger";
-        let agents = AppState.userNickname || AppState.userDisplayName;
+        let agents = String(AppState.userNickname || AppState.userDisplayName || '');
 
         let opening = "0", cashSales = "0", mgrDrops = "0", expected = "0";
         let mfsTotal = "0", ersTotal = "0";
@@ -897,7 +1079,7 @@ async function executeDownloadReportAsPDF(mode, prefix) {
             ersTotal = document.getElementById('tot-ers')?.innerText?.replace(' Tk', '') || "0";
         }
 
-        let safeDeskName = deskName.replace(/'/g, '').replace(/ /g, '_');
+        let safeDeskName = deskName.replace(/[^a-zA-Z0-9_-]+/g, '_');
         let safeDateStr = dateStr.replace(/\//g, '-');
         let finalFileName = `${safeDeskName}_Ledger_${safeDateStr}_${fileTimeStr}.pdf`;
 
@@ -969,19 +1151,19 @@ async function executeDownloadReportAsPDF(mode, prefix) {
                         <div style="padding: 16px; font-size: 14px;">
                             <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
                                 <span style="color: #64748b;">Opening Cash:</span>
-                                <strong>${opening} Tk</strong>
+                                <strong>${escapeHtml(opening)} Tk</strong>
                             </div>
                             <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
                                 <span style="color: #64748b;">(+) Cash Sales:</span>
-                                <strong style="color: #10b981;">${cashSales} Tk</strong>
+                                <strong style="color: #10b981;">${escapeHtml(cashSales)} Tk</strong>
                             </div>
                             <div style="display: flex; justify-content: space-between; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px dashed #cbd5e1;">
                                 <span style="color: #64748b;">(+/-) Manager Actions:</span>
-                                <strong style="color: ${mgrDrops.includes('-') ? '#ef4444' : '#0f172a'};">${mgrDrops} Tk</strong>
+                                <strong style="color: ${String(mgrDrops).includes('-') ? '#ef4444' : '#0f172a'};">${escapeHtml(mgrDrops)} Tk</strong>
                             </div>
                             <div style="display: flex; justify-content: space-between; font-size: 16px;">
                                 <span style="font-weight: bold; color: #0f172a;">Expected Drawer:</span>
-                                <strong style="color: #0ea5e9;">${expected} Tk</strong>
+                                <strong style="color: #0ea5e9;">${escapeHtml(expected)} Tk</strong>
                             </div>
                         </div>
                     </div>
@@ -989,11 +1171,11 @@ async function executeDownloadReportAsPDF(mode, prefix) {
                     <div style="display: flex; gap: 12px;">
                         <div style="flex: 1; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 4px;">
                             <span style="color: #64748b; font-size: 12px; font-weight: bold; text-transform: uppercase;">Total MFS</span>
-                            <strong style="font-size: 18px; color: #8b5cf6;">${mfsTotal} Tk</strong>
+                            <strong style="font-size: 18px; color: #8b5cf6;">${escapeHtml(mfsTotal)} Tk</strong>
                         </div>
                         <div style="flex: 1; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 4px;">
                             <span style="color: #64748b; font-size: 12px; font-weight: bold; text-transform: uppercase;">ERS Sent</span>
-                            <strong style="font-size: 18px; color: #f59e0b;">${ersTotal} Tk</strong>
+                            <strong style="font-size: 18px; color: #f59e0b;">${escapeHtml(ersTotal)} Tk</strong>
                         </div>
                     </div>
                 </div>
@@ -1085,11 +1267,13 @@ async function executeDownloadReportAsPDF(mode, prefix) {
 }
 
 export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, deskItemsSold) {
-    let { opening, sales, adjustments, adjustmentLog, expected } = cashMath;
-    
-    // UX: Format large numbers with commas
-    const fmt = (num) => Number(num || 0).toLocaleString('en-IN');
-          
+    let { opening, sales, adjustments, adjustmentLog, expected } = cashMath || {};
+    opening = num(opening); sales = num(sales); adjustments = num(adjustments);
+    expected = num(expected); mfsTotal = num(mfsTotal);
+    adjustmentLog = adjustmentLog || {};
+    ersData = { count: num(ersData?.count), total: num(ersData?.total) };
+    invStats = invStats || {}; deskItemsSold = deskItemsSold || {};
+
     let invRows = '';
     let activeItemCount = 0;
               
@@ -1103,18 +1287,18 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
     });
 
     for (const [item, d] of sortedInvStats) {
-        if (d.open === 0 && d.inOut === 0 && d.sold === 0 && d.rem === 0) continue;
+        if (num(d.open) === 0 && num(d.inOut) === 0 && num(d.sold) === 0 && num(d.rem) === 0) continue;
         activeItemCount++;
                   
-        let inOutColor = d.inOut > 0 ? 'var(--success-text)' : (d.inOut < 0 ? 'var(--danger-text)' : 'var(--text-secondary)');
-        let inOutStr = d.inOut > 0 ? `+${d.inOut}` : (d.inOut < 0 ? `${d.inOut}` : `0`);
+        let inOutColor = num(d.inOut) > 0 ? 'var(--success-text)' : (num(d.inOut) < 0 ? 'var(--danger-text)' : 'var(--text-secondary)');
+        let inOutStr = num(d.inOut) > 0 ? `+${fmt(d.inOut)}` : (num(d.inOut) < 0 ? `${fmt(d.inOut)}` : `0`);
         invRows += `
             <div class="tabular-nums" style="display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.2fr); gap: 4px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border-color); font-size: 0.85rem;">
                 <div style="min-width: 0; font-weight: 700; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 4px; cursor: pointer;" onclick="showTooltip(this, '${escapeJsSingleQuote(item)}')">${escapeHtml(item)}</div>
-                <div style="text-align: center; color: var(--text-secondary); font-weight: 500;">${d.open}</div>
+                <div style="text-align: center; color: var(--text-secondary); font-weight: 500;">${fmt(d.open)}</div>
                 <div style="text-align: center; color: ${inOutColor}; font-weight: 600;">${inOutStr}</div>
-                <div style="text-align: center; color: var(--text-primary); font-weight: 500;">${d.sold}</div>
-                <div style="text-align: center; color: var(--text-primary); font-weight: 700; font-size: 0.95rem;">${d.rem}</div>
+                <div style="text-align: center; color: var(--text-primary); font-weight: 500;">${fmt(d.sold)}</div>
+                <div style="text-align: center; color: var(--text-primary); font-weight: 700; font-size: 0.95rem;">${fmt(d.rem)}</div>
             </div>
         `;
     }
@@ -1137,7 +1321,7 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
         itemsHTML += `
             <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; ${borderStyle}">
                 <span style="font-weight: 500; color: var(--text-primary); font-size: 0.875rem; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 12px;">${escapeHtml(name)}</span>
-                <span style="background: var(--bg-color); color: var(--text-secondary); font-size: 0.8rem; font-weight: 500; padding: 2px 8px; border-radius: 6px; flex-shrink: 0;">${qty}x</span>
+                <span style="background: var(--bg-color); color: var(--text-secondary); font-size: 0.8rem; font-weight: 500; padding: 2px 8px; border-radius: 6px; flex-shrink: 0;">${fmt(qty)}x</span>
             </div>
         `;
     });
@@ -1151,14 +1335,14 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
             adjBreakdownHTML += `
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; padding-left: 12px; font-size: 0.85rem;">
                     <span style="color: var(--text-secondary);">${escapeHtml(name)}</span>
-                    <strong style="color: ${val < 0 ? 'var(--danger-text)' : 'var(--success-text)'}; font-weight: 500;">${val > 0 ? '+' : ''}${fmt(val)} Tk</strong>
+                    <strong style="color: ${num(val) < 0 ? 'var(--danger-text)' : 'var(--success-text)'}; font-weight: 500;">${num(val) > 0 ? '+' : ''}${fmt(val)} Tk</strong>
                 </div>
             `;
         }
     }
 
     // Expected Cash Drawer Gauge Calculation
-    let totalAdded = sales + adjustments;
+    let totalAdded = roundMoney(sales + adjustments);
     let pct = expected > 0 ? Math.min(100, Math.max(0, (totalAdded / Math.max(1, opening)) * 100)) : 0;
     let barColor = totalAdded >= 0 ? '#059669' : '#dc2626';
 
@@ -1172,7 +1356,7 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
             </div>
             <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--hairline);">
                 <span style="font-size: 0.9rem; color: var(--text-secondary); font-weight: 600;">+ Cash Sales</span>
-                <span id="desk-tot-cash-sales" class="tabular-nums" style="font-size: 1rem; color: var(--success-text); font-weight: 800;">+${fmt(sales)} <span style="font-size: 0.75rem; color: var(--text-secondary);">Tk</span></span>
+                <span id="desk-tot-cash-sales" class="tabular-nums" style="font-size: 1rem; color: var(--success-text); font-weight: 800;">${sales >= 0 ? '+' : ''}${fmt(sales)} <span style="font-size: 0.75rem; color: var(--text-secondary);">Tk</span></span>
             </div>
             <div style="padding: 12px 18px; border-bottom: 1px solid var(--hairline);">
                 <div role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;" onclick="const breakdown = this.nextElementSibling; const icon = this.querySelector('svg'); const expand = breakdown.style.display === 'none'; breakdown.style.display = expand ? 'block' : 'none'; icon.style.transform = expand ? 'rotate(180deg)' : 'rotate(0deg)'; this.setAttribute('aria-expanded', expand ? 'true' : 'false');">
@@ -1189,7 +1373,7 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
             <div style="display: flex; flex-direction: column; padding: 14px 18px; background: linear-gradient(135deg, rgba(124, 58, 237, 0.05), rgba(124, 58, 237, 0.12));">
                 <div style="display: flex; justify-content: space-between; align-items: center;">
                     <span style="font-size: 0.75rem; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px;">Expected Cash</span>
-                    <span id="desk-tot-expected-cash" class="tabular-nums" style="font-size: 1.55rem; font-weight: 900; color: var(--accent-color); letter-spacing: -0.5px;">${fmt(expected)} <span style="font-size: 1rem; font-weight: 700;">Tk</span></span>
+                    <span id="desk-tot-expected-cash" aria-live="polite" class="tabular-nums" style="font-size: 1.55rem; font-weight: 900; color: var(--accent-color); letter-spacing: -0.5px;">${fmt(expected)} <span style="font-size: 1rem; font-weight: 700;">Tk</span></span>
                 </div>
                 <div style="width: 100%; height: 6px; background: var(--border-color); border-radius: 99px; overflow: hidden; margin-top: 10px;">
                     <div style="width: ${pct}%; height: 100%; background: ${barColor}; border-radius: 99px; transition: width 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275);"></div>
@@ -1247,6 +1431,7 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
 
 export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId || AppState.currentDeskId) {
     if (!targetDeskId) return;
+    if (shouldDeferSearchRender('desk', () => renderDeskDashboard(targetDeskId))) return;
     let historyHTML = '';
     const deskScopeTxs = [];
          
@@ -1260,7 +1445,7 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
     if (targetDeskId === AppState.currentDeskId && isToday && AppState.currentSessionId) {
         if (isSessionForDate(AppState.currentSessionId, AppState.currentSessionDate, targetDateStr)) {
             activeSessionId = AppState.currentSessionId;
-            deskOpeningCash = AppState.currentOpeningCash;
+            deskOpeningCash = num(AppState.currentOpeningCash);
             activeOpeningInv = AppState.currentOpeningInv;
         } else {
             // Active session in memory is stale from an older day — trigger silent rollover refresh
@@ -1268,26 +1453,26 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
         }
     }
 
-    if (!activeSessionId) {
-        try {
-            const sessionsList = await fetchSessionsForDateCached(targetDateStr);
-            let bestSession = null;
-            sessionsList.forEach(s => {
-                if (s.deskId === targetDeskId) {
-                    if (!bestSession || getTsMillis(s.openedAt) > getTsMillis(bestSession.openedAt)) {
-                        bestSession = s;
-                    }
-                }
-            });
-            if (bestSession) {
-                activeSessionId = bestSession.id;
-                if (bestSession.openingBalances) {
-                    deskOpeningCash = parseFloat(bestSession.openingBalances.cash) || 0;
-                    activeOpeningInv = bestSession.openingBalances.inventory || {};
-                }
-            }
-        } catch(e) { console.error(e); }
-    }
+    // Opening balances always come from the earliest session of the day for
+    // this desk (P2-11, same rule as the center/floor report), even after a
+    // midday re-open. activeSessionId stays the latest/current session so
+    // transaction belonging + orphan healing are unchanged.
+    try {
+        // Offline with a live current session: keep its opening balances
+        // rather than blocking the render on a network fetch.
+        const sessionsList = (activeSessionId && typeof navigator !== 'undefined' && navigator.onLine === false)
+            ? []
+            : await fetchSessionsForDateCached(targetDateStr);
+        if (!activeSessionId) {
+            const latestSession = pickLatestSession(sessionsList, targetDeskId);
+            if (latestSession) activeSessionId = latestSession.id;
+        }
+        const openingSession = pickOpeningSession(sessionsList, targetDeskId);
+        if (openingSession && openingSession.openingBalances) {
+            deskOpeningCash = num(openingSession.openingBalances.cash);
+            activeOpeningInv = openingSession.openingBalances.inventory || {};
+        }
+    } catch(e) { console.error(e); }
 
     // Silently heal any today transactions for this desk stamped with an older/mismatched sessionId
     if (isToday && activeSessionId) {
@@ -1302,7 +1487,7 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
     getPhysicalItems().forEach(item => {
         let o = 0;
         Object.entries(activeOpeningInv).forEach(([k, v]) => {
-            if (getNormalizedTrackAs(k) === item) o += v;
+            if (getNormalizedTrackAs(k) === item) o += num(v);
         });
         invStats[item] = { open: o, inOut: 0, sold: 0, rem: o };
     });
@@ -1316,8 +1501,8 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
         })) return;
         deskScopeTxs.push(tx);
         
-        let safeCashAmt = tx.cashAmt !== undefined ? tx.cashAmt : (tx.payment === 'Cash' ? tx.amount : 0);
-        let safeMfsAmt = tx.mfsAmt !== undefined ? tx.mfsAmt : (tx.payment === 'MFS' ? tx.amount : 0);
+        let safeCashAmt = tx.cashAmt !== undefined ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+        let safeMfsAmt = tx.mfsAmt !== undefined ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
                   
         deskMfs += safeMfsAmt;
         
@@ -1327,21 +1512,21 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
         } else if (tx.type !== 'transfer_out' && tx.type !== 'transfer_in') {
             deskCashSales += safeCashAmt;
             if (tx.name === 'ERS Flexiload') {
-                deskErsCount += Math.abs(tx.qty);
-                deskErsTotal += tx.amount;
+                deskErsCount += Math.abs(num(tx.qty));
+                deskErsTotal += num(tx.amount);
             } else {
-                deskItemsSold[tx.name] = (deskItemsSold[tx.name] || 0) + Math.abs(tx.qty);
+                deskItemsSold[tx.name] = (deskItemsSold[tx.name] || 0) + Math.abs(num(tx.qty));
             }
         }
 
         let normTrackAs = getNormalizedTrackAs(tx.trackAs);
         if (normTrackAs && AppState.globalInventoryGroups.includes(normTrackAs) && invStats[normTrackAs] && tx.name !== 'Physical Cash' && tx.name !== 'ERS Flexiload') {
             let trackAs = normTrackAs;
-            let q = Math.abs(parseInt(tx.qty, 10) || 0);
+            let q = Math.abs(Math.trunc(num(tx.qty)));
             if (tx.type === 'transfer_in') { invStats[trackAs].inOut += q; invStats[trackAs].rem += q; }
             else if (tx.type === 'transfer_out') { invStats[trackAs].inOut -= q; invStats[trackAs].rem -= q; }
             else if (tx.type === 'adjustment') {
-                const signedAdj = parseInt(tx.qty, 10) || 0;
+                const signedAdj = Math.trunc(num(tx.qty));
                 invStats[trackAs].inOut += signedAdj;
                 invStats[trackAs].rem += signedAdj;
             }
@@ -1366,8 +1551,8 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
     const deskIsFiltered = isLedgerFiltered(deskFilterState);
 
     filteredDeskTxs.forEach(tx => {
-        let safeCashAmt = tx.cashAmt !== undefined ? tx.cashAmt : (tx.payment === 'Cash' ? tx.amount : 0);
-        let safeMfsAmt = tx.mfsAmt !== undefined ? tx.mfsAmt : (tx.payment === 'MFS' ? tx.amount : 0);
+        let safeCashAmt = tx.cashAmt !== undefined ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+        let safeMfsAmt = tx.mfsAmt !== undefined ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
         let payLabel = tx.payment === 'Split' ? `Split (C:${safeCashAmt}/M:${safeMfsAmt})` : tx.payment;
         let badges = '';
         if (tx.isPending) badges += '<span style="font-size: 0.7rem; background: var(--warning-bg); color: var(--warning-text); padding: 2px 6px; border-radius: 10px; margin-left: 8px; font-weight: bold;">Pending</span>';
@@ -1395,10 +1580,10 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
             `;
         }
 
-        let isOutflow = (tx.type === 'adjustment' && (tx.cashAmt !== undefined ? tx.cashAmt < 0 : true)) || tx.type === 'transfer_out';
+        let isOutflow = (tx.type === 'adjustment' && (tx.cashAmt !== undefined ? num(tx.cashAmt) < 0 : true)) || tx.type === 'transfer_out';
         let dotColor = '#10b981'; // Default Green (ERS)
         if (tx.type === 'adjustment') {
-            dotColor = (tx.cashAmt !== undefined ? tx.cashAmt < 0 : true) ? '#ef4444' : '#10b981'; // Red for Outflow, Green for Inflow
+            dotColor = (tx.cashAmt !== undefined ? num(tx.cashAmt) < 0 : true) ? '#ef4444' : '#10b981'; // Red for Outflow, Green for Inflow
         } else if (tx.type === 'transfer_out' || tx.type === 'transfer_in') {
             dotColor = '#8b5cf6'; // Purple
         } else if (tx.name !== 'ERS Flexiload') {
@@ -1412,7 +1597,7 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
             <div class="history-item" role="button" tabindex="0" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();this.click();}" style="display: flex; flex-direction: column; padding: 16px; background: var(--surface-strong); border: 1px solid var(--border-color); border-radius: 18px; box-shadow: var(--shadow-soft); margin-bottom: 12px; cursor: pointer; transition: transform 0.4s var(--spring-physics), background-color 0.2s ease;" onpointerdown="this.style.transform='scale(0.975)'" onpointerup="this.style.transform='scale(1)'" onpointerleave="this.style.transform='scale(1)'" onclick="const actions = this.querySelector('.tx-actions'); const chv = this.querySelector('.tx-chevron svg'); if(actions) { const isExp = actions.style.display !== 'none'; actions.style.display = isExp ? 'none' : 'flex'; if(chv) chv.style.transform = isExp ? 'rotate(0deg)' : 'rotate(180deg)'; }">
                 <div style="display: flex; width: 100%; align-items: center; gap: 14px;">
                     <div style="width: 44px; height: 44px; border-radius: 12px; background: ${dotColor}0c; color: ${dotColor}; display: flex; align-items: center; justify-content: center; flex-shrink: 0; border: 1px solid ${dotColor}18; box-shadow: 0 2px 6px ${dotColor}08;">
-                        <span style="font-size: 0.95rem; font-weight: 900;">${tx.qty}x</span>
+                        <span style="font-size: 0.95rem; font-weight: 900;">${fmt(tx.qty)}x</span>
                     </div>
                     <div style="flex: 1; min-width: 0;">
                         <div style="font-size: 1rem; color: var(--text-primary); font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; margin-bottom: 2px;">
@@ -1435,7 +1620,7 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
                             </div>
                             <div style="display: flex; align-items: center; gap: 4px; color: var(--text-primary); font-weight: 700; flex-shrink: 0;">
                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="opacity: 0.7;"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                                <span style="margin-top: 1px;">${escapeHtml((tx.agentName || 'Unknown').split(' ')[0])}</span>
+                                <span style="margin-top: 1px;">${escapeHtml(String(tx.agentName || 'Unknown').split(' ')[0])}</span>
                             </div>
                             ${getOnboardingBadge(tx)}
                             ${badges}
@@ -1443,7 +1628,7 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
                     </div>
                     <div style="display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 4px; flex-shrink: 0;">
                         <div class="tabular-nums" style="font-size: 1.25rem; font-weight: 900; color: ${amtColor}; text-align: right; font-family: monospace; display: flex; align-items: baseline; gap: 2px;">
-                            <span>${amtPrefix}${Math.abs(tx.amount || 0)}</span>
+                            <span>${amtPrefix}${fmt(Math.abs(num(tx.amount)))}</span>
                             <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary); font-family: inherit;">Tk</span>
                         </div>
                         <div class="tx-chevron" style="color: var(--text-secondary); opacity: 0.6; display: flex; align-items: center; justify-content: center;">
@@ -1456,7 +1641,7 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
         `;
     });
 
-    let cashMath = { opening: deskOpeningCash, sales: deskCashSales, adjustments: deskAdjustments, adjustmentLog: deskAdjustmentLog, expected: (deskOpeningCash + deskCashSales + deskAdjustments) };
+    let cashMath = { opening: deskOpeningCash, sales: deskCashSales, adjustments: deskAdjustments, adjustmentLog: deskAdjustmentLog, expected: roundMoney(deskOpeningCash + deskCashSales + deskAdjustments) };
     let ersData = { count: deskErsCount, total: deskErsTotal };
     
     document.getElementById('live-dashboard-wrapper').innerHTML = generateDashboardHTML(cashMath, deskMfs, ersData, invStats, deskItemsSold);
@@ -1465,7 +1650,7 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
         ? `Showing ${deskShownCount} transaction${deskShownCount === 1 ? '' : 's'} &middot; ${fmt(deskFilteredVolume)} Tk`
         : `Showing ${deskShownCount} of ${deskTotalCount} &middot; ${fmt(deskFilteredVolume)} Tk`;
     const deskCountBar = historyHTML
-        ? `<div class="ledger-count-bar"><span>${deskCountLabel}</span>${deskIsFiltered ? '<button type="button" class="ledger-reset-link" onclick="resetDeskFilter()">Reset Filters</button>' : ''}</div>`
+        ? `<div class="ledger-count-bar" role="status" aria-live="polite"><span>${deskCountLabel}</span>${deskIsFiltered ? '<button type="button" class="ledger-reset-link" onclick="resetDeskFilter()">Reset Filters</button>' : ''}</div>`
         : '';
 
     let emptyState = `
@@ -1508,10 +1693,13 @@ export function syncHistoricalDateBanner() {
     const banner = document.getElementById('historical-date-banner');
     const bannerText = document.getElementById('historical-date-text');
     const todayBtn = document.getElementById('report-today-btn');
+    if (picker && !picker.value) picker.value = getBusinessISODate();
     const isHistorical = Boolean(picker && picker.value && isViewingHistoricalDate());
 
     if (banner) {
         banner.style.display = isHistorical ? 'flex' : 'none';
+        banner.setAttribute?.('role', 'status');
+        banner.setAttribute?.('aria-live', 'polite');
     }
     if (bannerText && isHistorical) {
         bannerText.innerText = `Viewing past date (${formatToGBDate(picker.value)}) — Read-only`;
@@ -1525,7 +1713,7 @@ export function returnToToday() {
     if (typeof document === 'undefined') return;
     const picker = document.getElementById('report-date-picker');
     if (picker) {
-        picker.value = formatLocalISODate(new Date());
+        picker.value = getBusinessISODate();
     }
     syncHistoricalDateBanner();
     if (AppState.currentDeskId) {
@@ -1540,15 +1728,15 @@ export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
 
     const datePicker = document.getElementById('report-date-picker');
     if (!datePicker.value) {
-        datePicker.value = formatLocalISODate(new Date());
+        datePicker.value = getBusinessISODate();
     }
     const targetDateStr = formatToGBDate(datePicker.value);
     const isToday = targetDateStr === getStrictDate();
     const dateLabel = isToday ? 'Today' : targetDateStr;
 
     const handleRender = () => {
-        AppState.transactions.sort((a, b) => a.id - b.id);
-        AppState.trashTransactions.sort((a, b) => a.id - b.id);
+        AppState.transactions.sort((a, b) => num(a.id) - num(b.id));
+        AppState.trashTransactions.sort((a, b) => num(a.id) - num(b.id));
 
         const activeDeskTab = document.getElementById('tab-desk').classList.contains('active');
         const activeReportTab = document.getElementById('tab-report').classList.contains('active');
@@ -1564,7 +1752,7 @@ export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
         else AppState.needsRender.floor = true;
 
         const financialLabel = document.getElementById('financial-date-label');
-        if (financialLabel) financialLabel.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg> ${dateLabel}`;
+        if (financialLabel) financialLabel.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg> ${escapeHtml(dateLabel)}`;
         syncHistoricalDateBanner();
     };
 
@@ -1583,36 +1771,21 @@ export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
     if (txListenerUnsubscribe) { txListenerUnsubscribe(); txListenerUnsubscribe = null; }
     activeTxListenerDate = null;
 
-    const applyRawTransactions = (rawList) => {
-        AppState.transactions = [];
-        AppState.trashTransactions = [];
-
-        rawList.forEach(item => {
-            const tx = { ...item };
-            if (!tx.isDeleted) {
-                AppState.transactions.push(tx);
-            } else if (tx.agentId === AppState.currentUser.uid) {
-                AppState.trashTransactions.push(tx);
-            }
-        });
-
-        // --- OFFLINE MODE: MERGE LOCAL TRANSACTIONS ---
+    const applyRawTransactions = (rawList, { synced = true } = {}) => {
+        // --- OFFLINE MODE: MERGE LOCAL TRANSACTIONS (deduped, P1-7) ---
         const parsedOffline = safeStorageGetJson('amolnama_offline_txs', []);
-        let offlineTxs = Array.isArray(parsedOffline) ? parsedOffline : [];
-        if (typeof window.renderOfflineBanner === 'function') window.renderOfflineBanner(offlineTxs.length);
-        
-        if (offlineTxs.length > 0) {
-            offlineTxs.forEach(tx => {
-                if (tx.dateStr === targetDateStr) {
-                    if (!tx.isDeleted) {
-                        AppState.transactions.push(tx);
-                    } else if (tx.agentId === AppState.currentUser.uid) {
-                        AppState.trashTransactions.push(tx);
-                    }
-                }
-            });
+        const offlineTxs = Array.isArray(parsedOffline) ? parsedOffline : [];
+        if (typeof window !== 'undefined' && typeof window.renderOfflineBanner === 'function') {
+            window.renderOfflineBanner(offlineTxs.length);
         }
-        
+        const merged = mergeTransactionsForDate(rawList, offlineTxs, {
+            targetDateStr,
+            uid: AppState.currentUser?.uid,
+            role: AppState.currentUserRole
+        });
+        AppState.transactions = merged.transactions;
+        AppState.trashTransactions = merged.trashTransactions;
+        if (synced) markSyncedNow(); else updateLastSyncedDisplay({ offline: true });
         handleRender();
     };
 
@@ -1621,6 +1794,13 @@ export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
 
         // FREE-PLAN OPTIMIZATION: Read-only past dates use a 1-time cached getDocs instead of a live onSnapshot listener
         if (!shouldUseRealtimeTxListener({ isToday })) {
+            if (forceRefresh) {
+                // A forced refresh must not be served the cached historical
+                // ledger/sessions (P2-10); getOrFetch dedupes concurrent
+                // fetches for the same date via its in-flight map.
+                ReadCache.invalidate(`historical_txs:${targetDateStr}`);
+                ReadCache.invalidate(`sessions_date:${targetDateStr}`);
+            }
             const rawList = await ReadCache.getOrFetch(
                 `historical_txs:${targetDateStr}`,
                 CACHE_TTL.HISTORICAL_TXS_MS,
@@ -1651,26 +1831,9 @@ export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
             },
             (error) => {
                 console.warn("Offline Mode Active: Fetching transactions from local storage", error);
-                
-                // FALLBACK FOR QUOTA EXCEEDED / NO INTERNET
-                AppState.transactions = []; AppState.trashTransactions = [];
-                const parsedOfflineErr = safeStorageGetJson('amolnama_offline_txs', []);
-                let offlineTxs = Array.isArray(parsedOfflineErr) ? parsedOfflineErr : [];
-                if (typeof window.renderOfflineBanner === 'function') window.renderOfflineBanner(offlineTxs.length);
-                
-                if (offlineTxs.length > 0) {
-                    offlineTxs.forEach(tx => {
-                        if (tx.dateStr === targetDateStr) {
-                            if (!tx.isDeleted) {
-                                AppState.transactions.push(tx);
-                            } else if (tx.agentId === AppState.currentUser.uid) {
-                                AppState.trashTransactions.push(tx);
-                            }
-                        }
-                    });
-                }
-                
-                handleRender();
+                // FALLBACK FOR QUOTA EXCEEDED / NO INTERNET: queued txs only,
+                // with the same dedupe + trash-visibility rules.
+                applyRawTransactions([], { synced: false });
             }
         );
     } catch (e) { 
@@ -1695,14 +1858,14 @@ export async function openHistoricalSession(sessionId) {
         }
 
         const session = sessionSnap.data();
-        let agentName = session.openedBy || 'Unknown Agent';
-        let deskName = (session.deskId || '').replace('_', ' ').toUpperCase();
+        let agentName = String(session.openedBy || 'Unknown Agent');
+        let deskName = String(session.deskId || '').replace('_', ' ').toUpperCase();
         
         // FIX: Grab the official name, and override "System" as the agent
         try {
             const deskSnap = await getDoc(doc(db, 'desks', session.deskId));
             if (deskSnap.exists() && deskSnap.data().name) {
-                deskName = deskSnap.data().name;
+                deskName = String(deskSnap.data().name);
             }
         } catch(e) {}
 
@@ -1710,7 +1873,7 @@ export async function openHistoricalSession(sessionId) {
             agentName = deskName.replace("'s Drawer", "");
         }
         
-        let deskOpeningCash = parseFloat(session.openingBalances?.cash) || 0;
+        let deskOpeningCash = num(session.openingBalances?.cash);
         let activeOpeningInv = session.openingBalances?.inventory || {};
         
         let deskCashSales = 0, deskAdjustments = 0, deskMfs = 0, deskErsCount = 0, deskErsTotal = 0;
@@ -1721,7 +1884,7 @@ export async function openHistoricalSession(sessionId) {
         getPhysicalItems().forEach(item => {
             let o = 0;
             Object.entries(activeOpeningInv).forEach(([k, v]) => {
-                if (getNormalizedTrackAs(k) === item) o += v;
+                if (getNormalizedTrackAs(k) === item) o += num(v);
             });
             invStats[item] = { open: o, inOut: 0, sold: 0, rem: o };
         });
@@ -1730,13 +1893,13 @@ export async function openHistoricalSession(sessionId) {
         
         let txList = [];
         txSnap.forEach(docSnap => txList.push({ id: docSnap.id, ...docSnap.data() }));
-        txList.sort((a, b) => b.id - a.id);
+        txList.sort((a, b) => num(b.id) - num(a.id));
 
         let historyHTML = '';
 
         txList.forEach(tx => {
-            let safeCashAmt = tx.cashAmt !== undefined ? tx.cashAmt : (tx.payment === 'Cash' ? tx.amount : 0);
-            let safeMfsAmt = tx.mfsAmt !== undefined ? tx.mfsAmt : (tx.payment === 'MFS' ? tx.amount : 0);
+            let safeCashAmt = tx.cashAmt !== undefined ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+            let safeMfsAmt = tx.mfsAmt !== undefined ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
             
             deskMfs += safeMfsAmt;
             
@@ -1746,21 +1909,21 @@ export async function openHistoricalSession(sessionId) {
             } else if (tx.type !== 'transfer_out' && tx.type !== 'transfer_in') {
                 deskCashSales += safeCashAmt;
                 if (tx.name === 'ERS Flexiload') {
-                    deskErsCount += Math.abs(tx.qty);
-                    deskErsTotal += tx.amount;
+                    deskErsCount += Math.abs(num(tx.qty));
+                    deskErsTotal += num(tx.amount);
                 } else {
-                    deskItemsSold[tx.name] = (deskItemsSold[tx.name] || 0) + Math.abs(tx.qty);
+                    deskItemsSold[tx.name] = (deskItemsSold[tx.name] || 0) + Math.abs(num(tx.qty));
                 }
             }
 
             let normTrackAs = getNormalizedTrackAs(tx.trackAs);
             if (normTrackAs && AppState.globalInventoryGroups.includes(normTrackAs) && invStats[normTrackAs] && tx.name !== 'Physical Cash' && tx.name !== 'ERS Flexiload') {
                 let trackAs = normTrackAs;
-                let q = Math.abs(parseInt(tx.qty, 10) || 0);
+                let q = Math.abs(Math.trunc(num(tx.qty)));
                 if (tx.type === 'transfer_in') { invStats[trackAs].inOut += q; invStats[trackAs].rem += q; }
                 else if (tx.type === 'transfer_out') { invStats[trackAs].inOut -= q; invStats[trackAs].rem -= q; }
                 else if (tx.type === 'adjustment') {
-                    const signedAdj = parseInt(tx.qty, 10) || 0;
+                    const signedAdj = Math.trunc(num(tx.qty));
                     invStats[trackAs].inOut += signedAdj;
                     invStats[trackAs].rem += signedAdj;
                 }
@@ -1770,10 +1933,10 @@ export async function openHistoricalSession(sessionId) {
                 }
             }
 
-            let isOutflow = (tx.type === 'adjustment' && (tx.cashAmt !== undefined ? tx.cashAmt < 0 : true)) || tx.type === 'transfer_out';
+            let isOutflow = (tx.type === 'adjustment' && (tx.cashAmt !== undefined ? num(tx.cashAmt) < 0 : true)) || tx.type === 'transfer_out';
             let dotColor = '#10b981';
             if (tx.type === 'adjustment') {
-                dotColor = (tx.cashAmt !== undefined ? tx.cashAmt < 0 : true) ? '#ef4444' : '#10b981'; // Red for Outflow, Green for Inflow
+                dotColor = (tx.cashAmt !== undefined ? num(tx.cashAmt) < 0 : true) ? '#ef4444' : '#10b981'; // Red for Outflow, Green for Inflow
             } else if (tx.type === 'transfer_out' || tx.type === 'transfer_in') {
                 dotColor = '#8b5cf6'; // Purple
             } else if (tx.name !== 'ERS Flexiload') {
@@ -1798,7 +1961,7 @@ export async function openHistoricalSession(sessionId) {
                     <div style="display: flex; width: 100%; align-items: center; gap: 14px;">
                         <!-- Left: Colour-coded Qty Badge -->
                         <div style="width: 44px; height: 44px; border-radius: 12px; background: ${dotColor}0c; color: ${dotColor}; display: flex; align-items: center; justify-content: center; flex-shrink: 0; border: 1px solid ${dotColor}18; box-shadow: 0 2px 6px ${dotColor}08;">
-                            <span style="font-size: 0.95rem; font-weight: 900;">${tx.qty}x</span>
+                            <span style="font-size: 0.95rem; font-weight: 900;">${fmt(tx.qty)}x</span>
                         </div>
 
                         <!-- Middle: Name + Metadata chips -->
@@ -1831,7 +1994,7 @@ export async function openHistoricalSession(sessionId) {
                                 <!-- Agent Name -->
                                 <div style="display: flex; align-items: center; gap: 4px; color: var(--text-primary); font-weight: 700; flex-shrink: 0;">
                                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="opacity: 0.7;"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                                    <span style="margin-top: 1px;">${escapeHtml((tx.agentName || 'Unknown').split(' ')[0])}</span>
+                                    <span style="margin-top: 1px;">${escapeHtml(String(tx.agentName || 'Unknown').split(' ')[0])}</span>
                                 </div>
                                 
                                 ${getOnboardingBadge(tx)}
@@ -1842,7 +2005,7 @@ export async function openHistoricalSession(sessionId) {
 
                         <!-- Right: Amount -->
                         <div class="tabular-nums" style="font-size: 1.25rem; font-weight: 900; color: ${amtColor}; flex-shrink: 0; text-align: right; font-family: monospace; display: flex; align-items: baseline; gap: 2px;">
-                            <span>${amtPrefix}${Math.abs(tx.amount || 0)}</span>
+                            <span>${amtPrefix}${fmt(Math.abs(num(tx.amount)))}</span>
                             <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary); font-family: inherit;">Tk</span>
                         </div>
                     </div>
@@ -1850,7 +2013,7 @@ export async function openHistoricalSession(sessionId) {
             `;
         });
 
-        let cashMath = { opening: deskOpeningCash, sales: deskCashSales, adjustments: deskAdjustments, adjustmentLog: deskAdjustmentLog, expected: (deskOpeningCash + deskCashSales + deskAdjustments) };
+        let cashMath = { opening: deskOpeningCash, sales: deskCashSales, adjustments: deskAdjustments, adjustmentLog: deskAdjustmentLog, expected: roundMoney(deskOpeningCash + deskCashSales + deskAdjustments) };
         let ersData = { count: deskErsCount, total: deskErsTotal };
 
         let dashboardHTML = generateDashboardHTML(cashMath, deskMfs, ersData, invStats, deskItemsSold);
@@ -1860,18 +2023,21 @@ export async function openHistoricalSession(sessionId) {
         try {
             const eodSnap = await getDocs(query(collection(db, 'eod_reports'), where('sessionId', '==', sessionId)));
             if (!eodSnap.empty) {
-                let eodData = eodSnap.docs[0].data();
-                let varianceColor = eodData.variance < 0 ? 'var(--danger-text)' : (eodData.variance > 0 ? 'var(--success-text)' : 'var(--text-secondary)');
-                let variancePrefix = eodData.variance > 0 ? '+' : '';
+                // Deterministic: latest createdAt wins, never arbitrary docs[0].
+                let eodData = pickLatestEodReport(eodSnap.docs) || {};
+                const variance = num(eodData.variance);
+                let varianceColor = variance < 0 ? 'var(--danger-text)' : (variance > 0 ? 'var(--success-text)' : 'var(--text-secondary)');
+                let variancePrefix = variance > 0 ? '+' : '';
 
                 let invDiffHTML = '';
-                for (const [item, actual] of Object.entries(eodData.actualClosing?.inventory || {})) {
-                    let expected = eodData.expectedClosing?.inventory?.[item] || 0;
+                for (const [item, actualRaw] of Object.entries(eodData.actualClosing?.inventory || {})) {
+                    let actual = num(actualRaw);
+                    let expected = num(eodData.expectedClosing?.inventory?.[item]);
                     let diff = actual - expected;
                     if (diff !== 0) {
                         let dColor = diff < 0 ? 'var(--danger-text)' : 'var(--success-text)';
                         let dPref = diff > 0 ? '+' : '';
-                        invDiffHTML += `<div style="display:flex; justify-content:space-between; gap: 8px; min-width: 0; font-size:0.8rem; padding:4px 0; border-bottom: 1px dashed var(--border-color);"><span style="min-width: 0; overflow-wrap: anywhere;">${escapeHtml(item)}</span> <span style="color: var(--text-secondary); flex-shrink: 0;">Exp: ${expected} | Act: ${actual} <strong style="color:${dColor}; margin-left: 4px;">(${dPref}${diff})</strong></span></div>`;
+                        invDiffHTML += `<div style="display:flex; justify-content:space-between; gap: 8px; min-width: 0; font-size:0.8rem; padding:4px 0; border-bottom: 1px dashed var(--border-color);"><span style="min-width: 0; overflow-wrap: anywhere;">${escapeHtml(item)}</span> <span style="color: var(--text-secondary); flex-shrink: 0;">Exp: ${fmt(expected)} | Act: ${fmt(actual)} <strong style="color:${dColor}; margin-left: 4px;">(${dPref}${fmt(diff)})</strong></span></div>`;
                     }
                 }
 
@@ -1884,20 +2050,20 @@ export async function openHistoricalSession(sessionId) {
                         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px;">
                             <div style="min-width: 0; background: var(--surface-color); padding: 10px; border-radius: 8px; border: 1px solid var(--border-color);">
                                 <div style="font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">System Expected</div>
-                                <div class="tabular-nums" style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); overflow-wrap: anywhere;">${eodData.expectedClosing?.cash ?? 0} Tk</div>
+                                <div class="tabular-nums" style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); overflow-wrap: anywhere;">${fmt(eodData.expectedClosing?.cash)} Tk</div>
                             </div>
                             <div style="min-width: 0; background: var(--surface-color); padding: 10px; border-radius: 8px; border: 1px solid var(--border-color);">
                                 <div style="font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">Actual Counted</div>
-                                <div class="tabular-nums" style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); overflow-wrap: anywhere;">${eodData.actualClosing?.cash ?? 0} Tk</div>
+                                <div class="tabular-nums" style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); overflow-wrap: anywhere;">${fmt(eodData.actualClosing?.cash)} Tk</div>
                             </div>
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background: var(--surface-color); border-radius: 8px; border: 1px solid var(--border-color); margin-bottom: 12px;">
                             <span style="font-weight: 700; font-size: 0.85rem; color: var(--text-secondary); text-transform: uppercase;">Manager Drop</span>
-                            <span class="tabular-nums" style="font-weight: 800; font-size: 1.1rem; color: var(--purple-text);">${eodData.managerDrop || 0} Tk</span>
+                            <span class="tabular-nums" style="font-weight: 800; font-size: 1.1rem; color: var(--purple-text);">${fmt(eodData.managerDrop)} Tk</span>
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background: var(--surface-color); border-radius: 8px; border: 1px solid var(--border-color); margin-bottom: ${invDiffHTML ? '12px' : '0'};">
                             <span style="font-weight: 700; font-size: 0.85rem; color: var(--text-secondary); text-transform: uppercase;">Cash Variance</span>
-                            <span class="tabular-nums" style="font-weight: 800; font-size: 1.1rem; color: ${varianceColor};">${variancePrefix}${eodData.variance} Tk</span>
+                            <span class="tabular-nums" style="font-weight: 800; font-size: 1.1rem; color: ${varianceColor};">${variancePrefix}${fmt(variance)} Tk</span>
                         </div>
                         ${invDiffHTML ? `<div style="background: var(--surface-color); padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-color);"><div style="font-size: 0.75rem; font-weight: 800; color: var(--text-primary); margin-bottom: 8px;">STOCK VARIANCES</div>${invDiffHTML}</div>` : ''}
                     </div>

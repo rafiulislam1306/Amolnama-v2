@@ -3,7 +3,7 @@ import { AppState } from '../core/state.js';
 import { selectItem, instantSaveItem, canSelectMultiQty } from './transactions.js';
 import { priorityItemSortOrder } from '../core/constants.js';
 import { buildAvailableStockMap } from './inventory.js';
-import { escapeHtml } from '../utils/helpers.js';
+import { escapeHtml, num, roundMoney, debounce } from '../utils/helpers.js';
 import { resolveItemLowStockThreshold, getItemStockStatus } from '../utils/stock-alerts.js';
 
 let storeInStockOnly = false;
@@ -15,7 +15,7 @@ export function toggleStoreInStockFilter() {
         btn.classList.toggle('active', storeInStockOnly);
         btn.setAttribute('aria-pressed', storeInStockOnly ? 'true' : 'false');
     }
-    filterStoreCatalog();
+    filterStoreCatalog(null, { immediate: true });
 }
 
 export function resetStoreFilters() {
@@ -32,10 +32,21 @@ export function resetStoreFilters() {
         clearBtn.classList.remove('visible');
         clearBtn.style.display = 'none';
     }
-    filterStoreCatalog();
+    filterStoreCatalog(null, { immediate: true });
 }
 
-export function filterStoreCatalog(overrideCatId = null) {
+const debouncedFilterStoreCatalog = debounce(() => filterStoreCatalog(null, { immediate: true }), 150);
+
+export function filterStoreCatalog(overrideCatId = null, { immediate = false } = {}) {
+    // Debounce per-keystroke search re-renders (P2-17) only while typing in
+    // the search box. Category switches (overrideCatId), toggles, resets
+    // and programmatic/test calls render immediately.
+    const searchEl = document.getElementById('store-search');
+    if (!immediate && !overrideCatId && searchEl
+        && typeof document !== 'undefined' && document.activeElement === searchEl) {
+        debouncedFilterStoreCatalog();
+        return;
+    }
     const text = document.getElementById('store-search')?.value.toLowerCase().trim() || '';
     const pillsContainer = document.getElementById('store-pills-container');
     const noResults = document.getElementById('store-no-results');
@@ -120,7 +131,7 @@ export function clearStoreSearch() {
         searchInput.value = '';
         if (typeof searchInput.focus === 'function') searchInput.focus();
     }
-    filterStoreCatalog();
+    filterStoreCatalog(null, { immediate: true });
 }
 
 export function renderAppUI() {
@@ -144,7 +155,7 @@ export function renderAppUI() {
             if (indexB !== -1) return 1;
             
             // Fallback to Admin-defined drag-and-drop order before alphabetical
-            if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
+            if (a.order !== undefined && b.order !== undefined) return num(a.order) - num(b.order);
             if (a.order !== undefined) return -1;
             if (b.order !== undefined) return 1;
 
@@ -154,8 +165,9 @@ export function renderAppUI() {
             // Only hide the item if it is explicitly set to false. Otherwise, assume it is active.
             if (item.isActive === false) return;
             
-            // Ensure price is never negative
-            let safePrice = Math.max(0, parseFloat(item.price) || 0);
+            // Coerce stored price to a finite, capped, paisa-rounded number
+            // so type-confused catalog data cannot inject markup (P0-3).
+            let safePrice = roundMoney(Math.min(999999, Math.max(0, num(item.price))));
             let containerId = "";
             let iconSVG = "";
             
@@ -202,7 +214,8 @@ export function renderAppUI() {
             let resolvedThreshold = null;
             
             if (item.trackAs && inventoryGroupsSet.has(item.trackAs)) {
-                currentStockCount = availableStockMap.get(item.name);
+                const rawStock = availableStockMap.get(item.name);
+                currentStockCount = rawStock === undefined ? Infinity : num(rawStock);
                 resolvedThreshold = resolveItemLowStockThreshold(item, AppState.globalLowStockThreshold);
                 const status = getItemStockStatus(currentStockCount, resolvedThreshold);
                 stockLevel = status.level;
@@ -210,9 +223,9 @@ export function renderAppUI() {
                 isLowStock = status.isLowStock;
 
                 if (status.level === 'low') {
-                    stockStatusHTML = `<span class="store-stock-note is-low tabular-nums"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> Low stock · ${currentStockCount} left</span>`;
+                    stockStatusHTML = `<span class="store-stock-note is-low tabular-nums"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> Low stock · ${Math.trunc(currentStockCount)} left</span>`;
                 } else if (status.level === 'ok') {
-                    stockStatusHTML = `<span class="store-stock-note is-ok tabular-nums">${currentStockCount} left</span>`;
+                    stockStatusHTML = `<span class="store-stock-note is-ok tabular-nums">${Math.trunc(currentStockCount)} left</span>`;
                 }
             }
 
@@ -226,13 +239,13 @@ export function renderAppUI() {
                 row.setAttribute('data-track-as', item.trackAs || '');
                 row.setAttribute('data-price', String(safePrice));
                 row.setAttribute('data-stock-status', stockLevel);
-                if (resolvedThreshold !== null) {
-                    row.setAttribute('data-low-stock-threshold', String(resolvedThreshold));
+                if (resolvedThreshold !== null && resolvedThreshold !== undefined) {
+                    row.setAttribute('data-low-stock-threshold', String(num(resolvedThreshold)));
                 }
                 const stockAriaSuffix = isOutOfStock
                     ? ', Out of stock'
                     : (isLowStock ? `, Low stock, ${currentStockCount} left` : '');
-                row.setAttribute('aria-label', `${item.display || item.name}${safePrice > 0 ? `, ${safePrice} ${userCurrency}` : ', Free'}${stockAriaSuffix}`);
+                row.setAttribute('aria-label', `${item.display || item.name}${safePrice > 0 ? `, ${Number.isInteger(safePrice) ? safePrice : safePrice.toFixed(2)} ${userCurrency}` : ', Free'}${stockAriaSuffix}`);
             }
             
             let pressTimer;
@@ -303,8 +316,9 @@ export function renderAppUI() {
             });
             row.oncontextmenu = (e) => { e.preventDefault(); return false; };
             
-            let priceDisplay = safePrice > 0 
-                ? `<span class="store-item-price">${safePrice} <span>${userCurrency}</span></span>` 
+            const priceText = Number.isInteger(safePrice) ? String(safePrice) : safePrice.toFixed(2);
+            let priceDisplay = safePrice > 0
+                ? `<span class="store-item-price">${priceText} <span>${userCurrency}</span></span>`
                 : `<span class="store-item-free">FREE</span>`;
             
             const showQtyBtn = !isOutOfStock && canSelectMultiQty(item.name);
@@ -367,7 +381,7 @@ export function renderAppUI() {
             const firstVisiblePill = Array.from(document.querySelectorAll('#store-pills-container .store-pill')).find(p => p.style.display !== 'none');
             if (firstVisiblePill) firstVisiblePill.click();
         } else {
-            filterStoreCatalog();
+            filterStoreCatalog(null, { immediate: true });
         }
     } catch (e) {
         console.error("Critical error in renderAppUI:", e);

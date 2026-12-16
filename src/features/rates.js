@@ -1,9 +1,10 @@
 // src/features/rates.js
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, getDoc, runTransaction, collection, addDoc, serverTimestamp } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, refreshCustomDropdowns, setButtonLoading, markInputError, clearInputError, scrollPillIntoView } from '../utils/ui-helpers.js';
-import { escapeHtml, safeStorageGetJson, safeStorageSet } from '../utils/helpers.js';
+import { escapeHtml, safeStorageGetJson, safeStorageSet, num, roundMoney, debounce, generateUuid } from '../utils/helpers.js';
+import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 
 // Default static fallback packages (64 rows grouped under 15 packages)
 const DEFAULT_RATES_DATABASE = [
@@ -718,6 +719,46 @@ let activeRatesTypeFilter = 'all';
 let hasInitialized = false;
 let isSavingPackage = false;
 
+const RATES_MANAGER_ROLES = ['center_manager', 'admin', 'owner'];
+const MAX_RATE_VALUE = 999999;
+const MAX_PACKAGE_NAME_LENGTH = 80;
+const MAX_CALL_TYPE_LENGTH = 120;
+const MAX_RATE_NOTE_LENGTH = 300;
+const MAX_RATE_TEXT_LENGTH = 40;
+const MAX_FNF_COUNT = 1000;
+
+// Real identity governs privileged rate edits (audit P1-4): an admin
+// impersonating an agent is still the admin; a non-impersonating
+// center_manager uses their own role.
+function getRealRole() {
+    return (AppState.realUser ? AppState.realUserRole : null) || AppState.currentUserRole || 'user';
+}
+
+function canManageRates() {
+    return Boolean(AppState.currentUser?.uid) && RATES_MANAGER_ROLES.includes(getRealRole());
+}
+
+function requireRatesManager() {
+    if (canManageRates()) return true;
+    showAppAlert("Access Denied", "🔒 Only a Center Manager, Admin or System Owner can change call rate packages.");
+    return false;
+}
+
+// Best-effort audit trail; a logging failure must not fail the rate change.
+function writeRatesAuditLog(action, packageName, rateCount) {
+    addDoc(collection(db, 'audit_logs'), {
+        action,
+        packageName,
+        rateCount: num(rateCount),
+        actorUid: AppState.currentUser?.uid || '',
+        byUid: AppState.realUser?.uid || AppState.currentUser?.uid || '',
+        actorName: AppState.userNickname || AppState.userDisplayName || 'Agent',
+        actorRole: getRealRole(),
+        timestamp: serverTimestamp(),
+        ...(getImpersonationAuditMeta(AppState) || {})
+    }).catch(err => console.warn('Rates audit log failed:', err));
+}
+
 // Initialize rates by pulling from Firestore or fallback
 async function loadRatesFromCloud() {
     if (hasInitialized) return;
@@ -729,8 +770,18 @@ async function loadRatesFromCloud() {
             hasInitialized = true;
         } else {
             activeRatesList = JSON.parse(JSON.stringify(DEFAULT_RATES_DATABASE)); // deep clone
-            if (['admin', 'owner'].includes(AppState.currentUserRole)) {
-                await setDoc(doc(db, 'global', 'rates'), { packages: activeRatesList }, { merge: true });
+            if (['admin', 'owner'].includes(getRealRole()) && AppState.currentUser?.uid) {
+                // Create-if-absent inside a transaction so seeding can never
+                // clobber packages another manager just saved (P2-9).
+                const ratesRef = doc(db, 'global', 'rates');
+                await runTransaction(db, async (txn) => {
+                    const snap = await txn.get(ratesRef);
+                    if (!snap.exists() || !Array.isArray(snap.data().packages)) {
+                        txn.set(ratesRef, { packages: activeRatesList }, { merge: true });
+                    } else {
+                        activeRatesList = snap.data().packages;
+                    }
+                });
             }
             safeStorageSet('amolnama_cache_rates', activeRatesList);
             hasInitialized = true;
@@ -754,8 +805,7 @@ export async function openCallRates() {
     // Check/hide gear edit button based on roles
     const manageBtn = document.getElementById('rates-manage-btn');
     if (manageBtn) {
-        const hasAdminAccess = ['admin', 'owner', 'center_manager'].includes(AppState.currentUserRole);
-        manageBtn.style.display = hasAdminAccess ? 'flex' : 'none';
+        manageBtn.style.display = canManageRates() ? 'flex' : 'none';
     }
     
     // Clear search & reset type filter
@@ -774,8 +824,13 @@ export async function openCallRates() {
     
     const operatorSelect = document.getElementById('rates-operator-select');
     if (operatorSelect) {
+        if (!operatorSelect.getAttribute('aria-label')) operatorSelect.setAttribute('aria-label', 'Select operator');
         operatorSelect.value = 'GP';
         refreshCustomDropdowns(operatorSelect);
+    }
+    const ratesSearchInput = document.getElementById('rates-search');
+    if (ratesSearchInput && !ratesSearchInput.getAttribute('aria-label')) {
+        ratesSearchInput.setAttribute('aria-label', 'Search rate packages');
     }
     
     await loadRatesFromCloud();
@@ -786,8 +841,17 @@ export function closeCallRates() {
     closeModal('modal-call-rates');
 }
 
+const debouncedRenderRatesList = debounce(() => renderRatesList(), 150);
+
 export function filterRatesList() {
-    renderRatesList();
+    const searchInput = document.getElementById('rates-search');
+    // Debounce per-keystroke re-renders (P2-17); operator changes and other
+    // programmatic calls (search box not focused) render immediately.
+    if (searchInput && typeof document !== 'undefined' && document.activeElement === searchInput) {
+        debouncedRenderRatesList();
+    } else {
+        renderRatesList();
+    }
 }
 
 export function filterRatesByType(typeKey = 'all', pillEl = null) {
@@ -861,19 +925,21 @@ export function renderRatesList() {
     const totalPackages = new Set(activeRatesList.map(item => item.packageName)).size;
     
     activeRatesList.forEach(item => {
+        if (!item || typeof item !== 'object') return;
+        const packageName = String(item.packageName || 'Unnamed Package');
         const rateKind = classifyRateType(item.callType);
         const matchesType = activeRatesTypeFilter === 'all' || rateKind === activeRatesTypeFilter;
-        const matchesSearch = !query || 
-            (item.packageName && item.packageName.toLowerCase().includes(query)) ||
-            (item.callType && item.callType.toLowerCase().includes(query)) ||
-            (item.note && item.note.toLowerCase().includes(query)) ||
-            (item.pulseSeconds && String(item.pulseSeconds).toLowerCase().includes(query));
-            
+        const matchesSearch = !query ||
+            packageName.toLowerCase().includes(query) ||
+            String(item.callType || '').toLowerCase().includes(query) ||
+            String(item.note || '').toLowerCase().includes(query) ||
+            String(item.pulseSeconds ?? '').toLowerCase().includes(query);
+
         if (matchesType && matchesSearch) {
-            if (!grouped[item.packageName]) {
-                grouped[item.packageName] = [];
+            if (!grouped[packageName]) {
+                grouped[packageName] = [];
             }
-            grouped[item.packageName].push(item);
+            grouped[packageName].push(item);
         }
     });
     
@@ -910,7 +976,8 @@ export function renderRatesList() {
         
         let ratesHtml = '';
         rates.forEach(rate => {
-            const hasFnF = rate.fnfCount > 0 ? ` (FnF: ${rate.fnfCount})` : '';
+            const fnfCount = Math.max(0, Math.trunc(num(rate.fnfCount)));
+            const hasFnF = fnfCount > 0 ? ` (FnF: ${fnfCount})` : '';
             const pulseText = rate.pulseSeconds ? `Pulse: ${rate.pulseSeconds}s` : '';
             const slotText = rate.timeSlot ? `${rate.timeSlot}` : '';
             
@@ -953,8 +1020,8 @@ export function renderRatesList() {
                         ${noteHtml}
                     </div>
                     <div class="rate-price-pill">
-                        <div class="rate-price-main">${parseFloat(rate.tariffWithTax || 0).toFixed(2)} <span style="font-size: 0.72rem; font-weight: 500; opacity: 0.8;">Tk/min</span></div>
-                        <div class="rate-price-base">Base: ${parseFloat(rate.tariffExceptTax || 0).toFixed(2)} Tk</div>
+                        <div class="rate-price-main">${roundMoney(num(rate.tariffWithTax)).toFixed(2)} <span style="font-size: 0.72rem; font-weight: 500; opacity: 0.8;">Tk/min</span></div>
+                        <div class="rate-price-base">Base: ${roundMoney(num(rate.tariffExceptTax)).toFixed(2)} Tk</div>
                     </div>
                 </div>
             `;
@@ -982,13 +1049,17 @@ export function renderRatesList() {
 // --- ADMIN / MANAGER EDITING PANEL LOGIC ---
 
 export function openManageRates() {
+    if (!requireRatesManager()) return;
     closeModal('modal-call-rates');
     const searchInput = document.getElementById('manage-rates-search');
-    if (searchInput) searchInput.value = '';
+    if (searchInput) {
+        searchInput.value = '';
+        if (!searchInput.getAttribute('aria-label')) searchInput.setAttribute('aria-label', 'Filter packages');
+    }
     const clearBtn = document.getElementById('manage-rates-search-clear');
     if (clearBtn) clearBtn.classList.remove('visible');
     openModal('modal-manage-rates');
-    renderManageRatesDashboard();
+    renderManageRatesDashboard({ immediate: true });
 }
 
 export function closeManageRates() {
@@ -1004,11 +1075,21 @@ export function clearManageRatesSearch() {
     }
     const clearBtn = document.getElementById('manage-rates-search-clear');
     if (clearBtn) clearBtn.classList.remove('visible');
-    renderManageRatesDashboard();
+    renderManageRatesDashboard({ immediate: true });
 }
 
+const debouncedRenderManageRates = debounce(() => renderManageRatesDashboard({ immediate: true }), 150);
+
 // Render dynamic list of packages in management screen
-export function renderManageRatesDashboard() {
+export function renderManageRatesDashboard({ immediate = false } = {}) {
+    const manageSearchInput = document.getElementById('manage-rates-search');
+    // Debounce while typing in the filter box (P2-17); explicit callers and
+    // tests (box not focused) render immediately.
+    if (!immediate && manageSearchInput && typeof document !== 'undefined'
+        && document.activeElement === manageSearchInput) {
+        debouncedRenderManageRates();
+        return;
+    }
     const listContainer = document.getElementById('manage-rates-packages-list');
     if (!listContainer) return;
 
@@ -1022,8 +1103,9 @@ export function renderManageRatesDashboard() {
     // Group all active rates by package name to display in admin dashboard
     const uniquePackages = [];
     activeRatesList.forEach(item => {
-        if (!uniquePackages.includes(item.packageName)) {
-            uniquePackages.push(item.packageName);
+        const pkgName = String(item?.packageName || '');
+        if (pkgName && !uniquePackages.includes(pkgName)) {
+            uniquePackages.push(pkgName);
         }
     });
     
@@ -1059,7 +1141,7 @@ export function renderManageRatesDashboard() {
         row.className = 'manage-rate-row';
         row.onclick = () => openPackageForm(pkgName);
         
-        const count = activeRatesList.filter(item => item.packageName === pkgName).length;
+        const count = activeRatesList.filter(item => String(item?.packageName || '') === pkgName).length;
         
         row.innerHTML = `
             <div class="list-item-content">
@@ -1083,11 +1165,11 @@ export function autoCalcRateTax(baseInput) {
     const taxInput = parentRow.querySelector('.edit-rate-tariff-tax');
     if (!taxInput) return;
     
-    const baseValue = parseFloat(baseInput.value);
-    if (!isNaN(baseValue) && baseValue >= 0) {
-        // Government consolidated tax ratio = 38.89% (1.3889)
-        const computedTax = baseValue * 1.3889;
-        taxInput.value = computedTax.toFixed(2);
+    const baseValue = Number(baseInput.value);
+    if (Number.isFinite(baseValue) && baseValue >= 0 && baseValue <= MAX_RATE_VALUE) {
+        // Government consolidated tax ratio = 38.89% (1.3889), rounded to
+        // exact paisa at the write/display boundary (P3-10/P2-6).
+        taxInput.value = roundMoney(baseValue * 1.3889).toFixed(2);
     } else {
         taxInput.value = '';
     }
@@ -1103,13 +1185,15 @@ export function addRateRow(rateData = null) {
     row.className = 'editor-rate-row';
     row.id = rowId;
     
-    const callType = rateData ? (rateData.callType || '') : '';
-    const fnfCount = rateData ? (rateData.fnfCount || 0) : 0;
-    const baseVal = rateData ? (rateData.tariffExceptTax !== undefined ? rateData.tariffExceptTax : '') : '';
-    const taxVal = rateData ? (rateData.tariffWithTax !== undefined ? rateData.tariffWithTax : '') : '';
-    const pulse = rateData ? (rateData.pulseSeconds !== undefined ? rateData.pulseSeconds : '10') : '10';
-    const slot = rateData ? (rateData.timeSlot || '24 Hrs') : '24 Hrs';
-    const note = rateData ? (rateData.note || '') : '';
+    const callType = rateData ? String(rateData.callType || '') : '';
+    const fnfCount = rateData ? Math.max(0, Math.trunc(num(rateData.fnfCount))) : 0;
+    const baseVal = rateData && rateData.tariffExceptTax !== undefined ? roundMoney(num(rateData.tariffExceptTax)) : '';
+    const taxVal = rateData && rateData.tariffWithTax !== undefined ? roundMoney(num(rateData.tariffWithTax)) : '';
+    const pulse = rateData ? String(rateData.pulseSeconds ?? '10') : '10';
+    const slot = rateData ? String(rateData.timeSlot || '24 Hrs') : '24 Hrs';
+    const note = rateData ? String(rateData.note || '') : '';
+    if (rateData?.id) row.dataset.rateId = String(rateData.id);
+    if (rateData && rateData.oldTariff !== undefined) row.dataset.oldTariff = String(roundMoney(num(rateData.oldTariff)));
     
     row.innerHTML = `
         <div class="editor-rate-row-header">
@@ -1118,47 +1202,47 @@ export function addRateRow(rateData = null) {
         </div>
         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px;">
             <div style="min-width: 0;">
-                <label class="admin-label" style="font-size: 0.72rem; margin-bottom: 4px;">Call / Rate Type *</label>
-                <select class="pos-select edit-rate-calltype" style="padding: 8px 12px; height: auto; font-size: 0.85rem; border-radius: 10px;">
+                <label class="admin-label" for="${rowId}-calltype" style="font-size: 0.72rem; margin-bottom: 4px;">Call / Rate Type *</label>
+                <select id="${rowId}-calltype" class="pos-select edit-rate-calltype" style="padding: 8px 12px; height: auto; font-size: 0.85rem; border-radius: 10px;">
                     <option value="GP-Any net" ${callType === 'GP-Any net' ? 'selected' : ''}>GP-Any net</option>
                     <option value="FnF (GP- Any net)" ${callType.includes('FnF') && !callType.includes('SFnF') ? 'selected' : ''}>FnF (GP- Any net)</option>
                     <option value="SFnF (GP- GP)" ${callType.includes('SFnF') ? 'selected' : ''}>SFnF (GP- GP)</option>
                     <option value="SMS" ${callType === 'SMS' ? 'selected' : ''}>SMS</option>
                     <option value="Custom" ${!['GP-Any net', 'SMS'].includes(callType) && !callType.includes('FnF') && callType !== '' ? 'selected' : ''}>Custom (Define Below)</option>
                 </select>
-                <input type="text" class="pos-input edit-rate-custom-calltype" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px; margin-top: 6px; display: ${(!['GP-Any net', 'SMS'].includes(callType) && !callType.includes('FnF') && callType !== '') ? 'block' : 'none'};" placeholder="e.g. SFnF (GP- Any net)" value="${escapeHtml(callType)}">
+                <input type="text" aria-label="Custom call type" class="pos-input edit-rate-custom-calltype" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px; margin-top: 6px; display: ${(!['GP-Any net', 'SMS'].includes(callType) && !callType.includes('FnF') && callType !== '') ? 'block' : 'none'};" placeholder="e.g. SFnF (GP- Any net)" value="${escapeHtml(callType)}">
             </div>
             <div style="min-width: 0;">
-                <label class="admin-label" style="font-size: 0.72rem; margin-bottom: 4px;">FnF Count</label>
-                <input type="number" class="pos-input edit-rate-fnf" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" value="${escapeHtml(fnfCount)}" min="0">
+                <label class="admin-label" for="${rowId}-fnf" style="font-size: 0.72rem; margin-bottom: 4px;">FnF Count</label>
+                <input type="number" id="${rowId}-fnf" class="pos-input edit-rate-fnf" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" value="${fnfCount}" min="0" max="1000" step="1">
             </div>
         </div>
         
         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px;">
             <div style="min-width: 0;">
-                <label class="admin-label" style="font-size: 0.72rem; margin-bottom: 4px;">Base Tariff (Excl. Tax) *</label>
-                <input type="number" step="0.01" class="pos-input edit-rate-tariff-base" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. 1.50" value="${escapeHtml(baseVal)}" oninput="Amolnama.autoCalcRateTax(this)">
+                <label class="admin-label" for="${rowId}-base" style="font-size: 0.72rem; margin-bottom: 4px;">Base Tariff (Excl. Tax) *</label>
+                <input type="number" step="0.01" id="${rowId}-base" class="pos-input edit-rate-tariff-base" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. 1.50" value="${baseVal}" min="0" max="999999" oninput="Amolnama.autoCalcRateTax(this)">
             </div>
             <div style="min-width: 0;">
-                <label class="admin-label" style="font-size: 0.72rem; margin-bottom: 4px;">Tariff (Incl. Tax) *</label>
-                <input type="number" step="0.01" class="pos-input edit-rate-tariff-tax" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. 2.08" value="${escapeHtml(taxVal)}">
+                <label class="admin-label" for="${rowId}-tax" style="font-size: 0.72rem; margin-bottom: 4px;">Tariff (Incl. Tax) *</label>
+                <input type="number" step="0.01" id="${rowId}-tax" class="pos-input edit-rate-tariff-tax" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. 2.08" value="${taxVal}" min="0" max="999999">
             </div>
         </div>
 
         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px;">
             <div style="min-width: 0;">
-                <label class="admin-label" style="font-size: 0.72rem; margin-bottom: 4px;">Pulse (Seconds / Char)</label>
-                <input type="text" class="pos-input edit-rate-pulse" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. 10 or 160 characters" value="${escapeHtml(pulse)}">
+                <label class="admin-label" for="${rowId}-pulse" style="font-size: 0.72rem; margin-bottom: 4px;">Pulse (Seconds / Char)</label>
+                <input type="text" id="${rowId}-pulse" class="pos-input edit-rate-pulse" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. 10 or 160 characters" value="${escapeHtml(pulse)}">
             </div>
             <div style="min-width: 0;">
-                <label class="admin-label" style="font-size: 0.72rem; margin-bottom: 4px;">Time Slot</label>
-                <input type="text" class="pos-input edit-rate-timeslot" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. 24 Hrs" value="${escapeHtml(slot)}">
+                <label class="admin-label" for="${rowId}-slot" style="font-size: 0.72rem; margin-bottom: 4px;">Time Slot</label>
+                <input type="text" id="${rowId}-slot" class="pos-input edit-rate-timeslot" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. 24 Hrs" value="${escapeHtml(slot)}">
             </div>
         </div>
 
         <div>
-            <label class="admin-label" style="font-size: 0.72rem; margin-bottom: 4px;">Rate Specific Note (Optional)</label>
-            <input type="text" class="pos-input edit-rate-note" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. Tariff changed from 10 Jan 2025" value="${escapeHtml(note)}">
+            <label class="admin-label" for="${rowId}-note" style="font-size: 0.72rem; margin-bottom: 4px;">Rate Specific Note (Optional)</label>
+            <input type="text" id="${rowId}-note" class="pos-input edit-rate-note" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. Tariff changed from 10 Jan 2025" value="${escapeHtml(note)}">
         </div>
     `;
     
@@ -1181,6 +1265,7 @@ export function addRateRow(rateData = null) {
 
 // Opens the create/edit form modal
 export function openPackageForm(packageName = '') {
+    if (!requireRatesManager()) return;
     closeModal('modal-manage-rates');
     openModal('modal-package-form');
     
@@ -1219,29 +1304,34 @@ export function closePackageForm() {
     openManageRates();
 }
 
-// Commit package data to local list and push update to Firestore
+// Commit package data via a transactional read-modify-write of
+// global/rates (audit P2-9): only this package's rows are replaced in the
+// freshly read document, so two managers editing different packages at the
+// same time no longer clobber each other. Rows merge by package name; each
+// row keeps a stable id for future per-row merges.
 export async function savePackageData() {
     if (isSavingPackage) return;
+    if (!requireRatesManager()) return;
     const nameInput = document.getElementById('edit-package-name');
     if (!nameInput) return;
 
     clearInputError(nameInput);
     const packageName = nameInput.value.trim();
-    if (!packageName) {
+    if (!packageName || packageName.length > MAX_PACKAGE_NAME_LENGTH) {
         markInputError(nameInput);
-        showAppAlert("Input Required", "Please enter a package name.");
+        showAppAlert("Input Required", `Please enter a package name (${MAX_PACKAGE_NAME_LENGTH} characters or fewer).`);
         return;
     }
-    
+
     const rateRows = document.querySelectorAll('.editor-rate-row');
     if (rateRows.length === 0) {
         showAppAlert("Rates Required", "Please add at least one rate configuration.");
         return;
     }
-    
+
     const newRates = [];
     let isValid = true;
-    
+
     rateRows.forEach(row => {
         const selectEl = row.querySelector('.edit-rate-calltype');
         const customEl = row.querySelector('.edit-rate-custom-calltype');
@@ -1254,61 +1344,83 @@ export async function savePackageData() {
         const selectType = selectEl.value;
         const customType = customEl.value.trim();
         const callType = selectType === 'Custom' ? customType : selectType;
-        
+
         const fnfEl = row.querySelector('.edit-rate-fnf');
         clearInputError(fnfEl);
-        const fnf = parseInt(fnfEl?.value, 10) || 0;
-        const baseVal = parseFloat(baseEl.value);
-        const taxVal = parseFloat(taxEl.value);
+        const fnfRaw = Number(fnfEl?.value);
+        const fnf = Number.isFinite(fnfRaw) ? Math.trunc(fnfRaw) : NaN;
+        const baseRaw = Number(baseEl.value);
+        const taxRaw = Number(taxEl.value);
         const pulse = row.querySelector('.edit-rate-pulse').value.trim();
         const slot = row.querySelector('.edit-rate-timeslot').value.trim();
         const note = row.querySelector('.edit-rate-note').value.trim();
-        
-        if (!callType || !Number.isFinite(baseVal) || baseVal < 0 || !Number.isFinite(taxVal) || taxVal < 0 || fnf < 0) {
-            if (!callType && selectType === 'Custom') markInputError(customEl);
-            if (!Number.isFinite(baseVal) || baseVal < 0) markInputError(baseEl);
-            if (!Number.isFinite(taxVal) || taxVal < 0) markInputError(taxEl);
-            if (fnf < 0) markInputError(fnfEl);
+
+        const baseOk = Number.isFinite(baseRaw) && baseRaw >= 0 && baseRaw <= MAX_RATE_VALUE;
+        const taxOk = Number.isFinite(taxRaw) && taxRaw >= 0 && taxRaw <= MAX_RATE_VALUE;
+        const fnfOk = Number.isFinite(fnf) && fnf >= 0 && fnf <= MAX_FNF_COUNT;
+        const textOk = callType.length > 0 && callType.length <= MAX_CALL_TYPE_LENGTH
+            && pulse.length <= MAX_RATE_TEXT_LENGTH && slot.length <= MAX_RATE_TEXT_LENGTH
+            && note.length <= MAX_RATE_NOTE_LENGTH;
+        if (!textOk || !baseOk || !taxOk || !fnfOk) {
+            if ((!callType || callType.length > MAX_CALL_TYPE_LENGTH) && selectType === 'Custom') markInputError(customEl);
+            if (!baseOk) markInputError(baseEl);
+            if (!taxOk) markInputError(taxEl);
+            if (!fnfOk) markInputError(fnfEl);
             isValid = false;
             return;
         }
-        
-        newRates.push({
+
+        const rate = {
+            id: row.dataset?.rateId || generateUuid(),
             packageName,
             callType,
             fnfCount: fnf,
-            tariffExceptTax: baseVal,
-            tariffWithTax: taxVal,
+            tariffExceptTax: roundMoney(baseRaw),
+            tariffWithTax: roundMoney(taxRaw),
             pulseSeconds: pulse,
             timeSlot: slot || '24 Hrs',
             note
-        });
+        };
+        if (row.dataset?.oldTariff !== undefined && row.dataset.oldTariff !== '') {
+            rate.oldTariff = roundMoney(num(row.dataset.oldTariff));
+        }
+        newRates.push(rate);
     });
-    
+
     if (!isValid) {
-        showAppAlert("Validation Error", "Please enter a valid Call Type and non-negative Base & Inclusive tariffs.");
+        showAppAlert("Validation Error", `Please enter a valid Call Type, FnF count (0-${MAX_FNF_COUNT}) and tariffs between 0 and ${MAX_RATE_VALUE}.`);
         return;
     }
-    
-    const prevRatesSnapshot = [...activeRatesList];
-    const nextRatesList = [
-        ...activeRatesList.filter(item => item.packageName !== packageName),
-        ...newRates
-    ];
-    activeRatesList = nextRatesList;
-    
+
     const saveBtn = document.querySelector('#modal-package-form button[onclick*="savePackageData"]');
     isSavingPackage = true;
     setButtonLoading(saveBtn, true, 'Saving...');
 
     try {
-        // Save to Firestore settings
-        await setDoc(doc(db, 'global', 'rates'), { packages: activeRatesList }, { merge: true });
+        const ratesRef = doc(db, 'global', 'rates');
+        let mergedRates = null;
+        await runTransaction(db, async (txn) => {
+            const snap = await txn.get(ratesRef);
+            const current = snap.exists() && Array.isArray(snap.data().packages)
+                ? snap.data().packages
+                : [];
+            mergedRates = [
+                ...current.filter(item => String(item?.packageName || '') !== packageName),
+                ...newRates
+            ];
+            txn.set(ratesRef, {
+                packages: mergedRates,
+                updatedAt: serverTimestamp(),
+                updatedBy: AppState.currentUser.uid,
+                updatedByRole: getRealRole()
+            }, { merge: true });
+        });
+        activeRatesList = mergedRates;
         safeStorageSet('amolnama_cache_rates', activeRatesList);
+        writeRatesAuditLog('rates_package_saved', packageName, newRates.length);
         showFlashMessage("Package saved successfully!");
         closePackageForm();
     } catch (err) {
-        activeRatesList = prevRatesSnapshot;
         console.error("Error saving call rates to Firestore", err);
         showAppAlert("Database Error", "Could not save package rates to the database. Check connection.");
     } finally {
@@ -1317,33 +1429,51 @@ export async function savePackageData() {
     }
 }
 
-// Delete package and write change to Firestore
+// Delete package via the same transactional merge, so a concurrent edit to
+// a different package survives the delete (audit P2-9).
 export async function deletePackage() {
+    if (!requireRatesManager()) return;
     const nameInput = document.getElementById('edit-package-name');
     if (!nameInput) return;
-    
+
     const packageName = nameInput.value.trim();
     if (!packageName) return;
-    
+
     showAppAlert(
         "Confirm Delete",
         `Are you sure you want to permanently delete the package "${packageName}" and all its call rates?`,
         true,
         async () => {
             if (isSavingPackage) return;
+            if (!requireRatesManager()) return;
             isSavingPackage = true;
             const deleteBtn = document.getElementById('btn-delete-package');
             setButtonLoading(deleteBtn, true, 'Deleting...');
-            const prevRatesSnapshot = [...activeRatesList];
-            activeRatesList = activeRatesList.filter(item => item.packageName !== packageName);
-            
+
             try {
-                await setDoc(doc(db, 'global', 'rates'), { packages: activeRatesList }, { merge: true });
+                const ratesRef = doc(db, 'global', 'rates');
+                let mergedRates = null;
+                let removedCount = 0;
+                await runTransaction(db, async (txn) => {
+                    const snap = await txn.get(ratesRef);
+                    const current = snap.exists() && Array.isArray(snap.data().packages)
+                        ? snap.data().packages
+                        : [];
+                    mergedRates = current.filter(item => String(item?.packageName || '') !== packageName);
+                    removedCount = current.length - mergedRates.length;
+                    txn.set(ratesRef, {
+                        packages: mergedRates,
+                        updatedAt: serverTimestamp(),
+                        updatedBy: AppState.currentUser.uid,
+                        updatedByRole: getRealRole()
+                    }, { merge: true });
+                });
+                activeRatesList = mergedRates;
                 safeStorageSet('amolnama_cache_rates', activeRatesList);
+                writeRatesAuditLog('rates_package_deleted', packageName, removedCount);
                 showFlashMessage("Package deleted successfully!");
                 closePackageForm();
             } catch (err) {
-                activeRatesList = prevRatesSnapshot;
                 console.error("Error deleting call rates from Firestore", err);
                 showAppAlert("Database Error", "Could not delete package. Check connection.");
             } finally {
