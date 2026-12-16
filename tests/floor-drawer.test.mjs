@@ -232,8 +232,8 @@ test('Suite: Floor Agent Personal Drawer Visibility & Functionality', async (t) 
             assert.doesNotMatch(html, />My Drawer<\/div>/, 'Peer drawer must NOT have "My Drawer" badge');
             assert.doesNotMatch(html, /Open My Drawer<\/button>/, 'Peer drawer must NOT have "Open My Drawer" button');
             assert.match(html, /View Details<\/button>/, 'Peer drawer must render "View Details" button');
-            assert.match(html, /onclick="peekAtDesk\('personal_agent_2', 'Rahim\\\'s Drawer'\)"/, 'Peer button must trigger peekAtDesk with properly escaped name');
-            assert.match(html, /Rahim's Drawer\s*<\/h4>/, 'Peer drawer must display proper drawer title');
+            assert.match(html, /onclick="peekAtDesk\('personal_agent_2', 'Rahim\\x27s Drawer'\)"/, 'Peer button must trigger peekAtDesk with properly escaped name');
+            assert.match(html, /Rahim&#39;s Drawer\s*<\/h4>/, 'Peer drawer must display proper drawer title (apostrophe HTML-escaped)');
             assert.match(html, /1250 <span style="font-size: 0\.9rem; opacity: 0\.8;">Tk<\/span>/, 'Peer drawer must display live cash');
             assert.match(html, /SIM: 10/, 'Peer drawer must display physical stock items');
         });

@@ -18,14 +18,14 @@ test('Suite: Bugfix & Security Regression Verification', async (t) => {
 
         assert.equal(
             escapeHtml(`<script>alert("x&'y")</script>`),
-            `&lt;script&gt;alert(&quot;x&amp;'y&quot;)&lt;/script&gt;`
+            `&lt;script&gt;alert(&quot;x&amp;&#39;y&quot;)&lt;/script&gt;`  // single quote escaped too (audit P3-1)
         );
         assert.equal(escapeHtml(null), '');
         assert.equal(escapeHtml(0), '0');
 
         assert.equal(
             escapeJsSingleQuote(`O'Brien\n<test>`),
-            `O\\'Brien\\n&lt;test&gt;`
+            `O\\x27Brien\\n\\x3ctest&gt;`  // quote/</ escaped as JS hex (audit P0-3/P3-1)
         );
 
         assert.equal(formatUserIdentifier('phone_01712345678@amolnama.internal'), 'Phone: 01712345678');
