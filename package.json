@@ -12,12 +12,15 @@
     "start": "vite preview --port 3000",
     "lint": "eslint src scripts tests vite.config.js eslint.config.js",
     "lint:syntax": "node -e \"import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process'; const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') || e.name.endsWith('.mjs') ? [path.join(d, e.name)] : []); for (const f of [...walk('src'), ...walk('scripts'), ...walk('tests')]) execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' });\"",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "test:rules": "firebase emulators:exec --only firestore --project amolnama-rules-test \"node --test tests/rules/*.test.mjs\""
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@tailwindcss/postcss": "^4.2.4",
     "esbuild": "^0.28.0",
     "eslint": "^10.17.0",
+    "firebase-tools": "^15.40.0",
     "postcss": "^8.5.10",
     "tailwindcss": "^4.2.4",
     "vite": "^8.0.10"

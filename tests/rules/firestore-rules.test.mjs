@@ -1,5 +1,12 @@
 // Firestore rules emulator tests (audit P1-16, Round 2).
 // Run: npm run test:rules  (firebase emulators:exec --only firestore)
+// NOTE (Round 2): these tests could not be executed in the Muse VM —
+// the emulator starts (Temurin JRE 21/25, firebase-tools 14/15, emulator
+// 1.19.8/1.22.0) but every emulator REST call fails with
+// "http2 exception"/UNAVAILABLE and the SDK Write stream gets
+// RST_STREAM protocol errors, i.e. this sandbox breaks emulator gRPC.
+// They are wired into CI (setup-java 21) where they must pass before
+// deploy; treat them as unverified until that first CI run.
 // Covers approval gate, ownership, forged fields (P0-2 attack list),
 // XSS-qty type rejection, transfer_in gating, handover claim,
 // legacy-doc updates, admin-cannot-mint-owner, stockGuard session field.

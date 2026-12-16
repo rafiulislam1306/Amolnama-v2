@@ -118,6 +118,18 @@ Object.defineProperty(window, 'txListenerUnsubscribe', {
 // --- AUTHENTICATION LOGIC ---
 let isInitialLoad = true;
 
+// Splash watchdog (P3-12): a hung Firebase init must not spin forever —
+// after 12s tell staff what to do and offer a retry.
+setTimeout(() => {
+    const splash = document.getElementById('splash-screen');
+    if (splash && splash.classList.contains('active')) {
+        const status = document.getElementById('splash-status');
+        if (status) status.textContent = 'Still loading… check your internet connection, then tap Retry.';
+        const retry = document.getElementById('splash-retry');
+        if (retry) retry.style.display = '';
+    }
+}, 12000);
+
 initAuth(
     (user) => {
         AppState.realUser = user;
