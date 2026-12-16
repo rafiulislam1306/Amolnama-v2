@@ -1,0 +1,13 @@
+rules_version = '2';
+
+// Amolnama-v2 does not use Firebase Storage anywhere in the client.
+// Default-deny everything so that if a bucket exists (storageBucket is
+// present in the Firebase web config) it can never be read or written
+// until a real, reviewed use case adds explicit rules here.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

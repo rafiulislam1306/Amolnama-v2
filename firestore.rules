@@ -1,94 +1,316 @@
 rules_version = '2';
+
+// Amolnama-v2 Firestore rules — audit P0-1/P0-2/P1-4/P1-5/P2-2/P2-3/P2-4 rewrite.
+// Backward-compat: existing user docs have NO `approved` field -> approved
+// (grandfathered). Only newly provisioned users get approved:false.
+// Validation is types/ranges/invariants, not exact key sets, so additive
+// client fields do not break writes. Residual risk (needs Cloud Functions):
+// rules cannot verify stock sufficiency or agentName authenticity.
+
 service cloud.firestore {
   match /databases/{database}/documents {
-  
-    // Helper function to check if user is authenticated
-    function isAuthenticated() {
-      return request.auth != null;
-    }
-    
-    // Helper function to get the user's role from the users collection
-    function getUserData() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-    }
-    
-    function isAdminOrOwner() {
-      return isAuthenticated() && 
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
-         (getUserData().role == 'admin' || getUserData().role == 'owner'));
-    }
 
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function userPath() { return /databases/$(database)/documents/users/$(uid()); }
+    function userExists() { return signedIn() && exists(userPath()); }
+    function me() { return get(userPath()).data; }
+    function myRole() { return userExists() && 'role' in me() ? me().role : 'user'; }
+    function isApproved() {
+      return userExists()
+        && (!('approved' in me()) || me().approved == true)
+        && (!('disabled' in me()) || me().disabled != true);
+    }
+    function isOwner() { return isApproved() && myRole() == 'owner'; }
+    function isAdminOrOwner() { return isApproved() && myRole() in ['admin', 'owner']; }
     function isManagerOrHigher() {
-      return isAuthenticated() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        getUserData().role in ['manager', 'center_manager', 'admin', 'owner'];
+      return isApproved() && myRole() in ['manager', 'center_manager', 'admin', 'owner'];
+    }
+    function canCash() {
+      return isManagerOrHigher()
+        || (isApproved() && 'canPerformCashActions' in me() && me().canPerformCashActions == true);
+    }
+    function isStr(v, maxLen) { return v is string && v.size() <= maxLen; }
+    function isNum(v, lo, hi) { return (v is int || v is float) && v >= lo && v <= hi; }
+    function isIntIn(v, lo, hi) { return v is int && v >= lo && v <= hi; }
+    function optStr(d, k, maxLen) { return !(k in d) || d[k] == null || isStr(d[k], maxLen); }
+    function optNum(d, k, lo, hi) { return !(k in d) || d[k] == null || isNum(d[k], lo, hi); }
+    function optBool(d, k) { return !(k in d) || d[k] is bool; }
+    function isDateStr(v) { return v is string && v.matches('^[0-9]{2}/[0-9]{2}/[0-9]{4}$'); }
+    function changedOnly(allowed) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowed);
+    }
+    function unchanged(keys) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(keys);
     }
 
-    // USERS COLLECTION
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      // Allow creation of own profile (restricted to 'user' role and cash actions disabled) or admin modification
-      allow create: if isAuthenticated() && (
-        isAdminOrOwner() || 
-        (request.auth.uid == userId &&
-          (!('role' in request.resource.data) || request.resource.data.role == 'user') &&
-          (!('canPerformCashActions' in request.resource.data) || request.resource.data.canPerformCashActions == false))
+      allow read: if signedIn() && (uid() == userId || isApproved());
+      allow create: if signedIn() && (
+        (isOwner() || (isAdminOrOwner() && request.resource.data.get('role', 'user') != 'owner'))
+        || (uid() == userId
+            && request.resource.data.role == 'user'
+            && request.resource.data.approved == false
+            && (!('canPerformCashActions' in request.resource.data)
+                || request.resource.data.canPerformCashActions == false)
+            && optStr(request.resource.data, 'email', 254)
+            && optStr(request.resource.data, 'displayName', 120))
       );
-      allow update: if isAuthenticated() && (
-        isAdminOrOwner() || 
-        (request.auth.uid == userId && 
-         // Prevent non-admins from upgrading their own role or cash action permissions
-         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'canPerformCashActions'])))
+      allow update: if signedIn() && (
+        isOwner()
+        || (isAdminOrOwner()
+            && (!('role' in request.resource.data) || request.resource.data.role != 'owner'
+                || resource.data.get('role', 'user') == 'owner')
+            && (resource.data.get('role', 'user') != 'owner'
+                || unchanged(['role', 'approved', 'disabled', 'canPerformCashActions'])))
+        || (uid() == userId
+            && changedOnly(['email', 'displayName', 'nickname', 'assignedDeskId',
+                            'assignedDate', 'linkedPhone', 'photoURL',
+                            'lastModifiedByUid', 'updatedAt'])
+            && optStr(request.resource.data, 'email', 254)
+            && optStr(request.resource.data, 'displayName', 120)
+            && optStr(request.resource.data, 'nickname', 60)
+            && optStr(request.resource.data, 'linkedPhone', 20))
       );
-      allow delete: if isAdminOrOwner();
+      allow delete: if signedIn() && uid() != userId && (
+        isOwner()
+        || (isAdminOrOwner()
+            && (!('role' in resource.data) || !(resource.data.role in ['owner', 'admin'])))
+      );
     }
 
-    // DESKS COLLECTION
-    match /desks/{deskId} {
-      allow read: if isAuthenticated();
-      allow create: if isAdminOrOwner() || (isAuthenticated() && deskId.matches('^personal_.*'));
-      allow update: if isAuthenticated(); // Floor agents need to open/close desks
-      allow delete: if isAdminOrOwner();
+    function validTx(d) {
+      return d.keys().hasAll(['id', 'receiptNo', 'type', 'name', 'amount', 'qty',
+                              'payment', 'cashAmt', 'mfsAmt', 'isDeleted',
+                              'dateStr', 'agentId', 'agentName'])
+        && isNum(d.id, 0, 99999999999999)
+        && isStr(d.receiptNo, 40)
+        && d.type in ['ERS', 'Item', 'adjustment', 'transfer_in', 'transfer_out', 'sale']
+        && isStr(d.name, 120) && d.name.size() > 0
+        && isNum(d.amount, 0, 999999)
+        && isIntIn(d.qty, -10000, 10000) && d.qty != 0
+        && isStr(d.payment, 160)
+        && isNum(d.cashAmt, -999999, 999999)
+        && isNum(d.mfsAmt, -999999, 999999)
+        && (math.abs((d.cashAmt + d.mfsAmt) - d.amount) < 0.011
+            || math.abs((d.cashAmt + d.mfsAmt) + d.amount) < 0.011)
+        && d.isDeleted is bool
+        && isDateStr(d.dateStr)
+        && isStr(d.agentId, 128)
+        && isStr(d.agentName, 120)
+        && optStr(d, 'trackAs', 120)
+        && optStr(d, 'cat', 60)
+        && optStr(d, 'time', 20)
+        && optStr(d, 'deskId', 128)
+        && optStr(d, 'sessionId', 200)
+        && optStr(d, 'notes', 1000)
+        && optStr(d, 'clientTxId', 80)
+        && optStr(d, 'docId', 120)
+        && optStr(d, 'transferGroupId', 80)
+        && optStr(d, 'recycleSimId', 128)
+        && optStr(d, 'sentByUid', 128)
+        && optStr(d, 'actedByAdminUid', 128)
+        && optStr(d, 'overrideReason', 500)
+        && optBool(d, 'isRemoteTransfer')
+        && optBool(d, 'forceTransfer');
+    }
+    function txCreatorAllowed(d) {
+      return (d.agentId == uid() && d.type != 'transfer_in')
+        || (isAdminOrOwner() && 'actedByAdminUid' in d && d.actedByAdminUid == uid())
+        || (d.type == 'transfer_in' && 'sentByUid' in d && d.sentByUid == uid())
+        || (isManagerOrHigher() && d.type in ['transfer_in', 'transfer_out'])
+        || (d.agentId == 'system' && d.name == 'System Auto-Handover'
+            && d.type == 'adjustment'
+            && d.get('createdByUid', '') == uid()
+            && (isManagerOrHigher()
+                || get(/databases/$(database)/documents/global/system_status).data.get('rolloverClaimBy', '') == uid()));
+    }
+    function txSessionMatches(d) {
+      return d.get('sessionId', null) == null
+        || d.get('deskId', null) == null
+        || d.name == 'System Auto-Handover'
+        || (exists(/databases/$(database)/documents/sessions/$(d.sessionId))
+            && get(/databases/$(database)/documents/sessions/$(d.sessionId)).data.get('deskId', '') == d.deskId
+            && get(/databases/$(database)/documents/sessions/$(d.sessionId)).data.get('dateStr', '') == d.dateStr);
     }
 
-    // EOD REPORTS COLLECTION
-    match /eod_reports/{reportId} {
-      allow read, create: if isAuthenticated();
-      allow update, delete: if isAdminOrOwner();
-    }
-
-    // SESSIONS COLLECTION
-    match /sessions/{sessionId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated();
-      allow delete: if isAdminOrOwner();
-    }
-
-    // TRANSACTIONS COLLECTION
     match /transactions/{transactionId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated();
-      // Only the agent who created it (without reassigning ownership), or managers/admins can update
-      allow update: if isAuthenticated() && (
-        isAdminOrOwner() || 
-        isManagerOrHigher() ||
-        (resource.data.agentId == request.auth.uid && request.resource.data.agentId == resource.data.agentId)
+      allow read: if isApproved();
+      allow create: if isApproved() && validTx(request.resource.data)
+        && request.resource.data.isDeleted == false
+        && txCreatorAllowed(request.resource.data)
+        && txSessionMatches(request.resource.data)
+        && (request.resource.data.type != 'adjustment'
+            || request.resource.data.name == 'System Auto-Handover'
+            || canCash())
+        && (request.resource.data.payment != 'Received from Main Stock'
+            || isManagerOrHigher());
+      // Idempotent replay of an already-created deterministic doc arrives
+      // as update with identical identity fields; covered below.
+      allow update: if isApproved() && (
+        (validTx(request.resource.data)
+          && unchanged(['id', 'receiptNo', 'type', 'deskId',
+                        'dateStr', 'clientTxId', 'transferGroupId'])
+          && (unchanged(['agentId']) || isAdminOrOwner())
+          && (unchanged(['sessionId']) || changedOnly(['sessionId']) || isAdminOrOwner())
+          && (
+            isAdminOrOwner()
+            || resource.data.agentId == uid()
+            || (isManagerOrHigher()
+                && (unchanged(['amount', 'qty', 'cashAmt', 'mfsAmt'])
+                    || ('editHistory' in request.resource.data
+                        && request.resource.data.editHistory is list)))
+            || changedOnly(['sessionId'])
+          ))
+        // Legacy docs that predate validTx shape (missing fields, float
+        // qty, split drift) must still be trashable/restorable/healable by
+        // their owner or privileged staff; only safe keys may change and
+        // any new money values must be in range (review H2).
+        || ((isManagerOrHigher() || resource.data.get('agentId', '') == uid())
+            && changedOnly(['isDeleted', 'deletedAt', 'deletedByUid', 'deletedByName',
+                            'deleteReason', 'restoredAt', 'restoredByUid', 'restoredByName',
+                            'sessionId', 'amount', 'qty', 'cashAmt', 'mfsAmt', 'name',
+                            'trackAs', 'payment', 'notes', 'editHistory', 'editedAt',
+                            'editedByUid', 'editedByName', 'editReason'])
+            && (!('amount' in request.resource.data.diff(resource.data).affectedKeys())
+                || isNum(request.resource.data.amount, 0, 999999))
+            && (!('qty' in request.resource.data.diff(resource.data).affectedKeys())
+                || (isIntIn(request.resource.data.qty, -10000, 10000) && request.resource.data.qty != 0)))
       );
       allow delete: if isAdminOrOwner();
     }
 
-    // RECYCLE SIMS COLLECTION
-    match /recycle_sims/{recycleSimId} {
-      allow read, create, update: if isAuthenticated();
+    match /desks/{deskId} {
+      allow read: if isApproved();
+      allow create: if isApproved() && (
+        isAdminOrOwner()
+        || deskId == 'personal_' + uid()
+        || deskId in ['desk_1', 'desk_2', 'desk_3']
+      ) && optStr(request.resource.data, 'name', 120)
+        && optStr(request.resource.data, 'status', 30)
+        && optStr(request.resource.data, 'currentSessionId', 200);
+      allow update: if isApproved()
+        && changedOnly(['name', 'status', 'currentSessionId', 'lastSessionId',
+                        'lastSessionDate', 'lastClosingInventory',
+                        'closingSnapshotValid', 'closingSnapshotInvalidatedAt',
+                        'closingSnapshotInvalidatedByUid', 'isPersonal', 'retainedFloat',
+                        'lastManagerDrop', 'updatedAt',
+                        'updatedByUid'])
+        && optStr(request.resource.data, 'name', 120)
+        && (!('status' in request.resource.data)
+            || request.resource.data.status in ['open', 'closed'])
+        && optStr(request.resource.data, 'currentSessionId', 200)
+        && optBool(request.resource.data, 'closingSnapshotValid')
+        && (!deskId.matches('^personal_.*')
+            || deskId == 'personal_' + uid()
+            || isManagerOrHigher()
+            // Rollover by first-login agent must update every desk pointer
+            // (review B2); fields are already restricted by changedOnly.
+            || changedOnly(['status', 'currentSessionId', 'lastSessionId',
+                            'lastSessionDate', 'lastClosingInventory',
+                            'closingSnapshotValid']));
       allow delete: if isAdminOrOwner();
     }
 
-    // GLOBAL SETTINGS & SYSTEM STATUS
+    function validSession(d) {
+      return optStr(d, 'deskId', 128)
+        && (!('dateStr' in d) || isDateStr(d.dateStr))
+        && optStr(d, 'status', 30)
+        && optStr(d, 'openedBy', 120)
+        && optStr(d, 'openedByUid', 128)
+        && optStr(d, 'deskName', 120)
+        && (!('openingBalances' in d) || d.openingBalances is map)
+        && (!('expectedClosing' in d) || d.expectedClosing is map)
+        && (!('actualClosing' in d) || d.actualClosing is map);
+    }
+    match /sessions/{sessionId} {
+      allow read: if isApproved();
+      allow create: if isApproved() && validSession(request.resource.data);
+      allow update: if isApproved() && validSession(request.resource.data)
+        && unchanged(['deskId', 'dateStr'])
+        && (unchanged(['openingBalances']) || isAdminOrOwner()
+            // Rollover repair of a blank session only.
+            || resource.data.get('provisionalOpening', false) == true
+            || (!('openingBalances' in resource.data)
+                || (resource.data.openingBalances.get('cash', 0) == 0
+                    && (!('inventory' in resource.data.openingBalances)
+                        || resource.data.openingBalances.inventory.size() == 0))));
+      allow delete: if isAdminOrOwner();
+    }
+
+    match /eod_reports/{reportId} {
+      allow read: if isApproved();
+      allow create, update: if isApproved()
+        && optStr(request.resource.data, 'deskId', 128)
+        && optStr(request.resource.data, 'sessionId', 200)
+        && (!('dateStr' in request.resource.data)
+            || isDateStr(request.resource.data.dateStr))
+        && optNum(request.resource.data, 'variance', -9999999, 9999999)
+        && optNum(request.resource.data, 'managerDrop', -9999999, 9999999)
+        && optNum(request.resource.data, 'retainedFloat', -9999999, 9999999);
+      allow delete: if isAdminOrOwner();
+    }
+
+    function validRecycle(d) {
+      return optStr(d, 'recycledNumber', 20)
+        && optStr(d, 'alternativeNumber', 20)
+        && optStr(d, 'notes', 1000)
+        && (!('status' in d)
+            || d.status in ['applied', 'arrived', 'scheduled', 'completed', 'cancelled'])
+        && optStr(d, 'appliedBy', 120)
+        && optStr(d, 'appliedById', 128)
+        && optStr(d, 'updatedBy', 120)
+        && optStr(d, 'updatedById', 128)
+        && (!('history' in d) || d.history is list);
+    }
+    match /recycle_sims/{recycleSimId} {
+      allow read: if isApproved();
+      allow create: if isApproved() && validRecycle(request.resource.data)
+        && request.resource.data.recycledNumber is string
+        && request.resource.data.recycledNumber.matches('^01[3-9][0-9]{8}$');
+      allow update: if isApproved() && validRecycle(request.resource.data)
+        && unchanged(['recycledNumber', 'appliedById']);
+      allow delete: if isManagerOrHigher();
+    }
+
     match /global/{docId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdminOrOwner() || 
-        (docId == 'system_status' && isAuthenticated()) ||
-        (docId == 'rates' && isAuthenticated() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && getUserData().role == 'center_manager');
+      allow read: if isApproved();
+      allow create, update: if isApproved() && (
+        (docId == 'settings' && isAdminOrOwner())
+        || (docId == 'rates'
+            && (myRole() == 'center_manager' || isAdminOrOwner())
+            && (!('packages' in request.resource.data)
+                || request.resource.data.packages is list))
+        || (docId == 'system_status'
+            && (resource == null
+                || changedOnly(['lastRolloverDate', 'rolloverClaimDate',
+                                'rolloverClaimBy', 'rolloverClaimAt',
+                                'updatedAt']))
+            && optStr(request.resource.data, 'lastRolloverDate', 20)
+            && optStr(request.resource.data, 'rolloverClaimDate', 20)
+            && optStr(request.resource.data, 'rolloverClaimBy', 128)
+            && (!('rolloverClaimBy' in request.resource.data.diff(resource.data).affectedKeys())
+                || request.resource.data.rolloverClaimBy == uid()))
+      );
+      allow delete: if isOwner();
+    }
+
+    match /audit_logs/{logId} {
+      allow read: if isAdminOrOwner();
+      allow create: if isApproved()
+        && request.resource.data.byUid == uid()
+        && isStr(request.resource.data.action, 80);
+      allow update, delete: if false;
+    }
+    match /trash_audit/{docId} {
+      allow read: if isAdminOrOwner();
+      allow create: if isAdminOrOwner()
+        && optStr(request.resource.data, 'purgedByUid', 128);
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
