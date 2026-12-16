@@ -117,16 +117,6 @@
         </div>
     </div>
 
-    <!-- Idle lock: auth shows this (adds .active) after inactivity; unlockSession() re-authenticates -->
-    <div id="idle-lock-screen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="idle-lock-title" style="z-index: 10002;">
-        <div class="modal-content auth-fullscreen" style="text-align: center;">
-            <h2 id="idle-lock-title" style="font-size: 1.6rem; font-weight: 800; color: var(--text-primary); margin-bottom: 12px;">Session Locked</h2>
-            <p style="color: var(--text-secondary); font-size: 1rem; line-height: 1.5; margin-bottom: 24px;">Locked after inactivity to protect shop cash data. Unlock to continue.</p>
-            <button type="button" id="idle-unlock-btn" class="btn-primary-full" style="height: 48px; border-radius: 12px; font-weight: 700; margin-bottom: 12px;" onclick="unlockSession()">Unlock</button>
-            <button type="button" class="modal-close" style="color: var(--text-secondary);" onclick="logout()">Sign Out</button>
-        </div>
-    </div>
-
     <header>
         <button type="button" class="header-profile-button" aria-label="Open Profile Hub" title="Open Profile Hub" onclick="openProfileHub()" style="display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 44px;">
             <div style="position: relative; display: inline-flex;">

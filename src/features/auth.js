@@ -53,7 +53,6 @@ export const PIN_MIN_LENGTH = 6;
 export const PIN_MAX_LENGTH = 8;
 export const PIN_MAX_FAILED_ATTEMPTS = 5;
 export const PIN_LOCKOUT_MS = 5 * 60 * 1000;
-export const IDLE_LOCK_MS = 15 * 60 * 1000;
 const PIN_LOCKOUT_STORAGE_KEY = 'amolnama_pin_lockout';
 const WEAK_PINS = new Set([
     '123456', '654321', '000000', '111111', '222222', '333333', '444444',
@@ -139,8 +138,8 @@ export function partitionOfflineQueue(entries, uid, ownerFields = ['queuedByUid'
 // ==========================================
 //   RE-AUTHENTICATION (audit P1-1/P1-2/P1-3)
 // ==========================================
-// Sensitive actions (starting impersonation, changing the PIN, unlocking an
-// idle session) require proving identity again. Google accounts re-auth via
+// Sensitive actions (starting impersonation, changing the PIN) require
+// proving identity again. Google accounts re-auth via
 // popup; phone+PIN accounts via a masked PIN prompt (never window.prompt,
 // which echoes the PIN in plain text on a shared shop device).
 const RECENT_LOGIN_MS = 5 * 60 * 1000;
@@ -188,7 +187,7 @@ function hasRecentLogin(user) {
 
 /**
  * Re-authenticates the REAL signed-in user. Returns true on success.
- * `force: true` always prompts (idle unlock); otherwise a sign-in within
+ * `force: true` always prompts; otherwise a sign-in within
  * the last 5 minutes counts as recent. Never re-auths as an impersonated
  * user — auth.currentUser is always the real account.
  */
@@ -223,129 +222,31 @@ export async function reauthenticateCurrentUser({ force = false, title = 'Confir
 }
 
 // ==========================================
-//   IDLE SESSION LOCK (audit P1-2)
+//   SESSION GUARDS (impersonation expiry only)
 // ==========================================
-// Shared shop device: after 15 minutes without interaction the screen locks
-// and needs re-authentication. Data stays loaded (a mid-shift lock must not
-// lose the drawer), but nothing is visible or tappable behind the overlay.
-let idleTimer = null;
-let lastActivityAt = Date.now();
-let idleListenersBound = false;
+// No idle lock (owner decision 2026-12-16): the session stays open until
+// logout. Sensitive actions still re-authenticate above. Stale lock state
+// from older versions is cleared so a previously locked phone recovers.
 let impersonationWatchTimer = null;
 
-function hideSessionLock() {
-    AppState.sessionLocked = false;
-    try { localStorage.removeItem('amolnama_locked_at'); localStorage.setItem('amolnama_last_activity', String(Date.now())); } catch (_) {}
-    document.getElementById('modal-session-lock')?.remove?.();
-}
-
-export function lockSessionNow() {
-    if (!auth.currentUser || AppState.sessionLocked) return false;
-    if (AppState.realUserApproved === false) return false; // pending screen already blocks
-    // Unlock needs network re-auth; locking while offline would trap the
-    // agent out of the till with unsynced money (review H8). Defer instead.
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
-    if (typeof document === 'undefined' || !document.body) return false;
-    AppState.sessionLocked = true;
-    try { localStorage.setItem('amolnama_locked_at', String(Date.now())); } catch (_) {}
-    document.getElementById('modal-session-lock')?.remove?.();
-    const overlay = document.createElement('div');
-    overlay.id = 'modal-session-lock';
-    overlay.className = 'modal-overlay active';
-    overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true'); overlay.setAttribute('aria-label', 'Session locked');
-    overlay.style.cssText = 'z-index:10002;display:flex;align-items:center;justify-content:center;background:var(--bg-color,#0e1621);';
-    const who = AppState.realUserNickname || AppState.realUserDisplayName || auth.currentUser.displayName || 'User';
-    overlay.innerHTML = `
-        <div style="text-align:center;padding:32px 24px;max-width:340px;width:calc(100% - 40px);color:var(--text-primary,#fff);">
-            <h2 style="margin:0 0 8px;font-size:1.3rem;font-weight:800;">Session Locked</h2>
-            <p style="margin:0 0 24px;font-size:0.92rem;color:var(--text-secondary,#aaa);"></p>
-            <button type="button" data-lock-unlock style="width:100%;padding:14px;border-radius:14px;border:none;background:var(--accent-color,#007bff);color:#fff;font-weight:800;font-size:1rem;cursor:pointer;margin-bottom:12px;">Unlock</button>
-            <button type="button" data-lock-logout style="width:100%;padding:14px;border-radius:14px;border:1px solid var(--border-color,#444);background:transparent;color:var(--text-primary,#fff);font-weight:700;cursor:pointer;">Log Out</button>
-        </div>`;
-    overlay.querySelector('p').innerText = `Locked after inactivity. Signed in as ${who}. Confirm your identity to continue.`;
-    overlay.querySelector('[data-lock-unlock]').addEventListener('click', () => unlockSession());
-    overlay.addEventListener('click', (e) => e.stopPropagation());
-        overlay.querySelector('[data-lock-logout]').addEventListener('click', () => logout());
-    document.body.appendChild(overlay);
-    return true;
-}
-
-let isUnlocking = false;
-
-/** Re-authenticates and clears the idle lock. Attached to window below. */
-export async function unlockSession() {
-    if (!AppState.sessionLocked || isUnlocking) return false;
-    isUnlocking = true;
+function clearStaleLockState() {
     try {
-        const ok = await reauthenticateCurrentUser({ force: true, title: 'Unlock Session', message: 'Enter your PIN to unlock.' });
-        if (ok) {
-            hideSessionLock();
-            resetIdleTimer();
-            showFlashMessage('Session unlocked');
-            return true;
-        }
-        showAppAlert('Unlock Failed', 'Identity could not be confirmed. Please try again or log out.');
-        return false;
-    } finally {
-        isUnlocking = false;
-    }
-}
-
-if (typeof window !== 'undefined') {
-    window.unlockSession = unlockSession;
-    window.lockSessionNow = lockSessionNow;
-}
-
-function resetIdleTimer() {
-    lastActivityAt = Date.now();
-    if (idleTimer) clearTimeout(idleTimer);
-    if (!auth.currentUser) return;
-    idleTimer = setTimeout(() => {
-        if (Date.now() - lastActivityAt >= IDLE_LOCK_MS) lockSessionNow();
-        else resetIdleTimer();
-    }, IDLE_LOCK_MS);
-}
-
-function noteActivity() {
-    if (AppState.sessionLocked) return;
-    try { localStorage.setItem('amolnama_last_activity', String(Date.now())); } catch (_) {}
-    // Throttle timer churn from scroll/pointermove storms.
-    if (Date.now() - lastActivityAt < 5000 && idleTimer) { lastActivityAt = Date.now(); return; }
-    resetIdleTimer();
+        localStorage.removeItem('amolnama_locked_at');
+        localStorage.removeItem('amolnama_last_activity');
+    } catch (_) {}
 }
 
 function startSessionGuards() {
-    if (typeof document !== 'undefined' && !idleListenersBound) {
-        idleListenersBound = true;
-        ['pointerdown', 'keydown', 'touchstart', 'click'].forEach(evt =>
-            document.addEventListener(evt, noteActivity, { passive: true }));
-        document.addEventListener('visibilitychange', () => {
-            // Timers are throttled in background tabs; enforce on return.
-            if (!document.hidden && auth.currentUser && Date.now() - lastActivityAt >= IDLE_LOCK_MS) {
-                lockSessionNow();
-            }
-        });
-    }
-    // Reload must not bypass the idle lock (review B1): re-lock if we were
-    // locked before reload or idle past the limit while away.
-    try {
-        const lockedAt = Number(localStorage.getItem('amolnama_locked_at')) || 0;
-        const lastAct = Number(localStorage.getItem('amolnama_last_activity')) || 0;
-        if (lockedAt > 0 || (lastAct > 0 && Date.now() - lastAct >= IDLE_LOCK_MS)) {
-            lastActivityAt = lastAct || Date.now() - IDLE_LOCK_MS;
-            lockSessionNow();
-        }
-    } catch (_) {}
-    resetIdleTimer();
+    clearStaleLockState();
     if (!impersonationWatchTimer && typeof setInterval === 'function') {
         impersonationWatchTimer = setInterval(() => { checkImpersonationExpiry(); }, 60 * 1000);
     }
 }
 
 function stopSessionGuards() {
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = null;
-    hideSessionLock();
+    if (impersonationWatchTimer) clearInterval(impersonationWatchTimer);
+    impersonationWatchTimer = null;
+    clearStaleLockState();
 }
 
 /** Ends impersonation once its 30-minute window passes (audit P1-1). */

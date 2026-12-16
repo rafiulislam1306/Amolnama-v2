@@ -11,6 +11,7 @@ const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf-8');
 const indexHtml = read('index.html');
 const styleCss = read('src', 'style.css');
 const mainJs = read('src', 'main.js');
+const authJs = read('src', 'features', 'auth.js');
 const uiHelpers = read('src', 'utils', 'ui-helpers.js');
 const pwaJs = read('src', 'features', 'pwa.js');
 const swJs = read('public', 'sw.js');
@@ -39,7 +40,7 @@ test('index: zoom allowed, CSP meta, no CDN PDF scripts', () => {
     assert.doesNotMatch(indexHtml, /Outfit:wght@400;500;600;700;800;900/);
 });
 
-test('index: live regions, labels, pending/idle screens, install in hub', () => {
+test('index: live regions, labels, pending screen, install in hub', () => {
     assert.match(indexHtml, /id="offline-banner" role="status" aria-live="polite"/);
     assert.match(indexHtml, /id="flash-live-region"[^>]*aria-live="polite"/);
     assert.match(indexHtml, /id="auth-error" role="alert"/);
@@ -49,8 +50,15 @@ test('index: live regions, labels, pending/idle screens, install in hub', () => 
     assert.match(indexHtml, /id="report-date-picker" aria-label="Select report date"/);
     assert.match(indexHtml, /id="pending-approval-screen"[^>]*role="dialog"/);
     assert.match(indexHtml, /id="pending-approval-screen"[\s\S]*?onclick="logout\(\)"/);
-    assert.match(indexHtml, /id="idle-lock-screen"[^>]*role="dialog"/);
-    assert.match(indexHtml, /id="idle-unlock-btn"[^>]*onclick="unlockSession\(\)"/);
+    // Idle lock removed by owner decision (2026-12-16): no lock screen,
+    // no unlock prompt; login/PIN and pending approval stay.
+    assert.doesNotMatch(indexHtml, /idle-lock-screen|idle-unlock-btn|unlockSession/);
+    // No idle-lock timer/overlay is armed anywhere; stale state is cleared.
+    assert.doesNotMatch(authJs, /IDLE_LOCK_MS|lockSessionNow|unlockSession|sessionLocked|noteActivity|resetIdleTimer|idle-lock-screen|modal-session-lock/);
+    assert.doesNotMatch(mainJs, /idle-lock-screen|modal-session-lock/);
+    assert.match(authJs, /removeItem\('amolnama_locked_at'\)/);
+    // Sensitive-action re-auth and Phone+PIN sign-in stay.
+    assert.match(authJs, /reauthenticateCurrentUser/);
     assert.match(indexHtml, /id="install-app-btn-hub" data-install-app/);
     assert.match(indexHtml, /id="ios-install-guidance"/);
     // Header is no longer a giant role=button; a real button opens the hub

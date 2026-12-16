@@ -4231,20 +4231,18 @@ select.settings-input, textarea.settings-input, textarea.pos-input {
     margin-top: 6px; line-height: 1.35;
 }
 
-/* Pending-approval / idle-lock full screens */
-#pending-approval-screen.active, #idle-lock-screen.active {
+/* Pending-approval full screen */
+#pending-approval-screen.active {
     display: flex; align-items: center; justify-content: center;
     background-color: var(--bg-color) !important;
     backdrop-filter: none; -webkit-backdrop-filter: none;
 }
-#pending-approval-screen .modal-content,
-#idle-lock-screen .modal-content {
+#pending-approval-screen .modal-content {
     background: transparent; box-shadow: none; border: none;
     display: flex; flex-direction: column; justify-content: center;
     height: 100%; max-width: 400px; padding: 32px; width: 100%;
 }
-#pending-approval-screen .modal-content::before,
-#idle-lock-screen .modal-content::before { display: none; }
+#pending-approval-screen .modal-content::before { display: none; }
 
 /* Non-blocking PWA update pill */
 .pwa-update-banner {
@@ -4430,9 +4428,9 @@ header { box-shadow: var(--shadow-sm); }
 .btn-primary-full, .btn-outline { min-height: 52px; border-radius: var(--radius-md); font-weight: 800; }
 .hub-close-btn, .modal-close { min-width: var(--tap-min); min-height: var(--tap-min); }
 
-/* Auth / pending / idle: calm, one primary action */
+/* Auth / pending: calm, one primary action */
 .auth-provider-btn { min-height: 56px; border-radius: var(--radius-md) !important; }
-#pending-approval-screen, #idle-lock-screen { text-align: center; }
+#pending-approval-screen { text-align: center; }
 
 /* States: offline, flash, empty, update — designed, not raw */
 #offline-banner { font-weight: 800; letter-spacing: 0.02em; }

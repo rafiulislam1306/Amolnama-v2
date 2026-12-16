@@ -515,7 +515,7 @@ test('Deep Resilience & Adversarial Stress Suite', async (t) => {
         );
         assert.match(
             mainSrc,
-            /!\['modal-auth',\s*'splash-screen',\s*'modal-desk-select',\s*'pending-approval-screen',\s*'idle-lock-screen',\s*'modal-pending-approval',\s*'modal-session-lock'\]\.includes\(m\.id\)/,
+            /!\['modal-auth',\s*'splash-screen',\s*'modal-desk-select',\s*'pending-approval-screen',\s*'modal-pending-approval'\]\.includes\(m\.id\)/,
             'switchTab must never strip .active from blocking auth/splash/desk-select modals'
         );
         assert.match(

@@ -104,7 +104,7 @@ window.Amolnama = {
 // This natively replaces the 80+ manual assignments while keeping legacy HTML onclicks working flawlessly.
 // RESIDUAL (P2-22): this bridge + CSP 'unsafe-inline' remain until inline
 // onclick handlers migrate to addEventListener/delegation tab by tab.
-// approveUser/unlockSession are attached to window by admin/auth themselves,
+// approveUser is attached to window by admin itself,
 // so they are deliberately not imported here (a missing export would break boot).
 Object.keys(window.Amolnama).forEach(key => {
     window[key] = window.Amolnama[key];
@@ -164,13 +164,11 @@ initAuth(
 export function switchTab(tabId, title) {
     if (document.getElementById('modal-auth')?.classList.contains('active') || document.getElementById('splash-screen')?.classList.contains('active')
         || document.getElementById('pending-approval-screen')?.classList.contains('active')
-        || document.getElementById('idle-lock-screen')?.classList.contains('active')
-        || document.getElementById('modal-pending-approval')?.classList.contains('active')
-        || document.getElementById('modal-session-lock')?.classList.contains('active')) {
+        || document.getElementById('modal-pending-approval')?.classList.contains('active')) {
         return;
     }
     document.querySelectorAll('.modal-overlay').forEach(m => {
-        if (!['modal-auth', 'splash-screen', 'modal-desk-select', 'pending-approval-screen', 'idle-lock-screen', 'modal-pending-approval', 'modal-session-lock'].includes(m.id)) {
+        if (!['modal-auth', 'splash-screen', 'modal-desk-select', 'pending-approval-screen', 'modal-pending-approval'].includes(m.id)) {
             m.classList.remove('active');
         }
     });
@@ -354,7 +352,7 @@ function clearLedgerFacet(scope, field) {
 window.clearLedgerFacet = clearLedgerFacet;
 
 window.addEventListener('click', (event) => {
-    if (event.target.classList.contains('modal-overlay') && !['modal-auth', 'splash-screen', 'modal-desk-select', 'pending-approval-screen', 'idle-lock-screen', 'modal-pending-approval', 'modal-session-lock', 'modal-nicknames', 'modal-app-alert', 'modal-close-desk', 'modal-edit-tx', 'modal-sim-onboarding', 'modal-select-recycle-sim'].includes(event.target.id)) {
+    if (event.target.classList.contains('modal-overlay') && !['modal-auth', 'splash-screen', 'modal-desk-select', 'pending-approval-screen', 'modal-pending-approval', 'modal-nicknames', 'modal-app-alert', 'modal-close-desk', 'modal-edit-tx', 'modal-sim-onboarding', 'modal-select-recycle-sim'].includes(event.target.id)) {
         requestCloseModal(event.target.id);
     }
 });
@@ -380,7 +378,7 @@ document.addEventListener('keydown', (event) => {
         const topModalId = getTopModalId();
         const topModal = topModalId ? document.getElementById(topModalId) : null;
         if (topModal) {
-            if (!['splash-screen', 'modal-auth', 'modal-desk-select', 'pending-approval-screen', 'idle-lock-screen', 'modal-pending-approval', 'modal-session-lock'].includes(topModal.id)) {
+            if (!['splash-screen', 'modal-auth', 'modal-desk-select', 'pending-approval-screen', 'modal-pending-approval'].includes(topModal.id)) {
                 if (topModal.id === 'modal-sim-onboarding') {
                     cancelSimOnboarding();
                 } else if (topModal.id === 'modal-edit-tx') {

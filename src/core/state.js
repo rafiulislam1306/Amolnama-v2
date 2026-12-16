@@ -19,7 +19,6 @@ const INITIAL_STATE = {
     // real values from Firestore (approved === false / disabled blocks).
     isApproved: true,
     realUserApproved: true,
-    sessionLocked: false,
     lastError: null,
     
     currentDeskId: null,
