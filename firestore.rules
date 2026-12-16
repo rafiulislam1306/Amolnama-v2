@@ -1,6 +1,11 @@
 rules_version = '2';
 
-// Amolnama-v2 Firestore rules — audit P0-1/P0-2/P1-4/P1-5/P2-2/P2-3/P2-4 rewrite.
+// Amolnama-v2 Firestore rules — audit P0-1/P0-2/P1-5/P2-2/P2-3 rewrite,
+// with role/permission gates matching the pre-upgrade app rules restored
+// per owner decision 2026-12-16 (agents with an open desk do cash actions
+// and main-stock moves; recycle delete Admin/Owner; user management and
+// admin tools Center Admin only, Owner observer; trash restorable by all
+// approved staff; historical txs not role-locked).
 // Backward-compat: existing user docs have NO `approved` field -> approved
 // (grandfathered). Only newly provisioned users get approved:false.
 // Validation is types/ranges/invariants, not exact key sets, so additive
@@ -23,14 +28,10 @@ service cloud.firestore {
       return u.get('approved', true) == true && u.get('disabled', false) != true;
     }
     function isApproved() { return userExists() && approvedOf(me()); }
-    function isOwner() { return isApproved() && myRole() == 'owner'; }
+    function isAdmin() { return isApproved() && myRole() == 'admin'; }
     function isAdminOrOwner() { return isApproved() && myRole() in ['admin', 'owner']; }
     function isManagerOrHigher() {
       return isApproved() && myRole() in ['manager', 'center_manager', 'admin', 'owner'];
-    }
-    function canCash() {
-      return isManagerOrHigher()
-        || (isApproved() && me().get('canPerformCashActions', false) == true);
     }
     function isStr(v, maxLen) { return v is string && v.size() <= maxLen; }
     function isNum(v, lo, hi) { return v is number && v >= lo && v <= hi; }
@@ -51,8 +52,10 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow read: if signedIn() && (uid() == userId || isApproved());
+      // User management is Center Admin only (old rule; Owner is an
+      // observer). An admin may create/promote/change a System Owner.
       allow create: if signedIn() && (
-        (isOwner() || (isAdminOrOwner() && request.resource.data.get('role', 'user') != 'owner'))
+        isAdmin()
         || (uid() == userId
             && request.resource.data.role == 'user'
             && request.resource.data.approved == false
@@ -62,12 +65,7 @@ service cloud.firestore {
             && optStr(request.resource.data, 'displayName', 120))
       );
       allow update: if signedIn() && (
-        isOwner()
-        || (isAdminOrOwner()
-            && (!('role' in request.resource.data) || request.resource.data.role != 'owner'
-                || resource.data.get('role', 'user') == 'owner')
-            && (resource.data.get('role', 'user') != 'owner'
-                || unchanged(['role', 'approved', 'disabled', 'canPerformCashActions'])))
+        isAdmin()
         || (uid() == userId
             && changedOnly(['email', 'displayName', 'nickname', 'assignedDeskId',
                             'assignedDate', 'linkedPhone', 'photoURL',
@@ -77,11 +75,8 @@ service cloud.firestore {
             && optStr(request.resource.data, 'nickname', 60)
             && optStr(request.resource.data, 'linkedPhone', 20))
       );
-      allow delete: if signedIn() && uid() != userId && (
-        isOwner()
-        || (isAdminOrOwner()
-            && (!('role' in resource.data) || !(resource.data.role in ['owner', 'admin'])))
-      );
+      allow delete: if signedIn() && uid() != userId && isAdmin()
+        && (!('role' in resource.data) || !(resource.data.role in ['owner', 'admin']));
     }
 
     // Core shape checks. On create, a missing required field errors ->
@@ -146,12 +141,19 @@ service cloud.firestore {
       let u = me();
       let role = u.get('role', 'user');
       let manager = role in ['manager', 'center_manager', 'admin', 'owner'];
-      let admin = role in ['admin', 'owner'];
-      let cash = manager || u.get('canPerformCashActions', false) == true;
+      // Old cash rule: anyone with an open desk (agents included), admin
+      // always, floor manager only with canPerformCashActions, owner
+      // (observer, no desk) never. Desk/session match is checked below.
+      let cash = role != 'owner'
+        && (role != 'manager' || u.get('canPerformCashActions', false) == true);
       return approvedOf(u)
         && d.isDeleted == false
         && ((d.agentId == uid() && d.type != 'transfer_in')
-            || (admin && d.get('actedByAdminUid', '') == uid())
+            // Main-stock receipt is a self transfer_in with no sentByUid;
+            // old rule: any approved staff with an open desk.
+            || (d.type == 'transfer_in' && d.agentId == uid()
+                && d.payment == 'Received from Main Stock')
+            || (role == 'admin' && d.get('actedByAdminUid', '') == uid())
             || (d.type == 'transfer_in' && d.get('sentByUid', '') == uid())
             || (manager && d.type in ['transfer_in', 'transfer_out'])
             || (d.agentId == 'system' && d.name == 'System Auto-Handover'
@@ -159,7 +161,6 @@ service cloud.firestore {
                 && d.get('createdByUid', '') == uid()
                 && (manager || rolloverClaimedByMe())))
         && (d.type != 'adjustment' || d.name == 'System Auto-Handover' || cash)
-        && (d.payment != 'Received from Main Stock' || manager)
         && (d.get('sessionId', null) == null || d.get('deskId', null) == null
             || d.name == 'System Auto-Handover' || sessionDeskDateMatches(d))
         && validTxCore(d);
@@ -185,6 +186,12 @@ service cloud.firestore {
                   && (!keys.hasAny(['amount', 'qty', 'cashAmt', 'mfsAmt'])
                       || d.get('editHistory', null) is list))
               || keys.hasOnly(['sessionId'])))
+        // Trash restore (old rule): any approved staff may restore any
+        // trashed tx, transfer pairs included; only restore keys change.
+        || (resource.data.get('isDeleted', false) == true && d.isDeleted == false
+            && keys.hasOnly(['isDeleted', 'isRestored', 'restoredBy',
+                             'restoredByUid', 'restoredAt',
+                             'historicalRestoreReason']))
         // Legacy docs that predate validTx shape (missing fields, float
         // qty, split drift) must still be trashable/restorable/healable by
         // their owner or privileged staff; only safe keys may change and
@@ -236,8 +243,13 @@ service cloud.firestore {
             // (review B2); fields are already restricted by changedOnly.
             || changedOnly(['status', 'currentSessionId', 'lastSessionId',
                             'lastSessionDate', 'lastClosingInventory',
-                            'closingSnapshotValid']));
-      allow delete: if isAdminOrOwner();
+                            'closingSnapshotValid'])
+            // Historical edit/restore invalidates the closing snapshot
+            // (old rule: not role-locked), invalidation keys only.
+            || changedOnly(['closingSnapshotValid',
+                            'closingSnapshotInvalidatedAt',
+                            'closingSnapshotInvalidatedByUid']));
+      allow delete: if isAdmin();
     }
 
     function validSession(d) {
@@ -257,14 +269,14 @@ service cloud.firestore {
       allow create: if isApproved() && validSession(request.resource.data);
       allow update: if isApproved() && validSession(request.resource.data)
         && unchanged(['deskId', 'dateStr'])
-        && (unchanged(['openingBalances']) || isAdminOrOwner()
+        && (unchanged(['openingBalances']) || isAdmin()
             // Rollover repair of a blank session only.
             || resource.data.get('provisionalOpening', false) == true
             || (!('openingBalances' in resource.data)
                 || (resource.data.openingBalances.get('cash', 0) == 0
                     && (!('inventory' in resource.data.openingBalances)
                         || resource.data.openingBalances.inventory.size() == 0))));
-      allow delete: if isAdminOrOwner();
+      allow delete: if isAdmin();
     }
 
     match /eod_reports/{reportId} {
@@ -277,7 +289,7 @@ service cloud.firestore {
         && optNum(request.resource.data, 'variance', -9999999, 9999999)
         && optNum(request.resource.data, 'managerDrop', -9999999, 9999999)
         && optNum(request.resource.data, 'retainedFloat', -9999999, 9999999);
-      allow delete: if isAdminOrOwner();
+      allow delete: if isAdmin();
     }
 
     function validRecycle(d) {
@@ -299,7 +311,8 @@ service cloud.firestore {
         && request.resource.data.recycledNumber.matches('^01[3-9][0-9]{8}$');
       allow update: if isApproved() && validRecycle(request.resource.data)
         && unchanged(['recycledNumber', 'appliedById']);
-      allow delete: if isManagerOrHigher();
+      // Old rule: only Admin/Owner delete recycle entries.
+      allow delete: if isAdminOrOwner();
     }
 
     match /global/{docId} {
@@ -321,11 +334,11 @@ service cloud.firestore {
             && (!('rolloverClaimBy' in request.resource.data.diff(resource.data).affectedKeys())
                 || request.resource.data.rolloverClaimBy == uid()))
       );
-      allow delete: if isOwner();
+      allow delete: if isAdmin();
     }
 
     match /audit_logs/{logId} {
-      allow read: if isAdminOrOwner();
+      allow read: if isAdmin();
       // Append-only, actor-bound (P2-5): byUid must be the real auth uid,
       // fields type/size checked so the log cannot be used as free storage
       // or to frame another admin.
@@ -345,7 +358,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
     match /trash_audit/{docId} {
-      allow read: if isAdminOrOwner();
+      allow read: if isAdmin();
       allow create: if isAdminOrOwner()
         && (!('permanentlyDeletedByUid' in request.resource.data)
             || request.resource.data.permanentlyDeletedByUid == uid()

@@ -34,3 +34,18 @@ test('privileged collections are not login-only (P0-2/P1-4/P1-5)', () => {
 test('personal desk bound to owner uid (P0-2)', () => {
   assert.match(rules, /deskId == 'personal_' \+ uid\(\)/);
 });
+
+test('old role/permission gates restored (owner decision 2026-12-16)', () => {
+  // Cash actions: open-desk agents yes, manager needs permission, owner no.
+  assert.match(rules, /let cash = role != 'owner'/);
+  assert.match(rules, /role != 'manager' \|\| u\.get\('canPerformCashActions', false\) == true/);
+  assert.doesNotMatch(rules, /payment != 'Received from Main Stock' \|\| manager/);
+  assert.match(rules, /d\.payment == 'Received from Main Stock'/);
+  // Recycle delete Admin/Owner only, not manager+.
+  assert.doesNotMatch(rules, /recycle_sims[\s\S]*?allow delete: if isManagerOrHigher/);
+  // User management Center Admin only; no owner-mint ban.
+  assert.match(rules, /function isAdmin\(\)/);
+  assert.doesNotMatch(rules, /role', 'user'\) != 'owner'/);
+  // Trash restore by any approved staff, restore keys only.
+  assert.match(rules, /'historicalRestoreReason'/);
+});

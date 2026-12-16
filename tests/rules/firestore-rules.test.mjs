@@ -9,7 +9,11 @@
 // deploy; treat them as unverified until that first CI run.
 // Covers approval gate, ownership, forged fields (P0-2 attack list),
 // XSS-qty type rejection, transfer_in gating, handover claim,
-// legacy-doc updates, admin-cannot-mint-owner, stockGuard session field.
+// legacy-doc updates, stockGuard session field, and the pre-upgrade
+// role/permission rules restored 2026-12-16 (agent cash actions and
+// main-stock moves, recycle delete Admin/Owner only, user management
+// Center Admin only incl. minting/changing Owner, trash restore by
+// all approved staff, historical txs not role-locked).
 import test, { before, after, beforeEach } from 'node:test';
 import {
     initializeTestEnvironment,
@@ -25,7 +29,9 @@ let testEnv;
 const USERS = {
     owner: { role: 'owner', approved: true, email: 'owner@shop.test', displayName: 'Owner' },
     admin: { role: 'admin', approved: true, email: 'admin@shop.test', displayName: 'Admin' },
-    manager: { role: 'manager', approved: true, email: 'mgr@shop.test', displayName: 'Manager' },
+    manager: { role: 'manager', approved: true, canPerformCashActions: false, email: 'mgr@shop.test', displayName: 'Manager' },
+    cashManager: { role: 'manager', approved: true, canPerformCashActions: true, email: 'cashmgr@shop.test', displayName: 'Cash Manager' },
+    centerManager: { role: 'center_manager', approved: true, email: 'cm@shop.test', displayName: 'Center Manager' },
     agent: { role: 'user', approved: true, canPerformCashActions: false, email: 'agent@shop.test', displayName: 'Agent' },
     cashAgent: { role: 'user', approved: true, canPerformCashActions: true, email: 'cash@shop.test', displayName: 'Cash Agent' },
     legacy: { role: 'user', email: 'legacy@shop.test', displayName: 'Legacy Staff' }, // no approved field
@@ -185,28 +191,49 @@ test('split that does not sum to amount is rejected', async () => {
         validTx({ amount: 100, cashAmt: 10, mfsAmt: 10, payment: 'Split', clientTxId: 'split', docId: 'tx_split' })));
 });
 
-test('cash adjustment requires cash permission', async () => {
+test('cash adjustment: old rule - open-desk agent yes, manager needs permission, owner no', async () => {
     const drop = validTx({
         type: 'adjustment', name: 'Manager Drop', trackAs: 'Physical Cash',
         amount: 100, cashAmt: -100, payment: 'Dropped to Manager',
         clientTxId: 'drop', docId: 'tx_drop'
     });
-    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_drop'), drop));
-    await assertSucceeds(setDoc(doc(db('cashAgent'), 'transactions', 'tx_drop'),
-        { ...drop, agentId: 'cashAgent' }));
-    await assertSucceeds(setDoc(doc(db('manager'), 'transactions', 'tx_drop2'),
+    // Floor agent with an open desk (session matches) can do cash actions.
+    await assertSucceeds(setDoc(doc(db('agent'), 'transactions', 'tx_drop'), drop));
+    // Floor manager without Allow Cash Actions cannot; with it, can.
+    await assertFails(setDoc(doc(db('manager'), 'transactions', 'tx_drop2'),
         { ...drop, agentId: 'manager', clientTxId: 'drop2', docId: 'tx_drop2' }));
+    await assertSucceeds(setDoc(doc(db('cashManager'), 'transactions', 'tx_drop2'),
+        { ...drop, agentId: 'cashManager', clientTxId: 'drop2', docId: 'tx_drop2' }));
+    // Owner is an observer (no desk): no cash actions. Pending: no.
+    await assertFails(setDoc(doc(db('owner'), 'transactions', 'tx_drop3'),
+        { ...drop, agentId: 'owner', clientTxId: 'drop3', docId: 'tx_drop3' }));
+    await assertFails(setDoc(doc(db('pending'), 'transactions', 'tx_drop4'),
+        { ...drop, agentId: 'pending', clientTxId: 'drop4', docId: 'tx_drop4' }));
+    // Center manager and admin can.
+    await assertSucceeds(setDoc(doc(db('centerManager'), 'transactions', 'tx_drop5'),
+        { ...drop, agentId: 'centerManager', clientTxId: 'drop5', docId: 'tx_drop5' }));
 });
 
-test('main stock receipt requires manager+', async () => {
+test('main stock receipt/return: old rule - any open-desk staff', async () => {
+    // App shape: self transfer_in, no sentByUid.
     const mainStock = validTx({
         type: 'transfer_in', amount: 0, cashAmt: 0, qty: 5,
-        payment: 'Received from Main Stock', sentByUid: 'agent',
+        payment: 'Received from Main Stock',
         clientTxId: 'main', docId: 'tx_main'
     });
-    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_main'), mainStock));
-    await assertSucceeds(setDoc(doc(db('manager'), 'transactions', 'tx_main'),
-        { ...mainStock, agentId: 'manager', sentByUid: 'manager' }));
+    await assertSucceeds(setDoc(doc(db('agent'), 'transactions', 'tx_main'), mainStock));
+    // Forging main stock into someone else's drawer still fails.
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_main2'),
+        { ...mainStock, agentId: 'cashAgent', clientTxId: 'main2', docId: 'tx_main2' }));
+    await assertFails(setDoc(doc(db('pending'), 'transactions', 'tx_main3'),
+        { ...mainStock, agentId: 'pending', clientTxId: 'main3', docId: 'tx_main3' }));
+    // Return to main stock by agent (self transfer_out).
+    await assertSucceeds(setDoc(doc(db('agent'), 'transactions', 'tx_ret'),
+        validTx({
+            type: 'transfer_out', amount: 0, cashAmt: 0, qty: 2,
+            payment: 'Returned to Main Stock',
+            clientTxId: 'ret', docId: 'tx_ret'
+        })));
 });
 
 test('transfer_in must come from sender or manager', async () => {
@@ -268,13 +295,16 @@ test('legacy tx shape remains trashable by owner', async () => {
 
 // ---------- Users / hierarchy (P2-4) ----------
 
-test('admin cannot mint owner or demote owner', async () => {
-    await assertFails(updateDoc(doc(db('admin'), 'users', 'agent'), { role: 'owner' }));
-    await assertFails(updateDoc(doc(db('admin'), 'users', 'owner'), { role: 'user' }));
-    await assertFails(setDoc(doc(db('admin'), 'users', 'newowner'), {
+test('user management admin-only; admin may mint/change owner (old rule)', async () => {
+    await assertSucceeds(updateDoc(doc(db('admin'), 'users', 'agent'), { role: 'owner' }));
+    await assertSucceeds(updateDoc(doc(db('admin'), 'users', 'owner'), { role: 'user' }));
+    await assertSucceeds(setDoc(doc(db('admin'), 'users', 'newowner'), {
         role: 'owner', approved: true, email: 'n@x.test', displayName: 'New Owner'
     }));
-    await assertSucceeds(updateDoc(doc(db('owner'), 'users', 'agent'), { role: 'manager' }));
+    // Owner is an observer: cannot manage users or approve.
+    await assertFails(updateDoc(doc(db('owner'), 'users', 'cashAgent'), { role: 'manager' }));
+    await assertFails(updateDoc(doc(db('owner'), 'users', 'pending'), { approved: true }));
+    await assertFails(updateDoc(doc(db('manager'), 'users', 'pending'), { approved: true }));
 });
 
 test('self-update limited to profile fields', async () => {
@@ -352,6 +382,7 @@ test('audit logs append-only with actor binding', async () => {
     await assertFails(updateDoc(doc(db('admin'), 'audit_logs', 'log1'), { action: 'edited' }));
     await assertFails(deleteDoc(doc(db('owner'), 'audit_logs', 'log1')));
     await assertFails(getDoc(doc(db('agent'), 'audit_logs', 'log1')));
+    await assertFails(getDoc(doc(db('owner'), 'audit_logs', 'log1')));
     await assertSucceeds(getDoc(doc(db('admin'), 'audit_logs', 'log1')));
 });
 
@@ -400,4 +431,61 @@ test('trash_audit tombstone actor bound to deleter', async () => {
     await assertFails(setDoc(doc(db('agent'), 'trash_audit', 'tx_gone3'), {
         docId: 'tx_gone3', permanentlyDeletedByUid: 'agent'
     }));
+});
+
+test('recycle delete Admin/Owner only (old rule)', async () => {
+    const seed = async (id) => testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'recycle_sims', id), {
+            recycledNumber: '01712345678', status: 'arrived', appliedById: 'agent'
+        });
+    });
+    await seed('sim_del');
+    await assertFails(deleteDoc(doc(db('agent'), 'recycle_sims', 'sim_del')));
+    await assertFails(deleteDoc(doc(db('manager'), 'recycle_sims', 'sim_del')));
+    await assertFails(deleteDoc(doc(db('centerManager'), 'recycle_sims', 'sim_del')));
+    await assertSucceeds(deleteDoc(doc(db('owner'), 'recycle_sims', 'sim_del')));
+    await seed('sim_del2');
+    await assertSucceeds(deleteDoc(doc(db('admin'), 'recycle_sims', 'sim_del2')));
+});
+
+test('trash restore by any approved staff, restore keys only (old rule)', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'transactions', 'tx_trashed'), validTx({
+            clientTxId: 'trashed', docId: 'tx_trashed', isDeleted: true,
+            transferGroupId: 'tr_1'
+        }));
+    });
+    const restore = {
+        isDeleted: false, isRestored: true, restoredBy: 'Cash Agent',
+        restoredByUid: 'cashAgent', restoredAt: 'Wed Dec 16 2026'
+    };
+    // Pending staff cannot; money cannot change under cover of restore.
+    await assertFails(updateDoc(doc(db('pending'), 'transactions', 'tx_trashed'), restore));
+    await assertFails(updateDoc(doc(db('cashAgent'), 'transactions', 'tx_trashed'),
+        { ...restore, amount: 999, cashAmt: 999 }));
+    // Another agent restores someone else's trashed transfer tx.
+    await assertSucceeds(updateDoc(doc(db('cashAgent'), 'transactions', 'tx_trashed'), restore));
+});
+
+test('historical tx edit not role-locked for its owner agent (old rule)', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'transactions', 'tx_hist'), validTx({
+            clientTxId: 'hist', docId: 'tx_hist', dateStr: '01/12/2026',
+            sessionId: 'sess_old', deskId: 'desk_1'
+        }));
+    });
+    await assertSucceeds(updateDoc(doc(db('agent'), 'transactions', 'tx_hist'),
+        { amount: 60, cashAmt: 60 }));
+    // Ownership still applies: another agent cannot edit it.
+    await assertFails(updateDoc(doc(db('cashAgent'), 'transactions', 'tx_hist'),
+        { amount: 70, cashAmt: 70 }));
+});
+
+test('force transfer by agent: sender-stamped pair allowed (old rule)', async () => {
+    await assertSucceeds(setDoc(doc(db('agent'), 'transactions', 'tx_force_in'), validTx({
+        type: 'transfer_in', amount: 0, cashAmt: 0, qty: 1,
+        payment: 'Received from Desk 1', agentId: 'cashAgent',
+        sentByUid: 'agent', forceTransfer: true, isRemoteTransfer: true,
+        transferGroupId: 'tr_force', clientTxId: 'force', docId: 'tx_force_in'
+    })));
 });
