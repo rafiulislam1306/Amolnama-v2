@@ -9,7 +9,8 @@ import { DEFAULT_LOW_STOCK_THRESHOLD, normalizeThreshold, parseOptionalItemThres
 import { canStartImpersonation, requireRealRole, getRealRole, getImpersonationAuditMeta, DEFAULT_AVATAR_SVG } from '../utils/impersonation.js';
 import { ReadCache, invalidateUserCaches, invalidateDeskCaches } from '../utils/read-cache.js';
 import { writeGuardedTransactions, isStockGuardError } from './stock-guard-write.js';
-import { selectTodaysOpenSessions, resolveDrawerDisplay, isPersonalDrawerId } from '../utils/desk-session.js';
+import { selectTodaysOpenSessions, resolveDrawerDisplay, isPersonalDrawerId, isAgentLessSession, isEmptySession } from '../utils/desk-session.js';
+import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
 import { roleLabel, userStatus, userDisplayTitle, validateNickname, sortUsersForManagement, matchesUserRoleFilter, countUsersByFilter, validateUserDelete, userActivityLine } from '../utils/user-management.js';
 
 let isSaving = false;
@@ -1964,20 +1965,49 @@ export async function populateAdminTransferSection() {
 
         for (const docSnap of todaysSessions) {
             const deskData = docSnap.data;
-            let userData = null;
+            let userData = undefined;
             let deskInfo = null;
             try {
-                if (isPersonalDrawerId(deskData.deskId)) {
-                    const uid = deskData.deskId.slice('personal_'.length);
-                    const uSnap = await getDoc(doc(db, 'users', uid));
+                const ownerUid = isPersonalDrawerId(deskData.deskId)
+                    ? deskData.deskId.slice('personal_'.length)
+                    : (deskData.openedByUid || null);
+                if (ownerUid) {
+                    const uSnap = await getDoc(doc(db, 'users', ownerUid));
                     userData = uSnap.exists() ? uSnap.data() : null;
-                } else {
+                }
+                if (!isPersonalDrawerId(deskData.deskId)) {
                     const deskSnap = await getDoc(doc(db, 'desks', deskData.deskId));
                     deskInfo = deskSnap.exists() ? deskSnap.data() : null;
                 }
-            } catch (e) { console.error(e); }
+            } catch (e) { userData = undefined; console.error(e); }
 
-            const resolvedName = resolveDrawerDisplay({ session: deskData, userData, deskDocData: deskInfo });
+            // Hide empty agent-less ghosts ("Rangpur") here too; a ghost
+            // holding cash/stock/txs stays selectable for recovery.
+            const isAgentLess = isAgentLessSession({ session: deskData, userData });
+            if (isAgentLess) {
+                const sessionTxs = (AppState.transactions || []).filter(tx => txBelongsToDeskOnDate(tx, {
+                    deskId: deskData.deskId, sessionId: docSnap.id, dateStr: getStrictDate()
+                }));
+                let liveCash = roundMoney(num(deskData.openingBalances?.cash));
+                const liveInv = {};
+                Object.entries(deskData.openingBalances?.inventory || {}).forEach(([k, v]) => {
+                    const nk = getNormalizedTrackAs(k);
+                    liveInv[nk] = (liveInv[nk] || 0) + Math.trunc(num(v));
+                });
+                sessionTxs.forEach(tx => {
+                    const safeCashAmt = (tx.cashAmt !== undefined && tx.cashAmt !== null) ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+                    liveCash = roundMoney(liveCash + safeCashAmt);
+                    const change = getInventoryChange(tx);
+                    if (change !== 0) {
+                        const nk = getNormalizedTrackAs(tx.trackAs);
+                        liveInv[nk] = (liveInv[nk] || 0) + change;
+                    }
+                });
+                const totalStockQty = Object.values(liveInv).reduce((sum, qty) => sum + Math.max(0, Math.trunc(num(qty))), 0);
+                if (isEmptySession({ totalStockQty, liveCash, txCount: sessionTxs.length })) continue;
+            }
+
+            const resolvedName = resolveDrawerDisplay({ session: deskData, userData: userData || null, deskDocData: deskInfo, isAgentLess });
             optionsHTML += `<option value="${escapeHtml(deskData.deskId)}|${escapeHtml(docSnap.id)}|${escapeHtml(deskData.openedByUid || '')}|${escapeHtml((resolvedName.agentName || '').replace(/\|/g, ''))}">${escapeHtml(resolvedName.displayDeskName)}</option>`;
         }
 

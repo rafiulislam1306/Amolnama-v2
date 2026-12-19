@@ -20,7 +20,7 @@ globalThis.document = {
 };
 globalThis.requestAnimationFrame = (callback) => callback();
 
-const { selectTodaysOpenSessions, resolveDrawerDisplay, isSessionForToday, dhakaDateStr } = await import('../src/utils/desk-session.js');
+const { selectTodaysOpenSessions, resolveDrawerDisplay, isSessionForToday, dhakaDateStr, isAgentLessSession } = await import('../src/utils/desk-session.js');
 const { createReadCache } = await import('../src/utils/read-cache.js');
 const { shouldIncludeDeskOnFloor } = await import('../src/features/desk.js');
 const { shouldIncludeTransferTarget } = await import('../src/features/transfers.js');
@@ -183,5 +183,48 @@ test('Suite: drawer name resolution', async (t) => {
         assert.equal(resolved.displayDeskName, 'Counter 1');
         assert.equal(resolved.agentName, 'Sakib');
         assert.equal(resolved.isPersonalDrawer, false);
+    });
+});
+
+test('Suite: agent-less ghost drawer (Rangpur, 2026-12-19)', async (t) => {
+    const ghost = { deskId: 'personal_ghostuid', deskName: "Rangpur's Drawer", openedBy: 'Rangpur' };
+
+    await t.test('personal drawer with no users doc is agent-less; unchecked/real user is not', () => {
+        assert.equal(isAgentLessSession({ session: ghost, userData: null }), true);
+        assert.equal(isAgentLessSession({ session: ghost, userData: undefined }), false);
+        assert.equal(isAgentLessSession({ session: ghost, userData: { nickname: 'Rangpur' } }), false);
+        // Shared desk: System/None/empty openedBy with no user = agent-less;
+        // a real openedBy name or a user doc means an agent is there.
+        assert.equal(isAgentLessSession({ session: { deskId: 'desk_9', openedBy: 'System' }, userData: undefined }), true);
+        assert.equal(isAgentLessSession({ session: { deskId: 'desk_9', openedBy: 'None' }, userData: null }), true);
+        assert.equal(isAgentLessSession({ session: { deskId: 'desk_9', openedBy: 'Sakib' }, userData: null }), false);
+        assert.equal(isAgentLessSession({ session: { deskId: 'desk_9', openedBy: 'System', openedByUid: 'u1' }, userData: { nickname: 'Sakib' } }), false);
+    });
+
+    await t.test('empty ghost hidden on Floor and in transfer destinations', () => {
+        const empty = { hasSalesActivity: false, totalStockQty: 0, liveCash: 0, txCount: 0 };
+        assert.equal(shouldIncludeDeskOnFloor({ session: ghost, isMyDesk: false, isAgentLess: true, ...empty }), false);
+        assert.equal(shouldIncludeTransferTarget({ deskData: ghost, currentDeskId: 'personal_me', isAgentLess: true, ...empty }), false);
+        const sharedGhost = { deskId: 'desk_9', deskName: 'Rangpur', openedBy: 'System' };
+        assert.equal(shouldIncludeDeskOnFloor({ session: sharedGhost, isMyDesk: false, isAgentLess: true, ...empty }), false);
+        assert.equal(shouldIncludeTransferTarget({ deskData: sharedGhost, currentDeskId: 'personal_me', isAgentLess: true, ...empty }), false);
+    });
+
+    await t.test('ghost with stock/cash/txs stays visible with honest no-agent label', () => {
+        assert.equal(shouldIncludeDeskOnFloor({ session: ghost, isMyDesk: false, isAgentLess: true, hasSalesActivity: false, totalStockQty: 5, liveCash: 0, txCount: 0 }), true);
+        assert.equal(shouldIncludeTransferTarget({ deskData: ghost, currentDeskId: 'personal_me', isAgentLess: true, hasSalesActivity: false, totalStockQty: 0, liveCash: 100, txCount: 0 }), true);
+        assert.equal(shouldIncludeDeskOnFloor({ session: ghost, isMyDesk: false, isAgentLess: true, hasSalesActivity: false, totalStockQty: 0, liveCash: 0, txCount: 2 }), true);
+        const resolved = resolveDrawerDisplay({ session: ghost, userData: null, isAgentLess: true });
+        assert.equal(resolved.displayDeskName, "Rangpur's Drawer");
+        assert.equal(resolved.agentName, 'None');
+    });
+
+    await t.test('real agent empty drawer still Floor-visible and transfer destination', () => {
+        const real = { deskId: 'personal_agent1', deskName: "Sakib's Drawer", openedBy: 'Sakib' };
+        const empty = { hasSalesActivity: false, totalStockQty: 0, liveCash: 0, txCount: 0 };
+        assert.equal(shouldIncludeDeskOnFloor({ session: real, isMyDesk: false, isAgentLess: false, ...empty }), true);
+        assert.equal(shouldIncludeTransferTarget({ deskData: real, currentDeskId: 'personal_me', isAgentLess: false, ...empty }), true);
+        const resolved = resolveDrawerDisplay({ session: real, userData: { nickname: 'Sakib' }, isAgentLess: false });
+        assert.equal(resolved.agentName, 'Sakib');
     });
 });

@@ -4,9 +4,9 @@ import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { generateReceiptNo, generateTxId, generateUuid, roundMoney, num, getStrictDate, isViewingHistoricalDate, escapeHtml } from '../utils/helpers.js';
 import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
-import { selectTodaysOpenSessions, shouldIncludeTransferDestination, resolveDrawerDisplay, isPersonalDrawerId } from '../utils/desk-session.js';
+import { selectTodaysOpenSessions, shouldIncludeTransferDestination, resolveDrawerDisplay, isPersonalDrawerId, isAgentLessSession } from '../utils/desk-session.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, setButtonLoading, refreshCustomDropdowns, markInputError, clearInputError } from '../utils/ui-helpers.js';
-import { passStockFirewall, getPhysicalItems, getNormalizedTrackAs, getAvailableStock, getDrawerCash } from './inventory.js';
+import { passStockFirewall, getPhysicalItems, getNormalizedTrackAs, getAvailableStock, getDrawerCash, getInventoryChange } from './inventory.js';
 import { ensureFreshTodaySession } from './desk.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 import { ReadCache, CACHE_TTL, invalidateDeskCaches } from '../utils/read-cache.js';
@@ -476,16 +476,22 @@ export async function saveReturnStock() {
 
 let cachedDeskStocks = {};
 
-export function shouldIncludeTransferTarget({ deskData, sessionId = null, currentDeskId, currentSessionId = null }) {
-    // Every desk open today is a destination — no ghost/activity filter.
-    // An agent who just opened a shared desk has no sales, stock or cash
-    // yet, and the transfer is how they receive stock; hiding them here
-    // (the old Floor ghost rule) made floor agents vanish from this list.
+export function shouldIncludeTransferTarget({ deskData, sessionId = null, currentDeskId, currentSessionId = null, isAgentLess = false, hasSalesActivity = false, totalStockQty = 0, liveCash = 0, txCount = null }) {
+    // Every real agent's desk open today is a destination — no
+    // activity filter. An agent who just opened a desk has no sales,
+    // stock or cash yet, and the transfer is how they receive stock.
+    // Only an empty agent-less ghost (no user account behind it, e.g.
+    // "Rangpur") is excluded: nobody is there to receive anything.
     return shouldIncludeTransferDestination({
         session: deskData,
         sessionId,
         currentDeskId,
-        currentSessionId
+        currentSessionId,
+        isAgentLess,
+        hasSalesActivity,
+        totalStockQty,
+        liveCash,
+        txCount
     });
 }
 
@@ -548,11 +554,15 @@ export async function openDeskTransfer() {
                 dateStr: todayStr
             }));
             let grossInv = {};
+            let liveInv = {};
+            let liveCash = roundMoney(num(deskData.openingBalances?.cash));
             Object.entries(deskData.openingBalances?.inventory || {}).forEach(([k, v]) => {
                 const nk = getNormalizedTrackAs(k);
                 grossInv[nk] = (grossInv[nk] || 0) + Math.trunc(num(v));
+                liveInv[nk] = (liveInv[nk] || 0) + Math.trunc(num(v));
             });
 
+            let hasSalesActivity = false;
             sessionTxs.forEach(tx => {
                 const normTrackAs = getNormalizedTrackAs(tx.trackAs);
                 if (tx.type === 'transfer_in') {
@@ -560,38 +570,49 @@ export async function openDeskTransfer() {
                 } else if (tx.type === 'transfer_out') {
                     grossInv[normTrackAs] = (grossInv[normTrackAs] || 0) - Math.abs(Math.trunc(num(tx.qty)));
                 }
+                const safeCashAmt = (tx.cashAmt !== undefined && tx.cashAmt !== null) ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+                liveCash = roundMoney(liveCash + safeCashAmt);
+                const change = getInventoryChange(tx);
+                if (change !== 0) liveInv[normTrackAs] = (liveInv[normTrackAs] || 0) + change;
+                if (tx.type === 'Item' || tx.type === 'ERS' || tx.type === 'sale') hasSalesActivity = true;
             });
+            const totalStockQty = Object.values(liveInv).reduce((sum, qty) => sum + Math.max(0, Math.trunc(num(qty))), 0);
 
             // Cache Gross Inventory (Opening + Main Stock) for pure math suggestions
             cachedDeskStocks[deskData.deskId] = grossInv;
 
-            if (shouldIncludeTransferTarget({ deskData, sessionId: sid, currentDeskId: AppState.currentDeskId, currentSessionId: AppState.currentSessionId })) {
-                // Same name resolution as Floor: nickname first, even over
-                // a generic/stale deskName like "Personal Drawer".
-                let userData = null;
-                let deskInfo = null;
-                try {
-                    if (isPersonalDrawerId(deskData.deskId)) {
-                        const uid = deskData.deskId.slice('personal_'.length);
-                        userData = await ReadCache.getOrFetch(`user_doc:${uid}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
-                            const uSnap = await getDoc(doc(db, 'users', uid));
-                            return uSnap.exists() ? uSnap.data() : null;
-                        });
-                    } else {
-                        deskInfo = await ReadCache.getOrFetch(`desk_doc:${deskData.deskId}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
-                            const dSnap = await getDoc(doc(db, 'desks', deskData.deskId));
-                            return dSnap.exists() ? dSnap.data() : null;
-                        });
-                    }
-                } catch (e) { console.error(e); }
+            // Same name resolution as Floor: nickname first, even over
+            // a generic/stale deskName like "Personal Drawer". The user
+            // lookup also decides agent-less ghosts ("Rangpur").
+            let userData = undefined;
+            let deskInfo = null;
+            try {
+                const ownerUid = isPersonalDrawerId(deskData.deskId)
+                    ? deskData.deskId.slice('personal_'.length)
+                    : (deskData.openedByUid || null);
+                if (ownerUid) {
+                    userData = await ReadCache.getOrFetch(`user_doc:${ownerUid}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
+                        const uSnap = await getDoc(doc(db, 'users', ownerUid));
+                        return uSnap.exists() ? uSnap.data() : null;
+                    });
+                }
+                if (!isPersonalDrawerId(deskData.deskId)) {
+                    deskInfo = await ReadCache.getOrFetch(`desk_doc:${deskData.deskId}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
+                        const dSnap = await getDoc(doc(db, 'desks', deskData.deskId));
+                        return dSnap.exists() ? dSnap.data() : null;
+                    });
+                }
+            } catch (e) { userData = undefined; console.error(e); }
 
-                const resolvedName = resolveDrawerDisplay({ session: deskData, userData, deskDocData: deskInfo });
+            const isAgentLess = isAgentLessSession({ session: deskData, userData });
+            if (shouldIncludeTransferTarget({ deskData, sessionId: sid, currentDeskId: AppState.currentDeskId, currentSessionId: AppState.currentSessionId, isAgentLess, hasSalesActivity, totalStockQty, liveCash, txCount: sessionTxs.length })) {
+                const resolvedName = resolveDrawerDisplay({ session: deskData, userData: userData || null, deskDocData: deskInfo, isAgentLess });
                 const displayName = resolvedName.displayDeskName;
                 const agentName = resolvedName.agentName;
 
                 // Heal the session doc when the resolved name differs.
                 const healFields = {};
-                if (resolvedName.isPersonalDrawer && agentName !== 'Agent') {
+                if (resolvedName.isPersonalDrawer && agentName !== 'Agent' && agentName !== 'None') {
                     if (deskData.deskName !== displayName) healFields.deskName = displayName;
                     if (deskData.openedBy !== agentName) healFields.openedBy = agentName;
                 } else if (!resolvedName.isPersonalDrawer && deskInfo?.name && deskData.deskName !== displayName) {
@@ -604,7 +625,7 @@ export async function openDeskTransfer() {
 
                 // Shared desks show the agent sitting there too, so the
                 // sender can find a floor agent by name, not just desk name.
-                const optionLabel = (!resolvedName.isPersonalDrawer && agentName && agentName !== 'Agent')
+                const optionLabel = (!resolvedName.isPersonalDrawer && agentName && agentName !== 'Agent' && agentName !== 'None')
                     ? `${displayName} — ${agentName}`
                     : displayName;
                 destinationOptions.push({

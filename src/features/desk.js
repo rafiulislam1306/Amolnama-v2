@@ -4,7 +4,7 @@ import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { getStrictDate, getBusinessISODate, escapeHtml, escapeJsSingleQuote, generateTxId, roundMoney, num, safeStorageGetJson, safeStorageSet } from '../utils/helpers.js';
 import { isSessionForDate, txBelongsToDeskOnDate, findOrphanedDeskTransactions } from '../utils/session-guard.js';
-import { selectTodaysOpenSessions, shouldIncludeDeskSession, resolveDrawerDisplay, isPersonalDrawerId } from '../utils/desk-session.js';
+import { selectTodaysOpenSessions, shouldIncludeDeskSession, resolveDrawerDisplay, isPersonalDrawerId, isAgentLessSession } from '../utils/desk-session.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal } from '../utils/ui-helpers.js';
 import { getInventoryChange, getNormalizedTrackAs } from './inventory.js';
 import { canUserPerformCashActions, openManagerCashModal } from './transfers.js';
@@ -861,17 +861,20 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
 // ==========================================
 //    FLOOR MAP UI & DRAWER ROUTING
 // ==========================================
-export function shouldIncludeDeskOnFloor({ session, isMyDesk, hasSalesActivity, totalStockQty, liveCash }) {
+export function shouldIncludeDeskOnFloor({ session, isMyDesk, hasSalesActivity, totalStockQty, liveCash, isAgentLess = false, txCount = null }) {
     // Shared with Desk Transfer (utils/desk-session.js) so both surfaces
     // show/hide the same drawers: ghost shared desks hidden, personal
-    // drawers and the current desk always shown.
+    // drawers and the current desk always shown — except an empty
+    // agent-less ghost drawer (no user account, no cash/stock/txs).
     return shouldIncludeDeskSession({
         session,
         isMyDesk,
         currentDeskId: AppState.currentDeskId,
         hasSalesActivity,
         totalStockQty,
-        liveCash
+        liveCash,
+        isAgentLess,
+        txCount
     });
 }
 
@@ -1019,10 +1022,6 @@ export async function renderLiveFloorTab() {
                 }
             });
 
-            if (!shouldIncludeDeskOnFloor({ session, isMyDesk, hasSalesActivity, totalStockQty, liveCash })) {
-                continue;
-            }
-
             let invDisplay = '';
             let sortedLiveInv = Object.entries(liveInv).sort((a, b) => {
                 let indexA = priorityInventorySortOrder.indexOf(a[0]);
@@ -1057,24 +1056,32 @@ export async function renderLiveFloorTab() {
             // Transfer): nickname wins even over a generic/stale deskName
             // like "Personal Drawer" — the old self-heal only ran when
             // deskName was missing, so the nickname never appeared.
-            let userDocData = null;
+            let userDocData = undefined;
             let deskDocData = null;
             try {
-                if (isPersonalDrawerId(session.deskId)) {
-                    const uid = session.deskId.slice('personal_'.length);
-                    userDocData = await ReadCache.getOrFetch(`user_doc:${uid}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
-                        const uSnap = await getDoc(doc(db, 'users', uid));
+                const ownerUid = isPersonalDrawerId(session.deskId)
+                    ? session.deskId.slice('personal_'.length)
+                    : (session.openedByUid || null);
+                if (ownerUid) {
+                    userDocData = await ReadCache.getOrFetch(`user_doc:${ownerUid}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
+                        const uSnap = await getDoc(doc(db, 'users', ownerUid));
                         return uSnap.exists() ? uSnap.data() : null;
                     });
-                } else if (!session.deskName) {
+                }
+                if (!isPersonalDrawerId(session.deskId) && !session.deskName) {
                     deskDocData = await ReadCache.getOrFetch(`desk_doc:${session.deskId}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
                         const dSnap = await getDoc(doc(db, 'desks', session.deskId));
                         return dSnap.exists() ? dSnap.data() : null;
                     });
                 }
-            } catch (e) { /* fall back to session fields below */ }
+            } catch (e) { userDocData = undefined; /* lookup failed: never hide on a guess */ }
 
-            const resolvedName = resolveDrawerDisplay({ session, userData: userDocData, deskDocData });
+            const isAgentLess = isAgentLessSession({ session, userData: userDocData });
+            if (!shouldIncludeDeskOnFloor({ session, isMyDesk, hasSalesActivity, totalStockQty, liveCash, isAgentLess, txCount: sessionTxs.length })) {
+                continue;
+            }
+
+            const resolvedName = resolveDrawerDisplay({ session, userData: userDocData || null, deskDocData, isAgentLess });
             let displayDeskName = resolvedName.displayDeskName;
             let agentNamesStr = resolvedName.agentName;
 
@@ -1082,7 +1089,7 @@ export async function renderLiveFloorTab() {
             // surfaces and future renders agree. Never overwrite openedBy
             // with the unknown-agent fallback.
             const healFields = {};
-            if (resolvedName.isPersonalDrawer && resolvedName.agentName !== 'Agent') {
+            if (resolvedName.isPersonalDrawer && resolvedName.agentName !== 'Agent' && resolvedName.agentName !== 'None') {
                 if (session.deskName !== displayDeskName) healFields.deskName = displayDeskName;
                 if (session.openedBy !== agentNamesStr) healFields.openedBy = agentNamesStr;
             } else if (!resolvedName.isPersonalDrawer && deskDocData?.name && session.deskName !== displayDeskName) {

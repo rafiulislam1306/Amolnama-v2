@@ -73,13 +73,26 @@ export function selectTodaysOpenSessions(openSessionsList, todayStr) {
  * who just opened a shared desk has no sales/stock/cash yet, and a transfer
  * is often exactly how they receive stock.
  */
-export function shouldIncludeDeskSession({ session, isMyDesk = false, currentDeskId = null, hasSalesActivity, totalStockQty, liveCash } = {}) {
+export function shouldIncludeDeskSession({ session, isMyDesk = false, currentDeskId = null, hasSalesActivity, totalStockQty, liveCash, isAgentLess = false, txCount = null } = {}) {
     if (!session || !session.deskId) return false;
     const isCurrentDesk = Boolean(isMyDesk || (currentDeskId && session.deskId === currentDeskId));
+    // Agent-less ghost (e.g. "Rangpur's Drawer": no such user account, no
+    // active agent) with no cash, no stock and no transactions today is
+    // not a real drawer — hide it. With money/stock/txs it stays visible
+    // (money safety) under an honest no-agent label.
+    if (isAgentLess && !isCurrentDesk && isEmptySession({ hasSalesActivity, totalStockQty, liveCash, txCount })) {
+        return false;
+    }
     if (!isPersonalDrawerId(session.deskId) && !isCurrentDesk && !hasSalesActivity && totalStockQty === 0 && liveCash === 0) {
         return false;
     }
     return true;
+}
+
+/** No cash, no stock, no transactions today. */
+export function isEmptySession({ hasSalesActivity = false, totalStockQty = 0, liveCash = 0, txCount = null } = {}) {
+    if (hasSalesActivity || totalStockQty !== 0 || liveCash !== 0) return false;
+    return txCount === null || txCount === 0;
 }
 
 /**
@@ -89,14 +102,17 @@ export function shouldIncludeDeskSession({ session, isMyDesk = false, currentDes
  * sender's own desk/session is excluded, by deskId/sessionId, never by
  * agent uid: the same agent's other open drawer/desk still appears.
  */
-export function shouldIncludeTransferDestination({ session, sessionId = null, currentDeskId = null, currentSessionId = null } = {}) {
+export function shouldIncludeTransferDestination({ session, sessionId = null, currentDeskId = null, currentSessionId = null, isAgentLess = false, hasSalesActivity = false, totalStockQty = 0, liveCash = 0, txCount = null } = {}) {
     if (!session || !session.deskId) return false;
     if (currentDeskId && session.deskId === currentDeskId) return false;
     if (currentSessionId && sessionId && sessionId === currentSessionId) return false;
+    // Empty agent-less ghost: nobody is sitting there to receive stock.
+    // A real agent's empty drawer (user account exists) still appears.
+    if (isAgentLess && isEmptySession({ hasSalesActivity, totalStockQty, liveCash, txCount })) return false;
     return true;
 }
 
-const GENERIC_AGENT_NAMES = new Set(['', 'agent', 'system', 'system auto-rollover', 'personal drawer', 'my drawer']);
+const GENERIC_AGENT_NAMES = new Set(['', 'agent', 'system', 'system auto-rollover', 'personal drawer', 'my drawer', 'none', 'no agent']);
 
 function cleanName(value) {
     return typeof value === 'string' ? value.trim() : '';
@@ -123,6 +139,27 @@ function agentNameFromDeskName(deskName) {
     return GENERIC_AGENT_NAMES.has(agent.toLowerCase()) ? '' : agent;
 }
 
+/**
+ * Is this session agent-less — no real staff account behind it?
+ * Personal drawer: the uid in deskId has no users doc (userData checked
+ * and null), whatever fake name deskName/openedBy carry (the live
+ * "Rangpur's Drawer" ghost: no Rangpur user exists). Callers must only
+ * pass userData after actually looking it up; userData === undefined
+ * means "not checked" and is never agent-less.
+ * Shared desk: no openedByUid with a user doc and openedBy is
+ * System/None/empty — auto-opened/left-open with nobody sitting there.
+ * A real openedBy name (legacy session) counts as an agent.
+ */
+export function isAgentLessSession({ session, userData = undefined } = {}) {
+    if (!session || !session.deskId) return false;
+    if (isPersonalDrawerId(session.deskId)) {
+        return userData === null;
+    }
+    if (userData) return false;
+    if (agentNameFromOpenedBy(session.openedBy)) return false;
+    return true;
+}
+
 function formatDeskId(deskId) {
     return String(deskId || '').replace(/_/g, ' ').toUpperCase();
 }
@@ -137,8 +174,18 @@ function formatDeskId(deskId) {
  * Shared desks keep their desk name (desk doc wins) and openedBy agent.
  * Returns { displayDeskName, agentName, isPersonalDrawer }.
  */
-export function resolveDrawerDisplay({ session, userData = null, deskDocData = null } = {}) {
+export function resolveDrawerDisplay({ session, userData = null, deskDocData = null, isAgentLess = false } = {}) {
     const deskId = session?.deskId || '';
+    if (isAgentLess) {
+        // Money-safety visibility for a ghost with cash/stock/txs: keep
+        // the desk title, but never invent an agent by repeating it.
+        const storedName = cleanName(session?.deskName) || cleanName(deskDocData?.name);
+        return {
+            displayDeskName: storedName || (isPersonalDrawerId(deskId) ? 'Personal Drawer' : formatDeskId(deskId)),
+            agentName: 'None',
+            isPersonalDrawer: isPersonalDrawerId(deskId)
+        };
+    }
     if (isPersonalDrawerId(deskId)) {
         const agentName =
             cleanName(userData?.nickname) ||
