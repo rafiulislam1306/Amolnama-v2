@@ -20,7 +20,8 @@ globalThis.document = {
 };
 globalThis.requestAnimationFrame = (callback) => callback();
 
-const { selectTodaysOpenSessions, resolveDrawerDisplay } = await import('../src/utils/desk-session.js');
+const { selectTodaysOpenSessions, resolveDrawerDisplay, isSessionForToday, dhakaDateStr } = await import('../src/utils/desk-session.js');
+const { createReadCache } = await import('../src/utils/read-cache.js');
 const { shouldIncludeDeskOnFloor } = await import('../src/features/desk.js');
 const { shouldIncludeTransferTarget } = await import('../src/features/transfers.js');
 
@@ -53,14 +54,16 @@ test('Suite: shared floor/transfer session selection', async (t) => {
         assert.deepEqual(selected.map(e => e.id), ['sess_new_today']);
     });
 
-    await t.test('floor-visible drawer is a transfer target (except own desk); ghost hidden on both', () => {
+    await t.test('every open desk is a transfer destination; ghost hidden only on Floor', () => {
         const cases = [
             // personal drawer, zero activity: visible on floor + transferable
             { session: { deskId: 'personal_agent1' }, hasSalesActivity: false, totalStockQty: 0, liveCash: 0, floor: true, transfer: true },
             // shared desk with cash: visible on both
             { session: { deskId: 'desk_2' }, hasSalesActivity: false, totalStockQty: 0, liveCash: 500, floor: true, transfer: true },
-            // ghost shared desk: hidden on both
-            { session: { deskId: 'desk_3' }, hasSalesActivity: false, totalStockQty: 0, liveCash: 0, floor: false, transfer: false }
+            // just-opened shared desk, no sales/stock/cash yet: hidden on
+            // Floor, but MUST be a transfer destination — the transfer is
+            // how that agent receives their first stock (2026-12-19 report)
+            { session: { deskId: 'desk_3' }, hasSalesActivity: false, totalStockQty: 0, liveCash: 0, floor: false, transfer: true }
         ];
         for (const c of cases) {
             assert.equal(
@@ -73,6 +76,57 @@ test('Suite: shared floor/transfer session selection', async (t) => {
         // Own desk: shown on floor, never a transfer target.
         assert.equal(shouldIncludeDeskOnFloor({ session: { deskId: 'personal_me' }, isMyDesk: true, hasSalesActivity: false, totalStockQty: 0, liveCash: 0 }), true);
         assert.equal(shouldIncludeTransferTarget({ deskData: { deskId: 'personal_me' }, currentDeskId: 'personal_me', hasSalesActivity: false, totalStockQty: 0, liveCash: 0 }), false);
+    });
+    await t.test('legacy/missing dateStr but opened today (Dhaka) counts as today', () => {
+        // 2026-12-19 10:00 Dhaka = 04:00 UTC
+        const openedToday = Math.floor(Date.UTC(2026, 11, 19, 4, 0) / 1000);
+        assert.equal(dhakaDateStr(openedToday * 1000), TODAY);
+        assert.equal(isSessionForToday({ deskId: 'desk_1', openedAt: ts(openedToday) }, TODAY), true);
+        assert.equal(isSessionForToday({ deskId: 'desk_1', dateStr: '2026-12-19', openedAt: ts(openedToday) }, TODAY), true);
+        const selected = selectTodaysOpenSessions([
+            { id: 'sess_legacy', data: { deskId: 'desk_1', openedAt: ts(openedToday) } }
+        ], TODAY);
+        assert.deepEqual(selected.map(e => e.id), ['sess_legacy']);
+    });
+
+    await t.test('previous-day session left open stays excluded', () => {
+        // 2026-12-18 10:00 Dhaka = 04:00 UTC; also late-evening Dhaka boundary:
+        // 2026-12-18 23:30 Dhaka = 17:30 UTC is still yesterday in Dhaka.
+        const openedYesterday = Math.floor(Date.UTC(2026, 11, 18, 17, 30) / 1000);
+        assert.equal(isSessionForToday({ deskId: 'desk_1', openedAt: ts(openedYesterday) }, TODAY), false);
+        assert.equal(isSessionForToday({ deskId: 'desk_1', dateStr: YESTERDAY, openedAt: ts(openedYesterday) }, TODAY), false);
+        // 2026-12-19 00:30 Dhaka = 2026-12-18 18:30 UTC is today in Dhaka.
+        const openedAfterMidnightDhaka = Math.floor(Date.UTC(2026, 11, 18, 18, 30) / 1000);
+        assert.equal(isSessionForToday({ deskId: 'desk_1', openedAt: ts(openedAfterMidnightDhaka) }, TODAY), true);
+    });
+
+    await t.test('own-desk exclusion is by desk/session, not agent uid', () => {
+        // Sender sits at desk_1; their own personal drawer is also open and
+        // must appear as a destination.
+        assert.equal(shouldIncludeTransferTarget({
+            deskData: { deskId: 'personal_me', openedByUid: 'me' },
+            sessionId: 'sess_personal', currentDeskId: 'desk_1', currentSessionId: 'sess_desk1'
+        }), true);
+        assert.equal(shouldIncludeTransferTarget({
+            deskData: { deskId: 'desk_1', openedByUid: 'me' },
+            sessionId: 'sess_desk1', currentDeskId: 'desk_1', currentSessionId: 'sess_desk1'
+        }), false);
+        assert.equal(shouldIncludeTransferTarget({
+            deskData: { deskId: 'desk_2', openedByUid: 'me' },
+            sessionId: 'sess_desk1', currentDeskId: 'desk_9', currentSessionId: 'sess_desk1'
+        }), false);
+    });
+
+    await t.test('forceRefresh bypasses a stale open_sessions cache entry', async () => {
+        const cache = createReadCache();
+        cache.set('open_sessions:' + TODAY, [{ id: 'old', data: { deskId: 'desk_1', dateStr: TODAY } }]);
+        let fetches = 0;
+        const fresh = await cache.getOrFetch('open_sessions:' + TODAY, 45000, async () => {
+            fetches += 1;
+            return [{ id: 'new', data: { deskId: 'desk_2', dateStr: TODAY } }];
+        }, { forceRefresh: true });
+        assert.equal(fetches, 1);
+        assert.equal(fresh[0].id, 'new');
     });
 });
 

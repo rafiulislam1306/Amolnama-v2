@@ -16,6 +16,33 @@ function openedAtMillis(openedAt) {
     return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/** dd/mm/yyyy in Asia/Dhaka for a timestamp — same format as getStrictDate(). */
+export function dhakaDateStr(millis) {
+    if (!millis) return '';
+    try {
+        const parts = new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Asia/Dhaka', day: '2-digit', month: '2-digit', year: 'numeric'
+        }).formatToParts(new Date(millis));
+        const get = (type) => parts.find(p => p.type === type)?.value || '';
+        return `${get('day')}/${get('month')}/${get('year')}`;
+    } catch (_) {
+        return '';
+    }
+}
+
+/**
+ * Is this open session one of today's? dateStr is the primary stamp, but a
+ * session opened today must not be dropped solely because dateStr is
+ * missing/legacy/mismatched — openedAt (Dhaka) decides then. A session
+ * opened on a previous day stays excluded even if left open.
+ */
+export function isSessionForToday(data, todayStr) {
+    if (!data || !data.deskId) return false;
+    if (data.dateStr === todayStr) return true;
+    const opened = openedAtMillis(data.openedAt);
+    return opened > 0 && dhakaDateStr(opened) === todayStr;
+}
+
 /**
  * Select today's open sessions from the raw open-sessions list.
  * Order matters: filter to today FIRST, then dedupe by deskId keeping the
@@ -29,7 +56,7 @@ export function selectTodaysOpenSessions(openSessionsList, todayStr) {
     const uniqueDesks = new Map();
     (Array.isArray(openSessionsList) ? openSessionsList : []).forEach(entry => {
         const data = entry?.data;
-        if (!data || !data.deskId || data.dateStr !== todayStr) return;
+        if (!isSessionForToday(data, todayStr)) return;
         const existing = uniqueDesks.get(data.deskId);
         if (!existing || openedAtMillis(data.openedAt) > openedAtMillis(existing.data.openedAt)) {
             uniqueDesks.set(data.deskId, entry);
@@ -39,10 +66,12 @@ export function selectTodaysOpenSessions(openSessionsList, todayStr) {
 }
 
 /**
- * One inclusion rule for Floor cards and transfer targets: personal drawers
- * and the current desk are always included; a shared desk with no sales
- * activity, no stock and no cash is a ghost and hidden on BOTH surfaces.
- * Callers exclude the sender's own desk from transfer targets separately.
+ * Floor-card inclusion: personal drawers and the current desk are always
+ * shown; a shared desk with no sales activity, no stock and no cash is a
+ * ghost and hidden on the Floor map. Transfer destinations deliberately do
+ * NOT use this ghost rule (see shouldIncludeTransferDestination): an agent
+ * who just opened a shared desk has no sales/stock/cash yet, and a transfer
+ * is often exactly how they receive stock.
  */
 export function shouldIncludeDeskSession({ session, isMyDesk = false, currentDeskId = null, hasSalesActivity, totalStockQty, liveCash } = {}) {
     if (!session || !session.deskId) return false;
@@ -50,6 +79,20 @@ export function shouldIncludeDeskSession({ session, isMyDesk = false, currentDes
     if (!isPersonalDrawerId(session.deskId) && !isCurrentDesk && !hasSalesActivity && totalStockQty === 0 && liveCash === 0) {
         return false;
     }
+    return true;
+}
+
+/**
+ * Transfer-destination inclusion: EVERY desk with today's open session is a
+ * valid destination, regardless of sales activity, stock or cash — the
+ * transfer may be how that agent receives their first stock. Only the
+ * sender's own desk/session is excluded, by deskId/sessionId, never by
+ * agent uid: the same agent's other open drawer/desk still appears.
+ */
+export function shouldIncludeTransferDestination({ session, sessionId = null, currentDeskId = null, currentSessionId = null } = {}) {
+    if (!session || !session.deskId) return false;
+    if (currentDeskId && session.deskId === currentDeskId) return false;
+    if (currentSessionId && sessionId && sessionId === currentSessionId) return false;
     return true;
 }
 

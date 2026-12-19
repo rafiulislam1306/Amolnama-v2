@@ -319,7 +319,7 @@ test('Suite: Overnight Session Guard & Center-to-Drawer Reconciliation', async (
         assert.ok(mainSrc.includes("window.addEventListener('focus', handleSessionFreshnessCheck)"));
 
         // Transfers escapes option HTML and refreshes stale sessions
-        assert.ok(transfersSrc.includes('escapeHtml(deskData.deskId)') && transfersSrc.includes('escapeHtml(displayName)'));
+        assert.ok(transfersSrc.includes('escapeHtml(deskData.deskId)') && transfersSrc.includes('escapeHtml(optionLabel)'));
         assert.ok(transfersSrc.includes('await ensureFreshTodaySession({ silent: true })'));
 
         // Firestore rules protect canPerformCashActions and agentId immutability

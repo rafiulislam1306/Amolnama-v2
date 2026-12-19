@@ -157,7 +157,7 @@ test('Suite: Floor Agent Personal Drawer Visibility & Functionality', async (t) 
             assert.equal(shouldInclude, false, 'Sender current desk must be excluded from transfer targets');
         });
 
-        await st.test('filters out inactive unassigned shared desk with 0 sales, 0 stock, and 0 cash', () => {
+        await st.test('includes just-opened shared desk with 0 sales, 0 stock, and 0 cash (transfer gives first stock)', () => {
             const deskData = { deskId: 'desk_3', deskName: 'Desk 3' };
             const shouldInclude = shouldIncludeTransferTarget({
                 deskData,
@@ -166,7 +166,7 @@ test('Suite: Floor Agent Personal Drawer Visibility & Functionality', async (t) 
                 totalStockQty: 0,
                 liveCash: 0
             });
-            assert.equal(shouldInclude, false, 'Inactive ghost desk must be excluded from transfer targets');
+            assert.equal(shouldInclude, true, 'Just-opened desk must be a transfer destination even before any activity');
         });
 
         await st.test('retains active shared desk when it has sales activity, stock, or cash', () => {

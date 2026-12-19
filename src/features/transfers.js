@@ -4,9 +4,9 @@ import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { generateReceiptNo, generateTxId, generateUuid, roundMoney, num, getStrictDate, isViewingHistoricalDate, escapeHtml } from '../utils/helpers.js';
 import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
-import { selectTodaysOpenSessions, shouldIncludeDeskSession, resolveDrawerDisplay, isPersonalDrawerId } from '../utils/desk-session.js';
+import { selectTodaysOpenSessions, shouldIncludeTransferDestination, resolveDrawerDisplay, isPersonalDrawerId } from '../utils/desk-session.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, setButtonLoading, refreshCustomDropdowns, markInputError, clearInputError } from '../utils/ui-helpers.js';
-import { passStockFirewall, getPhysicalItems, getInventoryChange, getNormalizedTrackAs, getAvailableStock, getDrawerCash } from './inventory.js';
+import { passStockFirewall, getPhysicalItems, getNormalizedTrackAs, getAvailableStock, getDrawerCash } from './inventory.js';
 import { ensureFreshTodaySession } from './desk.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 import { ReadCache, CACHE_TTL, invalidateDeskCaches } from '../utils/read-cache.js';
@@ -476,19 +476,16 @@ export async function saveReturnStock() {
 
 let cachedDeskStocks = {};
 
-export function shouldIncludeTransferTarget({ deskData, currentDeskId, hasSalesActivity, totalStockQty, liveCash }) {
-    if (!deskData || !deskData.deskId || deskData.deskId === currentDeskId) {
-        return false;
-    }
-    // Same inclusion rule as the Floor map (utils/desk-session.js): any
-    // drawer visible on Floor — except the sender's own desk — is a valid
-    // transfer target; ghost shared desks are hidden on both surfaces.
-    return shouldIncludeDeskSession({
+export function shouldIncludeTransferTarget({ deskData, sessionId = null, currentDeskId, currentSessionId = null }) {
+    // Every desk open today is a destination — no ghost/activity filter.
+    // An agent who just opened a shared desk has no sales, stock or cash
+    // yet, and the transfer is how they receive stock; hiding them here
+    // (the old Floor ghost rule) made floor agents vanish from this list.
+    return shouldIncludeTransferDestination({
         session: deskData,
+        sessionId,
         currentDeskId,
-        hasSalesActivity,
-        totalStockQty,
-        liveCash
+        currentSessionId
     });
 }
 
@@ -528,11 +525,13 @@ export async function openDeskTransfer() {
 
     try {
         const todayStr = getStrictDate();
+        // Force a fresh fetch: the 45s open_sessions cache could hide a
+        // desk an agent opened seconds ago from the destination list.
         const openSessionsList = await ReadCache.getOrFetch(`open_sessions:${todayStr}`, CACHE_TTL.OPEN_SESSIONS_MS, async () => {
             const snap = await getDocs(query(collection(db, 'sessions'), where('status', '==', 'open')));
             return snap.docs.map(d => ({ id: d.id, data: d.data() }));
-        });
-        let optionsHTML = '';
+        }, { forceRefresh: true });
+        const destinationOptions = [];
         
         // Same selection as the Floor map: filter to today FIRST, then
         // dedupe by deskId keeping the newest. Deduping first let a stale
@@ -548,46 +547,25 @@ export async function openDeskTransfer() {
                 sessionId: sid,
                 dateStr: todayStr
             }));
-            let liveCash = roundMoney(num(deskData.openingBalances?.cash));
-            let liveInv = {};
             let grossInv = {};
             Object.entries(deskData.openingBalances?.inventory || {}).forEach(([k, v]) => {
                 const nk = getNormalizedTrackAs(k);
-                liveInv[nk] = (liveInv[nk] || 0) + Math.trunc(num(v));
                 grossInv[nk] = (grossInv[nk] || 0) + Math.trunc(num(v));
             });
-            let hasSalesActivity = false;
 
             sessionTxs.forEach(tx => {
-                let safeCashAmt = (tx.cashAmt !== undefined && tx.cashAmt !== null) ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
-                liveCash = roundMoney(liveCash + safeCashAmt);
-                
                 const normTrackAs = getNormalizedTrackAs(tx.trackAs);
-                let change = getInventoryChange(tx);
-                if (change !== 0) {
-                    liveInv[normTrackAs] = (liveInv[normTrackAs] || 0) + change;
-                }
-
-                const isAllocationTx = (tx.type === 'transfer_in' || tx.type === 'transfer_out');
-                if (isAllocationTx) {
-                    if (tx.type === 'transfer_in') {
-                        grossInv[normTrackAs] = (grossInv[normTrackAs] || 0) + Math.abs(Math.trunc(num(tx.qty)));
-                    } else if (tx.type === 'transfer_out') {
-                        grossInv[normTrackAs] = (grossInv[normTrackAs] || 0) - Math.abs(Math.trunc(num(tx.qty)));
-                    }
-                }
-                
-                if (tx.type === 'Item' || tx.type === 'ERS' || tx.type === 'sale') {
-                    hasSalesActivity = true;
+                if (tx.type === 'transfer_in') {
+                    grossInv[normTrackAs] = (grossInv[normTrackAs] || 0) + Math.abs(Math.trunc(num(tx.qty)));
+                } else if (tx.type === 'transfer_out') {
+                    grossInv[normTrackAs] = (grossInv[normTrackAs] || 0) - Math.abs(Math.trunc(num(tx.qty)));
                 }
             });
-
-            let totalStockQty = Object.values(liveInv).reduce((sum, qty) => sum + Math.max(0, Math.trunc(num(qty))), 0);
 
             // Cache Gross Inventory (Opening + Main Stock) for pure math suggestions
             cachedDeskStocks[deskData.deskId] = grossInv;
 
-            if (shouldIncludeTransferTarget({ deskData, currentDeskId: AppState.currentDeskId, hasSalesActivity, totalStockQty, liveCash })) {
+            if (shouldIncludeTransferTarget({ deskData, sessionId: sid, currentDeskId: AppState.currentDeskId, currentSessionId: AppState.currentSessionId })) {
                 // Same name resolution as Floor: nickname first, even over
                 // a generic/stale deskName like "Personal Drawer".
                 let userData = null;
@@ -624,10 +602,20 @@ export async function openDeskTransfer() {
                     updateDoc(doc(db, 'sessions', sid), healFields).catch(() => {});
                 }
 
-                optionsHTML += `<option value="${escapeHtml(deskData.deskId)}|${escapeHtml(docSnap.id)}|${escapeHtml(deskData.openedByUid || '')}|${escapeHtml((agentName || '').replace(/\|/g, ''))}">${escapeHtml(displayName)}</option>`;
+                // Shared desks show the agent sitting there too, so the
+                // sender can find a floor agent by name, not just desk name.
+                const optionLabel = (!resolvedName.isPersonalDrawer && agentName && agentName !== 'Agent')
+                    ? `${displayName} — ${agentName}`
+                    : displayName;
+                destinationOptions.push({
+                    label: optionLabel,
+                    html: `<option value="${escapeHtml(deskData.deskId)}|${escapeHtml(docSnap.id)}|${escapeHtml(deskData.openedByUid || '')}|${escapeHtml((agentName || '').replace(/\|/g, ''))}">${escapeHtml(optionLabel)}</option>`
+                });
             }
         }
         
+        destinationOptions.sort((a, b) => a.label.localeCompare(b.label));
+        const optionsHTML = destinationOptions.map(o => o.html).join('');
         targetSelect.innerHTML = (optionsHTML ? '<option value="" disabled selected>Select an agent drawer...</option>' + optionsHTML : '<option value="">No other desks open</option>');
         refreshCustomDropdowns(targetSelect);
     } catch(e) {
