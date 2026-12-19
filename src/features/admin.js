@@ -1,5 +1,5 @@
 // src/features/admin.js
-import { collection, doc, setDoc, getDoc, getDocs, updateDoc, query, where, serverTimestamp, writeBatch } from "firebase/firestore";
+import { collection, doc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, query, where, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { getStrictDate, formatToGBDate, generateReceiptNo, generateTxId, escapeHtml, escapeJsSingleQuote, formatUserIdentifier, isApprovedUser, safeImageUrl, sanitizePhoneForTel, num, roundMoney, generateUuid, getBusinessISODate } from '../utils/helpers.js';
@@ -10,11 +10,13 @@ import { canStartImpersonation, requireRealRole, getRealRole, getImpersonationAu
 import { ReadCache, invalidateUserCaches, invalidateDeskCaches } from '../utils/read-cache.js';
 import { writeGuardedTransactions, isStockGuardError } from './stock-guard-write.js';
 import { selectTodaysOpenSessions, resolveDrawerDisplay, isPersonalDrawerId } from '../utils/desk-session.js';
+import { roleLabel, userStatus, userDisplayTitle, validateNickname, sortUsersForManagement, matchesUserRoleFilter, countUsersByFilter, validateUserDelete, userActivityLine } from '../utils/user-management.js';
 
 let isSaving = false;
 let cachedUsersForManagement = [];
 let activeUserRoleFilter = 'all';
 let activeAdminCatalogCategory = 'all';
+const busyUserActions = new Set(); // double-submit guard per user card
 
 // ==========================================
 //   PRIVILEGE GUARDS + AUDIT (P1-4/P2-5)
@@ -625,12 +627,22 @@ export async function saveSettings() {
 // ==========================================
 //  NICKNAME & USER MANAGEMENT
 // ==========================================
-function matchesRoleFilter(role, filterKey) {
-    if (!filterKey || filterKey === 'all') return true;
-    if (filterKey === 'user') return role === 'user';
-    if (filterKey === 'managers') return role === 'manager' || role === 'center_manager';
-    if (filterKey === 'admin') return role === 'admin' || role === 'owner';
-    return role === filterKey;
+function matchesRoleFilter(role, filterKey, user = null) {
+    if (filterKey === 'pending') return userStatus(user || {}) === 'pending';
+    return matchesUserRoleFilter(role, filterKey);
+}
+
+const USER_FILTER_LABELS = { all: 'All Roles', user: 'Floor Agents', managers: 'Managers', admin: 'Admins & Owners', pending: 'Pending' };
+
+function renderUserFilterCounts() {
+    const counts = countUsersByFilter(cachedUsersForManagement);
+    document.querySelectorAll('#modal-nicknames [data-role-filter]').forEach(pill => {
+        const key = pill.getAttribute('data-role-filter');
+        const label = USER_FILTER_LABELS[key] || key;
+        const count = counts[key] ?? 0;
+        pill.innerHTML = `${escapeHtml(label)} <span class="user-filter-count">${count}</span>`;
+        pill.setAttribute('aria-label', `${label}, ${count} staff`);
+    });
 }
 
 export function filterUsersList() {
@@ -679,9 +691,10 @@ export function renderUsersList(usersOverride = null) {
     const clearBtn = document.getElementById('users-search-clear');
     if (clearBtn) clearBtn.classList.toggle('visible', queryText.length > 0);
 
-    const filteredUsers = cachedUsersForManagement.filter(u => {
+    renderUserFilterCounts();
+    const filteredUsers = sortUsersForManagement(cachedUsersForManagement.filter(u => {
         const currentRole = u.role || 'user';
-        if (!matchesRoleFilter(currentRole, activeUserRoleFilter)) return false;
+        if (!matchesRoleFilter(currentRole, activeUserRoleFilter, u)) return false;
         if (!queryText) return true;
         const userIdentifier = u.email ? formatUserIdentifier(u.email) : 'No contact linked';
         const haystack = [
@@ -692,7 +705,7 @@ export function renderUsersList(usersOverride = null) {
             currentRole
         ].join(' ').toLowerCase();
         return haystack.includes(queryText);
-    });
+    }));
 
     const isFiltered = activeUserRoleFilter !== 'all' || queryText.length > 0;
     const countBar = document.getElementById('users-count-bar');
@@ -701,9 +714,10 @@ export function renderUsersList(usersOverride = null) {
             countBar.style.display = 'none';
         } else {
             countBar.style.display = 'flex';
+            const pendingCount = countUsersByFilter(cachedUsersForManagement).pending;
             countBar.innerHTML = isFiltered
                 ? `<span>Showing ${filteredUsers.length} of ${cachedUsersForManagement.length} staff</span><button type="button" class="ledger-reset-link" onclick="Amolnama.resetUsersFilters()">Reset</button>`
-                : `<span>${cachedUsersForManagement.length} registered staff</span>`;
+                : `<span>${cachedUsersForManagement.length} registered staff${pendingCount ? ` · <strong style="color:var(--warning-text);">${pendingCount} pending approval</strong>` : ''}</span>`;
         }
     }
 
@@ -747,11 +761,18 @@ export function renderUsersList(usersOverride = null) {
         const isApproved = isApprovedUser(u);
         const avatarUrl = safeImageUrl(typeof u.photoURL === 'string' ? u.photoURL : '', DEFAULT_AVATAR_SVG);
         const telHref = u.linkedPhone ? sanitizePhoneForTel(u.linkedPhone) : '';
-        const approvalBadgeHTML = isDisabled
-            ? '<span style="font-size:0.7rem;font-weight:800;padding:3px 8px;border-radius:999px;background:var(--danger-bg);color:var(--danger-text);border:1px solid var(--danger-border);">Disabled</span>'
-            : isPending
-                ? '<span style="font-size:0.7rem;font-weight:800;padding:3px 8px;border-radius:999px;background:var(--warning-bg);color:var(--warning-text);border:1px solid var(--warning-border);">Pending Approval</span>'
-                : '';
+        const status = userStatus(u);
+        const approvalBadgeHTML = status === 'disabled'
+            ? '<span class="user-status-badge is-disabled">Disabled</span>'
+            : status === 'pending'
+                ? '<span class="user-status-badge is-pending">Pending Approval</span>'
+                : '<span class="user-status-badge is-approved">Approved</span>';
+        const roleBadgeHTML = `<span class="user-role-badge">${escapeHtml(roleLabel(currentRole))}</span>`;
+        const cardTitle = userDisplayTitle(u, userIdentifier);
+        const activityLine = userActivityLine(u, getStrictDate());
+        const isSelfCard = uid === realUid;
+        const deleteVerdict = validateUserDelete({ actorUid: realUid, actorRole: effectiveAdminRole, targetUid: uid, target: u, users: cachedUsersForManagement });
+        const deleteBtnHTML = `<button type="button" class="user-delete-btn" ${deleteVerdict.ok ? '' : 'disabled'} title="${escapeHtml(deleteVerdict.ok ? 'Delete this user' : deleteVerdict.reason)}" aria-label="Delete ${escapeHtml(cardTitle)}" onclick="Amolnama.deleteUser('${safeUidJs}', this)">Delete</button>`;
         const approveActionHTML = !isApproved
             ? `<button type="button" class="user-impersonate-btn" onclick="approveUser('${safeUidJs}', this)">Approve</button>`
             : '';
@@ -766,7 +787,7 @@ export function renderUsersList(usersOverride = null) {
         }
 
         const roleSelectHTML = `
-            <select id="role_${safeUidAttr}" class="settings-input" onchange="const w = document.getElementById('cash_perm_wrapper_${safeUidJs}'); if (w) w.style.display = this.value === 'manager' ? 'flex' : 'none';" style="padding: 8px; width: 100%; box-sizing: border-box; font-size: 0.85rem; height: 40px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--surface-color); color: var(--text-primary);">
+            <select id="role_${safeUidAttr}" class="settings-input" onchange="const w = document.getElementById('cash_perm_wrapper_${safeUidJs}'); if (w) w.style.display = this.value === 'manager' ? 'flex' : 'none';" style="padding: 8px; width: 100%; box-sizing: border-box; font-size: 16px; min-height: 44px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--surface-color); color: var(--text-primary);">
                 <option value="user" ${currentRole === 'user' ? 'selected' : ''}>Floor Agent</option>
                 <option value="manager" ${currentRole === 'manager' ? 'selected' : ''}>Floor Manager (Observer)</option>
                 <option value="center_manager" ${currentRole === 'center_manager' ? 'selected' : ''}>Center Manager</option>
@@ -777,19 +798,21 @@ export function renderUsersList(usersOverride = null) {
 
         html += `
             <div id="user_card_${safeUidAttr}" class="user-mgmt-card" data-init-nick="${escapeHtml(currentNick)}" data-init-role="${escapeHtml(currentRole)}" data-init-cash="${canPerformCashActions ? '1' : '0'}" data-init-approved="${isApproved ? '1' : '0'}" data-init-disabled="${isDisabled ? '1' : '0'}">
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
-                    <img src="${escapeHtml(avatarUrl)}" alt="" style="width:34px;height:34px;border-radius:50%;object-fit:cover;flex-shrink:0;">
-                    <div style="font-size: 0.9rem; font-weight: 800; color: var(--info-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1;">${escapeHtml(userIdentifier)}${telHref ? ` <a href="tel:${escapeHtml(telHref)}" style="font-size:0.78rem;font-weight:700;">${escapeHtml(u.linkedPhone)}</a>` : ''}</div>
-                    <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
-                        ${approvalBadgeHTML}
-                        <span class="user-dirty-badge">Unsaved</span>
-                        <span class="tabular-nums" style="font-size: 0.72rem; color: var(--text-secondary); font-weight: 700;">UID: ${escapeHtml(uid.substring(0, 6))}</span>
+                <div class="user-card-head">
+                    <img src="${escapeHtml(avatarUrl)}" alt="" class="user-card-avatar">
+                    <div class="user-card-identity">
+                        <div class="user-card-title">${escapeHtml(cardTitle)}${isSelfCard ? ' <span class="user-self-tag">(Apni)</span>' : ''}</div>
+                        <div class="user-card-sub">${escapeHtml(userIdentifier)}${telHref ? ` · <a href="tel:${escapeHtml(telHref)}">${escapeHtml(u.linkedPhone)}</a>` : ''} · UID ${escapeHtml(uid.substring(0, 6))}</div>
+                        ${activityLine ? `<div class="user-card-activity">${escapeHtml(activityLine)}</div>` : ''}
                     </div>
+                    <span class="user-dirty-badge">Unsaved</span>
                 </div>
+                <div class="user-card-badges">${roleBadgeHTML}${approvalBadgeHTML}${currentNick ? '' : '<span class="user-status-badge is-nonick">Nickname set nai</span>'}</div>
                 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end;">
                     <div style="min-width: 0;">
-                        <label class="admin-label" for="nick_${safeUidAttr}" style="font-size: 0.74rem; margin-bottom: 4px;">Nickname</label>
-                        <input type="text" id="nick_${safeUidAttr}" class="settings-input" style="padding: 8px 10px; width: 100%; box-sizing: border-box; font-size: 0.85rem; height: 40px;" placeholder="Set nickname..." value="${escapeHtml(currentNick)}">
+                        <label class="admin-label" for="nick_${safeUidAttr}" style="font-size: 0.74rem; margin-bottom: 4px;">Nickname (Floor/Transfer name)</label>
+                        <input type="text" id="nick_${safeUidAttr}" class="settings-input" maxlength="60" autocomplete="off" style="padding: 8px 10px; width: 100%; box-sizing: border-box; font-size: 16px; min-height: 44px;" placeholder="Nickname likhun..." value="${escapeHtml(currentNick)}">
+                        ${currentNick ? '' : '<div class="user-nick-hint">Nickname set nai — Floor-e drawer name generic dekhabe.</div>'}
                     </div>
                     <div style="min-width: 0;">
                         <label class="admin-label" for="role_${safeUidAttr}" style="font-size: 0.74rem; margin-bottom: 4px;">Role</label>
@@ -802,18 +825,20 @@ export function renderUsersList(usersOverride = null) {
                         <span style="font-size: 0.72rem; color: var(--text-secondary);">Enable floor manager to perform cash & handset transactions</span>
                     </div>
                     <label style="position: relative; display: inline-flex; align-items: center; cursor: pointer;">
-                        <input type="checkbox" id="cash_perm_${safeUidAttr}" ${canPerformCashActions ? 'checked' : ''} style="width: 18px; height: 18px; accent-color: var(--success-text); cursor: pointer;">
+                        <input type="checkbox" id="cash_perm_${safeUidAttr}" ${canPerformCashActions ? 'checked' : ''} style="width: 24px; height: 24px; accent-color: var(--success-text); cursor: pointer;">
                     </label>
                 </div>
                 <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;">
-                    <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.82rem;font-weight:700;cursor:pointer;">
-                        <input type="checkbox" id="approved_${safeUidAttr}" ${u.approved !== false ? 'checked' : ''} style="width:18px;height:18px;accent-color:var(--success-text);cursor:pointer;"> Approved
+                    <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.85rem;font-weight:700;cursor:pointer;min-height:44px;padding:0 4px;">
+                        <input type="checkbox" id="approved_${safeUidAttr}" ${u.approved !== false ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--success-text);cursor:pointer;"> Approved
                     </label>
-                    <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.82rem;font-weight:700;color:var(--danger-text);cursor:pointer;">
-                        <input type="checkbox" id="disabled_${safeUidAttr}" ${isDisabled ? 'checked' : ''} style="width:18px;height:18px;accent-color:var(--danger-text);cursor:pointer;"> Disabled
+                    <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.85rem;font-weight:700;color:var(--danger-text);cursor:pointer;min-height:44px;padding:0 4px;">
+                        <input type="checkbox" id="disabled_${safeUidAttr}" ${isDisabled ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--danger-text);cursor:pointer;"> Disabled
                     </label>
                 </div>
                 <div class="user-card-actions">
+                    ${deleteBtnHTML}
+                    <span class="user-card-actions-spacer"></span>
                     ${approveActionHTML}
                     ${impersonateActionHTML}
                     <button type="button" class="user-save-btn" onclick="saveUserConfig('${safeUidJs}', 'nick_${safeUidJs}', 'role_${safeUidJs}', this)">Save User</button>
@@ -884,12 +909,7 @@ export async function openNicknameManager() {
       usersSnap.forEach(docSnap => {
           loaded.push({ id: docSnap.id, ...docSnap.data() });
       });
-      loaded.sort((a, b) => {
-          const nameA = (a.nickname || a.displayName || a.email || '').toLowerCase();
-          const nameB = (b.nickname || b.displayName || b.email || '').toLowerCase();
-          return nameA.localeCompare(nameB);
-      });
-      cachedUsersForManagement = loaded;
+      cachedUsersForManagement = sortUsersForManagement(loaded);
       renderUsersList();
   } catch(e) {
       container.innerHTML = '<p style="color: var(--danger-text); font-size: 0.9rem; font-weight: 600; text-align: center; padding: 20px;">Error loading users.</p>';
@@ -898,9 +918,20 @@ export async function openNicknameManager() {
 
 export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = null) {
     if (!guardRealRole(['admin'], 'Only Center Admins can manage users and roles.')) return;
+    if (busyUserActions.has(uid)) return;
     const nickEl = document.getElementById(nickInputId);
     const roleEl = document.getElementById(roleSelectId);
-    const newNick = nickEl ? nickEl.value.trim().slice(0, 60) : '';
+    const cachedForNick = cachedUsersForManagement.find(u => u.id === uid) || null;
+    const nickVerdict = validateNickname(nickEl ? nickEl.value : '', {
+        uid, users: cachedUsersForManagement, currentNickname: cachedForNick?.nickname || ''
+    });
+    if (!nickVerdict.ok) {
+        if (nickEl) { markInputError(nickEl, nickVerdict.reason); nickEl.focus(); }
+        showAppAlert('Nickname Problem', nickVerdict.reason);
+        return;
+    }
+    if (nickEl) { clearInputError(nickEl); nickEl.value = nickVerdict.nickname; }
+    const newNick = nickVerdict.nickname;
     const newRole = roleEl ? roleEl.value : 'user';
     const permCheckbox = document.getElementById('cash_perm_' + uid);
     const canPerformCashActions = Boolean(permCheckbox && permCheckbox.checked && newRole === 'manager');
@@ -913,6 +944,7 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
     const newApproved = approvedCheckbox ? Boolean(approvedCheckbox.checked) && !newDisabled
         : isApprovedUser(cachedTarget || {});
 
+    busyUserActions.add(uid);
     setButtonLoading(btnEl, true, 'Saving...');
 
     try {
@@ -1040,8 +1072,12 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
         renderUsersList();
         if (scrollBody) scrollBody.scrollTop = prevScroll;
     } catch(e) {
-        showAppAlert("Error", "Error saving user settings.");
+        console.error('Save user failed:', e?.code || e);
+        showAppAlert("Error", e?.code === 'permission-denied'
+            ? 'Permission denied. Apni Center Admin kina check korun, tarpor abar try korun.'
+            : 'User save hoy ni. Connection check kore abar try korun — change hariye jay ni, card-ei ache.');
     } finally {
+        busyUserActions.delete(uid);
         setButtonLoading(btnEl, false);
     }
 }
@@ -1054,7 +1090,8 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
 export async function approveUser(uid, btnEl = null) {
     if (!guardRealRole(['admin'], 'Only Center Admins can approve users.')) return false;
     const targetUid = String(uid || '').trim();
-    if (!targetUid) return false;
+    if (!targetUid || busyUserActions.has(targetUid)) return false;
+    busyUserActions.add(targetUid);
     setButtonLoading(btnEl, true, 'Approving...');
     try {
         const actor = realActor();
@@ -1083,6 +1120,7 @@ export async function approveUser(uid, btnEl = null) {
         showAppAlert('Error', 'Could not approve this user. Please try again.');
         return false;
     } finally {
+        busyUserActions.delete(targetUid);
         setButtonLoading(btnEl, false);
     }
 }
@@ -1092,10 +1130,93 @@ if (typeof window !== 'undefined') {
     if (window.Amolnama) window.Amolnama.approveUser = approveUser;
 }
 
+/**
+ * Delete a user profile (users/{uid}) — Center Admin only, never self,
+ * never the last Center Admin. Transactions/sessions/history are kept;
+ * if the person logs in again they return as approval-pending.
+ */
+export async function deleteUser(uid, btnEl = null) {
+    if (!guardRealRole(['admin'], 'Only Center Admins can delete users.')) return false;
+    const targetUid = String(uid || '').trim();
+    if (!targetUid || busyUserActions.has(targetUid)) return false;
+    const actor = realActor();
+
+    let target = cachedUsersForManagement.find(u => u.id === targetUid) || null;
+    try {
+        const snap = await getDoc(doc(db, 'users', targetUid));
+        if (snap.exists()) target = { id: targetUid, ...snap.data() };
+    } catch (_) { /* offline: cached list is the best available */ }
+
+    const verdict = validateUserDelete({
+        actorUid: actor.uid, actorRole: getRealRole(AppState),
+        targetUid, target, users: cachedUsersForManagement
+    });
+    if (!verdict.ok) { showAppAlert('Delete Kora Jabe Na', verdict.reason); return false; }
+
+    const identifier = target.email ? formatUserIdentifier(target.email) : 'No contact linked';
+    const title = userDisplayTitle(target, identifier);
+    let openSessionNote = '';
+    try {
+        const todayStr = getStrictDate();
+        const snap = await getDocs(query(collection(db, 'sessions'), where('status', '==', 'open')));
+        const open = snap.docs.map(d => d.data()).filter(d => d.dateStr === todayStr
+            && (d.openedByUid === targetUid || d.deskId === `personal_${targetUid}`));
+        if (open.length > 0) {
+            openSessionNote = `\n\n⚠️ Ajke tar open desk/drawer session ache. Delete korleo session ar ajker sale history theke jabe, kintu se app-e dhukte parbe na. Desk close kore delete korai bhalo.`;
+        }
+    } catch (_) { /* warning only; delete guard already passed */ }
+
+    showAppAlert('User Delete Korben?',
+        `${title} (${roleLabel(target.role || 'user')}, ${userStatus(target)}) delete hoye jabe.\n\nSale/transaction history muche jabe na. Kintu se abar login korle notun kore Approval Pending-e asbe — tokhon approve na korle app use korte parbe na.${openSessionNote}`,
+        true, async () => {
+            if (busyUserActions.has(targetUid)) return;
+            busyUserActions.add(targetUid);
+            setButtonLoading(btnEl, true, 'Deleting...');
+            try {
+                await deleteDoc(doc(db, 'users', targetUid));
+                invalidateUserCaches();
+                await writeAuditLog('user_deleted', {
+                    targetUid,
+                    targetName: title,
+                    targetRole: target.role || 'user',
+                    targetStatus: userStatus(target),
+                    targetNickname: target.nickname || '',
+                    hadOpenSessionToday: Boolean(openSessionNote)
+                });
+                cachedUsersForManagement = cachedUsersForManagement.filter(u => u.id !== targetUid);
+                showFlashMessage(`${title} delete hoye geche.`);
+                renderUsersList();
+                renderUserManagementAdmin();
+                return true;
+            } catch (e) {
+                console.error('Delete user failed:', e?.code || e);
+                showAppAlert('Delete Hoy Ni', e?.code === 'permission-denied'
+                    ? 'Permission denied. Rules deploy na howa porjonto kichu user delete block hote pare — user-ke Disabled kore rakhun, rules deploy hole delete hobe.'
+                    : 'Connection check kore abar try korun.');
+                return false;
+            } finally {
+                busyUserActions.delete(targetUid);
+                setButtonLoading(btnEl, false);
+            }
+        }, 'Delete');
+    return true;
+}
+
+if (typeof window !== 'undefined') {
+    window.deleteUser = deleteUser;
+    if (window.Amolnama) window.Amolnama.deleteUser = deleteUser;
+}
+
 export async function saveAdminNickname(uid, inputId) {
     if (!guardRealRole(['admin'], 'Only Center Admins can manage users and roles.')) return;
     // Keep legacy helper for compatibility, delegates to config
-    const newNick = document.getElementById(inputId).value.trim().slice(0, 60);
+    const nickInput = document.getElementById(inputId);
+    const verdict = validateNickname(nickInput ? nickInput.value : '', {
+        uid, users: cachedUsersForManagement,
+        currentNickname: cachedUsersForManagement.find(u => u.id === uid)?.nickname || ''
+    });
+    if (!verdict.ok) { showAppAlert('Nickname Problem', verdict.reason); return; }
+    const newNick = verdict.nickname;
     try {
         await updateDoc(doc(db, 'users', uid), { nickname: newNick, updatedByUid: realActor().uid, updatedAt: serverTimestamp() });
         await writeAuditLog('user_nickname_update', { targetUid: uid, nickname: newNick });

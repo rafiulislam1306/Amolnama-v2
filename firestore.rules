@@ -75,8 +75,10 @@ service cloud.firestore {
             && optStr(request.resource.data, 'nickname', 60)
             && optStr(request.resource.data, 'linkedPhone', 20))
       );
-      allow delete: if signedIn() && uid() != userId && isAdmin()
-        && (!('role' in resource.data) || !(resource.data.role in ['owner', 'admin']));
+      // Center Admin may delete any other user profile (2026-12-19 user
+      // management). Self-delete is denied here; last-Center-Admin is an
+      // app guard (rules cannot count admins).
+      allow delete: if signedIn() && uid() != userId && isAdmin();
     }
 
     // Core shape checks. On create, a missing required field errors ->

@@ -489,3 +489,18 @@ test('force transfer by agent: sender-stamped pair allowed (old rule)', async ()
         transferGroupId: 'tr_force', clientTxId: 'force', docId: 'tx_force_in'
     })));
 });
+
+
+// ---------- User delete (2026-12-19 user management) ----------
+
+test('center admin can delete another user profile, incl. admin/owner targets', async () => {
+    await assertSucceeds(deleteDoc(doc(db('admin'), 'users', 'pending')));
+    await assertSucceeds(deleteDoc(doc(db('admin'), 'users', 'owner')));
+});
+
+test('user delete denied for self, owner, manager and agent', async () => {
+    await assertFails(deleteDoc(doc(db('admin'), 'users', 'admin')));
+    await assertFails(deleteDoc(doc(db('owner'), 'users', 'agent')));
+    await assertFails(deleteDoc(doc(db('manager'), 'users', 'agent')));
+    await assertFails(deleteDoc(doc(db('agent'), 'users', 'pending')));
+});

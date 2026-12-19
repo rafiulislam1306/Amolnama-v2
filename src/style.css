@@ -3287,7 +3287,7 @@ div:has(> .desk-filter-pill)::-webkit-scrollbar { display: none; }
 }
 
 .user-impersonate-btn {
-    min-height: 40px;
+    min-height: 44px;
     padding: 8px 14px;
     border-radius: 10px;
     border: 1.5px solid var(--purple-border);
@@ -3333,7 +3333,7 @@ div:has(> .desk-filter-pill)::-webkit-scrollbar { display: none; }
 }
 
 .user-save-btn {
-    min-height: 40px;
+    min-height: 44px;
     padding: 8px 16px;
     border-radius: 10px;
     border: 1.5px solid var(--success-border);
@@ -3355,6 +3355,109 @@ div:has(> .desk-filter-pill)::-webkit-scrollbar { display: none; }
 .user-save-btn:active {
     transform: scale(0.96);
 }
+
+.user-card-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-bottom: 1px solid var(--border-color);
+    padding-bottom: 10px;
+    min-width: 0;
+}
+
+.user-card-avatar {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    object-fit: cover;
+    flex-shrink: 0;
+}
+
+.user-card-identity { min-width: 0; flex: 1; }
+
+.user-card-title {
+    font-size: 1rem;
+    font-weight: 800;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.user-self-tag { font-size: 0.75rem; color: var(--info-text); font-weight: 800; }
+
+.user-card-sub, .user-card-activity {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.user-card-activity { color: var(--info-text); }
+
+.user-card-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.user-role-badge, .user-status-badge {
+    font-size: 0.7rem;
+    font-weight: 800;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-color);
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.user-status-badge.is-approved { background: var(--success-bg); color: var(--success-text); border-color: var(--success-border); }
+.user-status-badge.is-pending { background: var(--warning-bg); color: var(--warning-text); border-color: var(--warning-border); }
+.user-status-badge.is-disabled { background: var(--danger-bg); color: var(--danger-text); border-color: var(--danger-border); }
+.user-status-badge.is-nonick { background: var(--warning-bg); color: var(--warning-text); border-color: var(--warning-border); }
+
+.user-nick-hint {
+    font-size: 0.72rem;
+    color: var(--warning-text);
+    font-weight: 700;
+    margin-top: 4px;
+    overflow-wrap: anywhere;
+}
+
+.user-card-actions-spacer { flex: 1; }
+
+.user-delete-btn {
+    min-height: 44px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    border: 1.5px solid var(--danger-border);
+    background: var(--danger-bg);
+    color: var(--danger-text);
+    font-size: 0.85rem;
+    font-weight: 800;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.user-delete-btn:hover:not(:disabled) { border-color: var(--danger-text); }
+.user-delete-btn:active:not(:disabled) { transform: scale(0.96); }
+.user-delete-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.user-filter-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--bg-color);
+    border: 1px solid var(--border-color);
+    font-size: 0.7rem;
+    font-weight: 800;
+    margin-left: 4px;
+}
+
 
 .admin-sku-chip {
     background: var(--bg-color);

@@ -1,0 +1,149 @@
+// src/utils/user-management.js
+// Pure helpers for User & Role Management (Center Admin only; old role
+// permissions unchanged). Kept side-effect free so delete guards, nickname
+// validation, sorting and counts are unit-testable without Firestore.
+
+export const ROLE_LABELS = {
+    user: 'Floor Agent',
+    manager: 'Floor Manager (Observer)',
+    center_manager: 'Center Manager',
+    admin: 'Center Admin',
+    owner: 'System Owner (Observer)'
+};
+
+export function roleLabel(role) {
+    return ROLE_LABELS[role] || ROLE_LABELS.user;
+}
+
+/** 'pending' | 'disabled' | 'approved'. Missing approved = grandfathered. */
+export function userStatus(user) {
+    if (!user || typeof user !== 'object') return 'pending';
+    if (user.disabled === true) return 'disabled';
+    if (user.approved === false) return 'pending';
+    return 'approved';
+}
+
+export function userDisplayTitle(user, identifier = '') {
+    const nick = String(user?.nickname || '').trim();
+    if (nick) return nick;
+    const name = String(user?.displayName || '').trim();
+    if (name) return name;
+    return identifier || 'Unknown user';
+}
+
+/**
+ * Nickname drives Floor/transfer drawer names, so it must be unambiguous:
+ * trimmed, max 60 chars, and not already used by another staff member.
+ * Empty is allowed (clears the nickname; card then warns it is not set),
+ * but whitespace-only input is rejected instead of silently clearing.
+ */
+export function validateNickname(rawValue, { uid = '', users = [], currentNickname = '' } = {}) {
+    const raw = String(rawValue ?? '');
+    const nickname = raw.trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (raw.length > 0 && nickname.length === 0) {
+        return { ok: false, nickname: '', reason: 'Nickname sudhu space hote parbe na. Name likhun, ba puropuri khali rakhun.' };
+    }
+    if (nickname && nickname.toLowerCase() !== String(currentNickname || '').trim().toLowerCase()) {
+        const clash = (Array.isArray(users) ? users : []).find(u => u && u.id !== uid
+            && String(u.nickname || '').trim().toLowerCase() === nickname.toLowerCase());
+        if (clash) {
+            return { ok: false, nickname, reason: `"${nickname}" nickname onno ekjon staff-er ache. Floor/transfer-e confusion hobe — alada nickname din.` };
+        }
+    }
+    return { ok: true, nickname, reason: '' };
+}
+
+function sortName(user) {
+    return String(user?.nickname || user?.displayName || user?.email || user?.id || '').toLowerCase();
+}
+
+/** Pending approvals first (they block a person working), then approved, disabled last; A–Z inside each group. */
+export function sortUsersForManagement(users) {
+    const rank = { pending: 0, approved: 1, disabled: 2 };
+    return [...(Array.isArray(users) ? users : [])].sort((a, b) => {
+        const byStatus = rank[userStatus(a)] - rank[userStatus(b)];
+        if (byStatus !== 0) return byStatus;
+        return sortName(a).localeCompare(sortName(b));
+    });
+}
+
+export function matchesUserRoleFilter(role, filterKey) {
+    if (!filterKey || filterKey === 'all') return true;
+    if (filterKey === 'user') return role === 'user';
+    if (filterKey === 'managers') return role === 'manager' || role === 'center_manager';
+    if (filterKey === 'admin') return role === 'admin' || role === 'owner';
+    if (filterKey === 'pending') return false; // status filter handled by caller via userStatus
+    return role === filterKey;
+}
+
+export function countUsersByFilter(users) {
+    const list = Array.isArray(users) ? users : [];
+    const counts = { all: list.length, user: 0, managers: 0, admin: 0, pending: 0 };
+    list.forEach(u => {
+        const role = u?.role || 'user';
+        if (matchesUserRoleFilter(role, 'user')) counts.user += 1;
+        if (matchesUserRoleFilter(role, 'managers')) counts.managers += 1;
+        if (matchesUserRoleFilter(role, 'admin')) counts.admin += 1;
+        if (userStatus(u) === 'pending') counts.pending += 1;
+    });
+    return counts;
+}
+
+/**
+ * Delete guards. Only a Center Admin deletes (old permission rule), never
+ * themselves, and never the last approved Center Admin — otherwise nobody
+ * could manage users/approve accounts afterwards.
+ */
+export function validateUserDelete({ actorUid, actorRole, targetUid, target = null, users = [] } = {}) {
+    const fail = (reason) => ({ ok: false, reason });
+    if (actorRole !== 'admin') return fail('Only Center Admins can delete users.');
+    if (!targetUid) return fail('User not found.');
+    if (actorUid && actorUid === targetUid) return fail('Nijeke delete kora jabe na. Onno Center Admin-ke bolun.');
+    const list = Array.isArray(users) ? users : [];
+    const targetUser = target || list.find(u => u && u.id === targetUid) || null;
+    if (!targetUser) return fail('User not found. List refresh kore abar try korun.');
+    if ((targetUser.role || 'user') === 'admin' && userStatus(targetUser) === 'approved') {
+        const otherAdmins = list.filter(u => u && u.id !== targetUid
+            && (u.role || 'user') === 'admin' && userStatus(u) === 'approved').length;
+        if (otherAdmins === 0) {
+            return fail('Eta last Center Admin. Age onno kauke Center Admin banan, tarpor delete korun.');
+        }
+    }
+    return { ok: true, reason: '' };
+}
+
+function timestampToDate(value) {
+    if (!value) return null;
+    if (typeof value.toDate === 'function') {
+        const d = value.toDate();
+        return d instanceof Date && !Number.isNaN(d.getTime()) ? d : null;
+    }
+    if (typeof value.seconds === 'number') return new Date(value.seconds * 1000);
+    if (typeof value === 'number' && value > 0) return new Date(value);
+    return null;
+}
+
+/**
+ * Honest activity line from data that actually exists: today's assigned
+ * desk, else the profile's updatedAt. Returns '' when nothing is known —
+ * never invents a "last seen".
+ */
+export function userActivityLine(user, todayStr = '') {
+    if (!user || typeof user !== 'object') return '';
+    if (user.assignedDeskId) {
+        const desk = String(user.assignedDeskId).startsWith('personal_')
+            ? 'Personal Drawer'
+            : String(user.assignedDeskId).replace(/_/g, ' ').toUpperCase();
+        const when = user.assignedDate
+            ? (todayStr && user.assignedDate === todayStr ? 'ajke' : user.assignedDate)
+            : '';
+        return `Desk: ${desk}${when ? ` · ${when}` : ''}`;
+    }
+    const updated = timestampToDate(user.updatedAt);
+    if (updated) {
+        const dd = String(updated.getDate()).padStart(2, '0');
+        const mm = String(updated.getMonth() + 1).padStart(2, '0');
+        return `Profile updated: ${dd}/${mm}/${updated.getFullYear()}`;
+    }
+    return '';
+}
