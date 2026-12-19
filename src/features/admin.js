@@ -9,6 +9,7 @@ import { DEFAULT_LOW_STOCK_THRESHOLD, normalizeThreshold, parseOptionalItemThres
 import { canStartImpersonation, requireRealRole, getRealRole, getImpersonationAuditMeta, DEFAULT_AVATAR_SVG } from '../utils/impersonation.js';
 import { ReadCache, invalidateUserCaches, invalidateDeskCaches } from '../utils/read-cache.js';
 import { writeGuardedTransactions, isStockGuardError } from './stock-guard-write.js';
+import { selectTodaysOpenSessions, resolveDrawerDisplay, isPersonalDrawerId } from '../utils/desk-session.js';
 
 let isSaving = false;
 let cachedUsersForManagement = [];
@@ -1833,36 +1834,30 @@ export async function populateAdminTransferSection() {
         const activeSessionsSnap = await getDocs(query(collection(db, 'sessions'), where('status', '==', 'open')));
         let optionsHTML = '<option value="">-- Select Drawer --</option>';
         
-        let uniqueDesks = new Map();
-        activeSessionsSnap.docs.forEach(doc => {
-            const data = doc.data();
-            if (data.dateStr !== getStrictDate()) return;
-            if (uniqueDesks.has(data.deskId)) {
-                const existingOpenedAt = uniqueDesks.get(data.deskId).data().openedAt;
-                const newOpenedAt = data.openedAt;
-                const existingTime = (existingOpenedAt && typeof existingOpenedAt.toMillis === 'function') ? existingOpenedAt.toMillis() : (existingOpenedAt?.seconds ? existingOpenedAt.seconds * 1000 : 0);
-                const newTime = (newOpenedAt && typeof newOpenedAt.toMillis === 'function') ? newOpenedAt.toMillis() : (newOpenedAt?.seconds ? newOpenedAt.seconds * 1000 : 0);
-                if (newTime > existingTime) {
-                    uniqueDesks.set(data.deskId, doc);
-                }
-            } else {
-                uniqueDesks.set(data.deskId, doc);
-            }
-        });
+        // Same selection + naming as Floor/Desk Transfer so every drawer
+        // list agrees (today first, then dedupe; nickname over generic).
+        const todaysSessions = selectTodaysOpenSessions(
+            activeSessionsSnap.docs.map(d => ({ id: d.id, data: d.data() })),
+            getStrictDate()
+        );
 
-        for (const docSnap of uniqueDesks.values()) {
-            let deskData = docSnap.data();
-            let sid = docSnap.id;
-            let displayName = String(deskData.deskId || '').replace('_', ' ').toUpperCase();
-            
+        for (const docSnap of todaysSessions) {
+            const deskData = docSnap.data;
+            let userData = null;
+            let deskInfo = null;
             try {
-                const deskSnap = await getDoc(doc(db, 'desks', deskData.deskId));
-                if (deskSnap.exists() && deskSnap.data().name) {
-                    displayName = deskSnap.data().name;
+                if (isPersonalDrawerId(deskData.deskId)) {
+                    const uid = deskData.deskId.slice('personal_'.length);
+                    const uSnap = await getDoc(doc(db, 'users', uid));
+                    userData = uSnap.exists() ? uSnap.data() : null;
+                } else {
+                    const deskSnap = await getDoc(doc(db, 'desks', deskData.deskId));
+                    deskInfo = deskSnap.exists() ? deskSnap.data() : null;
                 }
-            } catch(e) { console.error(e); }
+            } catch (e) { console.error(e); }
 
-            optionsHTML += `<option value="${escapeHtml(deskData.deskId)}|${escapeHtml(docSnap.id)}|${escapeHtml(deskData.openedByUid || '')}|${escapeHtml((deskData.openedBy || '').replace(/\|/g, ''))}">${escapeHtml(displayName)}</option>`;
+            const resolvedName = resolveDrawerDisplay({ session: deskData, userData, deskDocData: deskInfo });
+            optionsHTML += `<option value="${escapeHtml(deskData.deskId)}|${escapeHtml(docSnap.id)}|${escapeHtml(deskData.openedByUid || '')}|${escapeHtml((resolvedName.agentName || '').replace(/\|/g, ''))}">${escapeHtml(resolvedName.displayDeskName)}</option>`;
         }
 
         srcSelect.innerHTML = optionsHTML;

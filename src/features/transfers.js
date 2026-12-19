@@ -1,9 +1,10 @@
 // src/features/transfers.js
-import { collection, getDocs, query, where, doc, getDoc, serverTimestamp } from "firebase/firestore";
+import { collection, getDocs, query, where, doc, getDoc, updateDoc, serverTimestamp } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { generateReceiptNo, generateTxId, generateUuid, roundMoney, num, getStrictDate, isViewingHistoricalDate, escapeHtml } from '../utils/helpers.js';
 import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
+import { selectTodaysOpenSessions, shouldIncludeDeskSession, resolveDrawerDisplay, isPersonalDrawerId } from '../utils/desk-session.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, setButtonLoading, refreshCustomDropdowns, markInputError, clearInputError } from '../utils/ui-helpers.js';
 import { passStockFirewall, getPhysicalItems, getInventoryChange, getNormalizedTrackAs, getAvailableStock, getDrawerCash } from './inventory.js';
 import { ensureFreshTodaySession } from './desk.js';
@@ -479,12 +480,16 @@ export function shouldIncludeTransferTarget({ deskData, currentDeskId, hasSalesA
     if (!deskData || !deskData.deskId || deskData.deskId === currentDeskId) {
         return false;
     }
-    const isPersonalDrawer = Boolean(deskData.deskId.startsWith('personal_'));
-    // Skip ghost desks: No sales, zero stock, zero cash, but retain personal drawers
-    if (!isPersonalDrawer && !hasSalesActivity && totalStockQty === 0 && liveCash === 0) {
-        return false;
-    }
-    return true;
+    // Same inclusion rule as the Floor map (utils/desk-session.js): any
+    // drawer visible on Floor — except the sender's own desk — is a valid
+    // transfer target; ghost shared desks are hidden on both surfaces.
+    return shouldIncludeDeskSession({
+        session: deskData,
+        currentDeskId,
+        hasSalesActivity,
+        totalStockQty,
+        liveCash
+    });
 }
 
 export async function openDeskTransfer() {
@@ -529,29 +534,14 @@ export async function openDeskTransfer() {
         });
         let optionsHTML = '';
         
-        // Deduplicate sessions (prevent sending to ghost sessions)
-        let uniqueDesks = new Map();
-        openSessionsList.forEach(entry => {
-            const data = entry.data;
-            if (uniqueDesks.has(data.deskId)) {
-                const existingOpenedAt = uniqueDesks.get(data.deskId).data.openedAt;
-                const newOpenedAt = data.openedAt;
-                const existingTime = (existingOpenedAt && typeof existingOpenedAt.toMillis === 'function') ? existingOpenedAt.toMillis() : (existingOpenedAt?.seconds ? existingOpenedAt.seconds * 1000 : 0);
-                const newTime = (newOpenedAt && typeof newOpenedAt.toMillis === 'function') ? newOpenedAt.toMillis() : (newOpenedAt?.seconds ? newOpenedAt.seconds * 1000 : 0);
-                if (newTime > existingTime) {
-                    uniqueDesks.set(data.deskId, entry);
-                }
-            } else {
-                uniqueDesks.set(data.deskId, entry);
-            }
-        });
-        
-        for (const docSnap of uniqueDesks.values()) {
+        // Same selection as the Floor map: filter to today FIRST, then
+        // dedupe by deskId keeping the newest. Deduping first let a stale
+        // previous-day session shadow today's and hide the drawer here.
+        const uniqueDesks = selectTodaysOpenSessions(openSessionsList, todayStr);
+
+        for (const docSnap of uniqueDesks) {
             let deskData = docSnap.data;
             let sid = docSnap.id;
-
-            // Filter out old sessions from past dates that were left open and not yet rolled over
-            if (deskData.dateStr !== todayStr) continue;
 
             const sessionTxs = AppState.transactions.filter(tx => txBelongsToDeskOnDate(tx, {
                 deskId: deskData.deskId,
@@ -598,35 +588,43 @@ export async function openDeskTransfer() {
             cachedDeskStocks[deskData.deskId] = grossInv;
 
             if (shouldIncludeTransferTarget({ deskData, currentDeskId: AppState.currentDeskId, hasSalesActivity, totalStockQty, liveCash })) {
-                let displayName = deskData.deskName || deskData.deskId.replace('_', ' ').toUpperCase();
-                
-                if (deskData.deskId.startsWith('personal_')) {
-                    const uid = deskData.deskId.replace('personal_', '');
-                    try {
-                        const userData = await ReadCache.getOrFetch(`user_doc:${uid}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
+                // Same name resolution as Floor: nickname first, even over
+                // a generic/stale deskName like "Personal Drawer".
+                let userData = null;
+                let deskInfo = null;
+                try {
+                    if (isPersonalDrawerId(deskData.deskId)) {
+                        const uid = deskData.deskId.slice('personal_'.length);
+                        userData = await ReadCache.getOrFetch(`user_doc:${uid}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
                             const uSnap = await getDoc(doc(db, 'users', uid));
                             return uSnap.exists() ? uSnap.data() : null;
                         });
-                        if (userData && userData.nickname) {
-                            displayName = `${userData.nickname}'s Drawer`;
-                        } else if (userData && userData.displayName) {
-                            const firstName = userData.displayName.split(' ')[0];
-                            displayName = `${firstName}'s Drawer`;
-                        }
-                    } catch(e) { console.error(e); }
-                } else {
-                    try {
-                        const deskInfo = await ReadCache.getOrFetch(`desk_doc:${deskData.deskId}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
+                    } else {
+                        deskInfo = await ReadCache.getOrFetch(`desk_doc:${deskData.deskId}`, CACHE_TTL.DOC_LOOKUP_MS, async () => {
                             const dSnap = await getDoc(doc(db, 'desks', deskData.deskId));
                             return dSnap.exists() ? dSnap.data() : null;
                         });
-                        if (deskInfo && deskInfo.name) {
-                            displayName = deskInfo.name;
-                        }
-                    } catch(e) { console.error(e); }
+                    }
+                } catch (e) { console.error(e); }
+
+                const resolvedName = resolveDrawerDisplay({ session: deskData, userData, deskDocData: deskInfo });
+                const displayName = resolvedName.displayDeskName;
+                const agentName = resolvedName.agentName;
+
+                // Heal the session doc when the resolved name differs.
+                const healFields = {};
+                if (resolvedName.isPersonalDrawer && agentName !== 'Agent') {
+                    if (deskData.deskName !== displayName) healFields.deskName = displayName;
+                    if (deskData.openedBy !== agentName) healFields.openedBy = agentName;
+                } else if (!resolvedName.isPersonalDrawer && deskInfo?.name && deskData.deskName !== displayName) {
+                    healFields.deskName = displayName;
                 }
-                
-                optionsHTML += `<option value="${escapeHtml(deskData.deskId)}|${escapeHtml(docSnap.id)}|${escapeHtml(deskData.openedByUid || '')}|${escapeHtml((deskData.openedBy || '').replace(/\|/g, ''))}">${escapeHtml(displayName)}</option>`;
+                if (Object.keys(healFields).length > 0) {
+                    Object.assign(deskData, healFields);
+                    updateDoc(doc(db, 'sessions', sid), healFields).catch(() => {});
+                }
+
+                optionsHTML += `<option value="${escapeHtml(deskData.deskId)}|${escapeHtml(docSnap.id)}|${escapeHtml(deskData.openedByUid || '')}|${escapeHtml((agentName || '').replace(/\|/g, ''))}">${escapeHtml(displayName)}</option>`;
             }
         }
         
