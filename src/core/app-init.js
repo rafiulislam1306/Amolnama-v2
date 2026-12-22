@@ -76,6 +76,13 @@ export async function initUserData(onComplete) {
         const realDisplayName = realUser.displayName || AppState.realUserDisplayName || 'User';
         const realUserDocRef = doc(db, 'users', realUser.uid);
         const todayStr = getStrictDate();
+        // Perf: global catalog fetch is independent of the user doc — start
+        // it now, apply it only after the approval gate below. Saves one
+        // full network round-trip from the splash-screen waterfall.
+        const globalSettingsPromise = ReadCache.getOrFetch('global_settings', CACHE_TTL.GLOBAL_SETTINGS_MS, async () => {
+            const globalDoc = await getDoc(doc(db, 'global', 'settings'));
+            return (globalDoc.exists() && globalDoc.data().catalog) ? globalDoc.data() : null;
+        }).then(data => ({ data }), error => ({ error }));
 
         let realUserData = {};
         let realUserDocKnown = false; // true when Firestore (or cache) actually told us the doc state
@@ -91,9 +98,11 @@ export async function initUserData(onComplete) {
                 // Grandfathering (P0-1): docs without an `approved` field are
                 // existing staff and stay approved. We never write
                 // approved:false onto an existing doc here.
-                if (isApprovedUser(realUserData) && !AppState.impersonatingUid && !readStoredImpersonation()) {
-                    // Only update email and name on normal login (avoid writing the role field to prevent security rules rejections)
-                    await setDoc(realUserDocRef, { email: realUser.email || null, displayName: realDisplayName }, { merge: true });
+                if (isApprovedUser(realUserData) && !AppState.impersonatingUid && !readStoredImpersonation()
+                    && (realUserData.email !== (realUser.email || null) || realUserData.displayName !== realDisplayName)) {
+                    // Perf: profile sync only when changed, never awaited —
+                    // a write round-trip must not hold the splash screen.
+                    setDoc(realUserDocRef, { email: realUser.email || null, displayName: realDisplayName }, { merge: true }).catch(() => {});
                 }
             } else {
                 // Brand-new account: provisioned UNAPPROVED. An admin must
@@ -228,18 +237,18 @@ export async function initUserData(onComplete) {
 
         // Background Recycle SIM listener starts only for approved users,
         // after the effective (possibly impersonated) identity is known.
-        try {
-            initRecycleListener();
-        } catch(recycleErr) {
-            console.warn("Failed to init background recycle listener:", recycleErr);
-        }
+        // Perf: recycle listener is non-critical for first sale — start it
+        // after the shell is interactive instead of competing at startup.
+        setTimeout(() => {
+            try { initRecycleListener(); } catch(recycleErr) {
+                console.warn("Failed to init background recycle listener:", recycleErr);
+            }
+        }, 1000);
 
-        // 2. Fetch global catalog & inventory groups BEFORE auto-close (cached 10m to save reads on account switches)
+        // 2. Global catalog (prefetched in parallel above) BEFORE auto-close
         try {
-            const gData = await ReadCache.getOrFetch('global_settings', CACHE_TTL.GLOBAL_SETTINGS_MS, async () => {
-                const globalDoc = await getDoc(doc(db, 'global', 'settings'));
-                return (globalDoc.exists() && globalDoc.data().catalog) ? globalDoc.data() : null;
-            });
+            const { data: gData, error: globalErr } = await globalSettingsPromise;
+            if (globalErr) throw globalErr;
             if (gData && gData.catalog) {
                 AppState.globalCatalog = gData.catalog;
                 AppState.globalInventoryGroups = gData.inventoryGroups || defaultInventoryGroups;
@@ -330,9 +339,11 @@ export async function initUserData(onComplete) {
             floorMgrCashBar.style.display = showCashBar ? 'block' : 'none';
         }
 
-        updateCurrencyUI(); 
-        if (typeof window.renderAppUI === 'function') window.renderAppUI();
-        
+        updateCurrencyUI();
+        // Perf: Store catalog renders on first Store tab switch (switchTab
+        // always calls renderAppUI) — building ~all product cards during
+        // startup only delays the ERS screen staff actually land on.
+
         const datePicker = document.getElementById('report-date-picker');
         if (datePicker) datePicker.value = getBusinessISODate(); // Asia/Dhaka, agrees with getStrictDate()
         

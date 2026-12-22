@@ -44,10 +44,19 @@ function isQueueableOfflineError(e) {
 }
 
 function renderTxViews(deskId = AppState.currentDeskId) {
+    // Perf: render only the visible tab; hidden tabs re-render on switch
+    // via needsRender (same pattern as the tx snapshot handler). Rebuilding
+    // desk + report + full store catalog after every sale was main-thread
+    // jank on staff phones, growing with the day's transaction count.
     updateErsDisplay();
-    if (deskId && typeof window !== 'undefined' && typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(deskId);
-    if (typeof window !== 'undefined' && typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
-    if (typeof window !== 'undefined' && typeof window.renderAppUI === 'function') window.renderAppUI();
+    if (typeof document === 'undefined') return;
+    const isActive = (id) => document.getElementById(id)?.classList.contains('active');
+    if (deskId && isActive('tab-desk') && typeof window.renderDeskDashboard === 'function') window.renderDeskDashboard(deskId);
+    else if (deskId) AppState.needsRender.desk = true;
+    if (isActive('tab-report') && typeof window.renderPersonalReport === 'function') window.renderPersonalReport();
+    else AppState.needsRender.report = true;
+    if (isActive('tab-store') && typeof window.renderAppUI === 'function') window.renderAppUI();
+    if (isActive('tab-floor')) AppState.needsRender.floor = true;
 }
 
 function queueOfflineEntry(entry) {
@@ -187,11 +196,13 @@ export async function saveErs(paymentMethod) {
             showAppAlert("Desk Closed", "You must open your desk and verify your float before making transactions.");
             return { ok: false, reason: 'desk-closed' };
         }
-        // Hold the lock until the write settles; clear the keypad only when
-        // the sale is saved or safely queued offline (audit P3-9).
+        // Perf: clear keypad instantly (optimistic); restore the amount
+        // if the sale ultimately fails so staff can retry without retyping.
+        AppState.ui.currentErsAmount = '0';
+        updateErsDisplay();
         const result = await addTransactionToCloud('ERS', 'ERS Flexiload', amount, 1, paymentMethod);
-        if (result && result.ok) {
-            AppState.ui.currentErsAmount = '0';
+        if (!result || !result.ok) {
+            AppState.ui.currentErsAmount = String(amount);
             updateErsDisplay();
         }
         return result;
@@ -316,8 +327,8 @@ export async function saveQuantity() {
         if (!passStockFirewall(AppState.ui.currentItemName, qtyInt)) {
             return { ok: false, reason: 'stock' };
         }
+        closeModal('modal-quantity'); // instant feedback; alert follows on failure
         const result = await addTransactionToCloud('Item', AppState.ui.currentItemName, qtyInt * AppState.ui.currentItemPrice, qtyInt, (AppState.ui.currentItemPrice > 0 && AppState.isMfs) ? "MFS" : "Cash");
-        if (result && result.ok) closeModal('modal-quantity');
         return result;
     } finally {
         isSaving = false;
@@ -507,29 +518,22 @@ export async function addTransactionToCloud(type, name, amount, qty, payment, ca
     };
     if (onboarding) tx.onboarding = onboarding;
 
-    let forceQueue = !isOnline();
-    if (!forceQueue) {
-        const stockCheck = await verifyStockBeforeWrite(tx);
-        if (stockCheck.insufficient) {
-            showAppAlert("Insufficient Stock", `You only have ${num(stockCheck.available)}x ${stockCheck.trackAs || trackAs} available in your drawer. You cannot complete this transaction.`);
-            return { ok: false, reason: 'stock', available: stockCheck.available };
-        }
-        if (stockCheck.offline) {
-            forceQueue = true;
-        } else if (!stockCheck.ok && stockCheck.error) {
-            // Best-effort check: a read failure (e.g. permissions) should not
-            // block the write; setDoc below surfaces any real rejection.
-            console.warn("Fresh stock check skipped:", stockCheck.error);
-        }
-    }
+    const forceQueue = !isOnline();
+    // Perf: no separate verifyStockBeforeWrite() full desk-day query here.
+    // The guarded write below reconciles against the exact same query
+    // inside its transaction preparation and rejects oversell atomically
+    // (StockGuardError -> optimistic rollback + alert). The old pre-check
+    // duplicated that scan and delayed optimistic UI by a full round-trip
+    // on every tracked-item sale.
 
-    // --- OPTIMISTIC UI INJECTION ---
+    // --- OPTIMISTIC UI INJECTION (instant, before any network) ---
     const optimisticTx = { ...tx, isPending: true };
     AppState.transactions.push(optimisticTx);
     renderTxViews();
     // -------------------------------
 
     const confirmMsg = type === 'ERS' ? `ERS ${amount} Tk Logged!` : `${qty}x ${name} Logged!`;
+    if (!forceQueue) showFlashMessage(confirmMsg);
     const finishQueued = () => {
         optimisticTx.isPending = false;
         optimisticTx.isOffline = true;
@@ -560,11 +564,10 @@ export async function addTransactionToCloud(type, name, amount, qty, payment, ca
         let writeTimedOut = false;
         await Promise.race([
             writeGuardedTransactions([tx]),
-            new Promise(resolve => setTimeout(() => { writeTimedOut = true; resolve(); }, 8000))
+            new Promise(resolve => setTimeout(() => { writeTimedOut = true; resolve(); }, 5000))
         ]);
         if (writeTimedOut) return finishQueued();
         optimisticTx.isPending = false;
-        showFlashMessage(confirmMsg);
         renderTxViews();
         if (AppState.isMfs && typeof window !== 'undefined' && typeof window.toggleMFS === 'function') window.toggleMFS();
         return { ok: true, queued: false, tx: optimisticTx };

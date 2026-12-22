@@ -102,7 +102,8 @@ function openingFromSession(sessionData) {
 async function prepareGroups(groups) {
     // groups: [{ sessionId, deskId, dateStr, newEntries, reconcile,
     //            allowNegativeStock, allowNegativeCash, allowNegativeMfs }]
-    for (const group of groups) {
+    // Perf: reconcile queries for different sessions run in parallel.
+    await Promise.all(groups.map(async (group) => {
         const needsReconcile = group.reconcile
             || Object.values(group.newEntries || {}).some(entryIsDecrement);
         group.queriedEntries = null;
@@ -117,7 +118,7 @@ async function prepareGroups(groups) {
                 group.queriedEntries = null;
             }
         }
-    }
+    }));
     return groups;
 }
 
@@ -209,14 +210,13 @@ export async function writeGuardedTransactions(txs, opts = {}) {
 
     await runTransaction(db, async (txn) => {
         oversell.length = 0;
-        const sessionSnaps = [];
-        for (const group of groups) {
-            sessionSnaps.push(await txn.get(doc(db, 'sessions', group.sessionId)));
-        }
-        const txSnaps = new Map();
-        for (const tx of guarded) {
-            txSnaps.set(tx.docId, await txn.get(doc(db, 'transactions', tx.docId)));
-        }
+        // Perf: all transaction reads in parallel (Firestore allows
+        // concurrent txn.get before any write).
+        const [sessionSnaps, txSnapList] = await Promise.all([
+            Promise.all(groups.map(group => txn.get(doc(db, 'sessions', group.sessionId)))),
+            Promise.all(guarded.map(tx => txn.get(doc(db, 'transactions', tx.docId))))
+        ]);
+        const txSnaps = new Map(guarded.map((tx, i) => [tx.docId, txSnapList[i]]));
         const results = applyGroupsInTransaction(txn, groups, sessionSnaps);
         const violations = results.flatMap(r => r.violations || []);
         if (violations.length > 0 && !opts.flagOversell) {
