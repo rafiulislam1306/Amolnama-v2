@@ -115,7 +115,8 @@ test('UI/store contract: locked hides modify, checklist gates Lock, lazy store, 
     assert.match(ui, /Accept variance/);
     assert.match(ui, /import\('\.\/lock-store\.js'\)/);
     assert.match(ui, /if \(!canModify \|\| locked\(\)\) return \[\]/);
-    assert.match(ui, /disabled title="Phase 4">Final Submit/);
+    assert.match(ui, /data-eod-submit/); // Phase 4 Final Submit enabled
+  assert.ok(!ui.includes('disabled title="Phase 4"'), 'Phase 4 submit is enabled');
     for (const banned of ['setDoc', 'updateDoc', 'runTransaction']) {
         assert.ok(!ui.includes(banned), `eod-ui must not use ${banned}`);
     }

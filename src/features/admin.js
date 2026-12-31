@@ -393,6 +393,25 @@ export function openSettings() {
         }
     }
 
+    // Day Close settings (Admin only modal): show presence only —
+    // endpoint URL and secret values are never displayed.
+    const eodEnabledInput = document.getElementById('admin-eod-enabled');
+    if (eodEnabledInput) eodEnabledInput.checked = AppState.eodReconciliation === true;
+    const eodUrlInput = document.getElementById('admin-eod-endpoint-url');
+    if (eodUrlInput) {
+        eodUrlInput.value = '';
+        eodUrlInput.placeholder = AppState.eodSheetEndpointUrl
+            ? 'Saved — blank keeps it' : 'Not set';
+    }
+    const eodSecretInput = document.getElementById('admin-eod-secret');
+    if (eodSecretInput) {
+        eodSecretInput.value = '';
+        eodSecretInput.placeholder = AppState.eodSheetSecret
+            ? 'Saved — blank keeps it' : 'Not set';
+    }
+    const eodClearInput = document.getElementById('admin-eod-clear-endpoint');
+    if (eodClearInput) eodClearInput.checked = false;
+
     const categories = [
         { id: 'new-sim', title: 'New SIMs', color: 'var(--success-text)' },
         { id: 'paid-rep', title: 'Paid Replacements', color: 'var(--warning-text)' },
@@ -582,6 +601,27 @@ export async function saveSettings() {
         return;
     }
 
+    // Day Close endpoint fields: blank keeps the saved value; values
+    // are validated here and never logged or put in the audit details.
+    const eodUrlValue = document.getElementById('admin-eod-endpoint-url')?.value.trim() || '';
+    const eodSecretValue = document.getElementById('admin-eod-secret')?.value || '';
+    const eodClear = document.getElementById('admin-eod-clear-endpoint')?.checked === true;
+    if (eodUrlValue) {
+        let urlOk = false;
+        try {
+            const parsed = new URL(eodUrlValue);
+            urlOk = parsed.protocol === 'https:' && parsed.hostname === 'script.google.com';
+        } catch (_) { urlOk = false; }
+        if (!urlOk) {
+            showAppAlert("Invalid Endpoint", "Sheet endpoint must be an https://script.google.com Web App URL.");
+            return;
+        }
+    }
+    if (eodSecretValue && eodSecretValue.length < 16) {
+        showAppAlert("Invalid Secret", "Sheet secret must be at least 16 characters.");
+        return;
+    }
+
     syncCatalogDraftFromDom();
     const saveBtn = document.getElementById('admin-save-settings-btn');
     setButtonLoading(saveBtn, true, 'Publishing...');
@@ -592,22 +632,42 @@ export async function saveSettings() {
         }
         AppState.globalLowStockThreshold = nextGlobalThreshold;
 
-        await setDoc(doc(db, 'global', 'settings'), {
+        const eodEnabled = document.getElementById('admin-eod-enabled')?.checked === true;
+        const settingsWrite = {
             catalog: AppState.globalCatalog,
             inventoryGroups: AppState.globalInventoryGroups,
             transferAgentsCount: AppState.globalTransferAgentsCount,
             lowStockThreshold: AppState.globalLowStockThreshold,
+            eodReconciliation: eodEnabled,
             lastModifiedByUid: realActor().uid,
             lastModifiedByName: realActor().name,
             updatedAt: serverTimestamp()
-        }, { merge: true });
+        };
+        if (eodClear) {
+            settingsWrite.eodSheetEndpointUrl = '';
+            settingsWrite.eodSheetSecret = '';
+        } else {
+            if (eodUrlValue) settingsWrite.eodSheetEndpointUrl = eodUrlValue;
+            if (eodSecretValue) settingsWrite.eodSheetSecret = eodSecretValue;
+        }
+        await setDoc(doc(db, 'global', 'settings'), settingsWrite, { merge: true });
+        AppState.eodReconciliation = eodEnabled;
+        if (eodClear) {
+            AppState.eodSheetEndpointUrl = '';
+            AppState.eodSheetSecret = '';
+        } else {
+            if (eodUrlValue) AppState.eodSheetEndpointUrl = eodUrlValue;
+            if (eodSecretValue) AppState.eodSheetSecret = eodSecretValue;
+        }
         ReadCache.invalidate('global_settings');
         await writeAuditLog('catalog_settings_update', {
             itemCount: Object.keys(AppState.globalCatalog || {}).length,
             activeItemCount: Object.values(AppState.globalCatalog || {}).filter(i => i && i.isActive).length,
             inventoryGroups: [...(AppState.globalInventoryGroups || [])],
             transferAgentsCount: AppState.globalTransferAgentsCount,
-            lowStockThreshold: AppState.globalLowStockThreshold
+            lowStockThreshold: AppState.globalLowStockThreshold,
+            eodReconciliation: AppState.eodReconciliation,
+            eodEndpointConfigured: Boolean(AppState.eodSheetEndpointUrl && AppState.eodSheetSecret)
         });
         localStorage.setItem('amolnama_cache_global', JSON.stringify({
             catalog: AppState.globalCatalog,

@@ -255,6 +255,10 @@ export async function initUserData(onComplete) {
                 AppState.globalTransferAgentsCount = gData.transferAgentsCount || 6;
                 AppState.globalLowStockThreshold = normalizeThreshold(gData.lowStockThreshold, DEFAULT_LOW_STOCK_THRESHOLD);
                 AppState.eodReconciliation = gData.eodReconciliation === true;
+                AppState.eodSheetEndpointUrl = typeof gData.eodSheetEndpointUrl === 'string'
+                    ? gData.eodSheetEndpointUrl : '';
+                AppState.eodSheetSecret = typeof gData.eodSheetSecret === 'string'
+                    ? gData.eodSheetSecret : '';
                 safeStorageSet('amolnama_cache_global', {
                     catalog: AppState.globalCatalog,
                     inventoryGroups: AppState.globalInventoryGroups,

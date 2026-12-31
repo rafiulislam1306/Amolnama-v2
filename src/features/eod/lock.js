@@ -253,6 +253,9 @@ export function normalizeDayState(data) {
         by: data.by || null,
         at: data.at || '',
         variances: Array.isArray(data.variances) ? data.variances : [],
-        totals: data.totals || null
+        totals: data.totals || null,
+        submitId: data.submitId || '',
+        quantitiesHash: data.quantitiesHash || '',
+        sheet: data.sheet || null
     };
 }

@@ -6,7 +6,7 @@
     <meta name="description" content="Amolnama POS — daily ledger, ERS, store sales and desk cash for mobile retail shops.">
     <!-- CSP: 'unsafe-inline' is still required by legacy inline onclick handlers and the pre-paint theme script.
          frame-ancestors is ignored in a meta CSP; it must be sent as an HTTP header (firebase.json). -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; img-src 'self' data: blob: https:; worker-src 'self' blob:; manifest-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; frame-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://script.google.com https://script.googleusercontent.com; img-src 'self' data: blob: https:; worker-src 'self' blob:; manifest-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; frame-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'">
     <title>Amolnama</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f0f2f5">
@@ -1037,6 +1037,28 @@
                         <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 8px; line-height: 1.4;">Highlight Store product cards in amber when stock falls below this number. Set 0 to disable default alerts, or override per item below.</p>
                         <input type="number" id="admin-low-stock-threshold" class="settings-input" placeholder="e.g. 5" aria-label="Default low-stock alert threshold" style="width: 100%; height: 42px; box-sizing: border-box;" min="0" step="1" inputmode="numeric" autocomplete="off">
                     </div>
+                </div>
+
+
+                <div class="admin-group-title" style="color: var(--info-text); margin-top: 24px;">Day Close / Reconciliation</div>
+                <div class="admin-form-card" style="display: flex; flex-direction: column; gap: 14px;">
+                    <label style="display: flex; align-items: center; gap: 10px; font-weight: 700; min-height: 44px;">
+                        <input type="checkbox" id="admin-eod-enabled" style="width: 22px; height: 22px;">
+                        Day Close ON
+                    </label>
+                    <p style="font-size: 0.8rem; color: var(--text-secondary); margin: 0; line-height: 1.4;">OFF = app exactly as today. Final Submit also needs the Sheet endpoint below. Saved values are never shown; leave a field blank to keep it.</p>
+                    <div>
+                        <label class="admin-label" for="admin-eod-endpoint-url">Sheet Endpoint URL</label>
+                        <input type="password" id="admin-eod-endpoint-url" class="settings-input" placeholder="Not set" aria-label="Sheet endpoint URL" style="width: 100%; height: 42px; box-sizing: border-box;" autocomplete="off">
+                    </div>
+                    <div>
+                        <label class="admin-label" for="admin-eod-secret">Sheet Secret</label>
+                        <input type="password" id="admin-eod-secret" class="settings-input" placeholder="Not set" aria-label="Sheet secret" style="width: 100%; height: 42px; box-sizing: border-box;" autocomplete="new-password">
+                    </div>
+                    <label style="display: flex; align-items: center; gap: 10px; font-weight: 600; min-height: 44px;">
+                        <input type="checkbox" id="admin-eod-clear-endpoint" style="width: 22px; height: 22px;">
+                        Clear saved endpoint + secret
+                    </label>
                 </div>
 
                 <div id="admin-add-form" class="admin-form-card" style="display: none; border-color: var(--info-border); background: var(--surface-color);">

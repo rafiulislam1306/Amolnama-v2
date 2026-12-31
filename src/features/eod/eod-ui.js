@@ -7,8 +7,11 @@
 // - Modify: Admin/Manager/Owner only, reason required, snapshot before
 //   first change, audit + undo per change, local re-check after each
 //   change (Spark: no day refetch, no listeners).
-// - Phase 3: Lock Day / Reopen (Admin) / accept variance. Final Submit
-//   stays disabled (Phase 4). No Sheet write.
+// - Phase 3: Lock Day / Reopen (Admin) / accept variance.
+// - Phase 4: Final Submit writes Sheet quantities via the Apps Script
+//   endpoint (preview + checklist + double-confirm, read-back proof);
+//   submitted-day Reopen (Admin) reverses the Sheet first. Submit
+//   modules are lazy-loaded only on tap.
 // - Raw AgentWise file is parsed on-device and never stored/uploaded.
 // Flag: global/settings.eodReconciliation, or preview override (?eod=1 /
 // localStorage amolnama_eod_preview=1).
@@ -182,6 +185,13 @@ const EOD_CSS = `
 .eod-sheet-actions .confirm.danger{background:#b91c1c;border-color:#b91c1c}
 .eod-sheet-actions button:disabled{opacity:.55;cursor:default}
 .eod-sheet-error{border:1px solid #b91c1c;border-radius:12px;padding:10px 12px;color:#b91c1c;font-weight:700;margin-bottom:12px}
+.eod-preview{border:1px solid var(--border-color);border-radius:12px;padding:6px 14px;margin-bottom:12px;max-height:46vh;overflow:auto}
+.eod-preview div{display:flex;gap:8px;align-items:center;min-height:36px;font-weight:600}
+.eod-preview .qty{margin-left:auto;font-weight:800;font-variant-numeric:tabular-nums}
+.eod-preview .src{color:var(--text-secondary);font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.03em}
+.eod-preview h5{margin:10px 0 2px;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;color:var(--text-secondary)}
+.eod-submitted{margin-top:14px;border:1px solid #15803d;border-radius:12px;padding:12px;font-weight:800;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.eod-submitted .muted{color:var(--text-secondary);font-weight:600}
 .eod-hist{padding:0 14px 12px}
 .eod-hist-row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:10px 0;border-top:1px solid var(--border-color);font-size:.88rem}
 .eod-hist-row .meta{color:var(--text-secondary);font-size:.8rem}
@@ -263,6 +273,10 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
     const loadStore = () => storePromise || (storePromise = import('./modify-store.js'));
     let lockStorePromise = null;
     const loadLockStore = () => lockStorePromise || (lockStorePromise = import('./lock-store.js'));
+    let submitPromise = null;
+    const loadSubmit = () => submitPromise || (submitPromise = Promise.all([
+        import('./submit.js'), import('./submit-store.js')
+    ]));
     const setDayState = (next) => {
         state.dayState = next;
         state.variances = (next && next.variances) || state.variances;
@@ -281,7 +295,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
             body = '<div class="eod-excluded">No changes yet</div>';
         } else {
             const undone = new Set(state.history.filter(h => h.act === 'undo').map(h => h.undoOf));
-            const label = { add: 'Added', modify: 'Modified', delete: 'Deleted', undo: 'Undone', lock: 'Locked', reopen: 'Reopened', 'accept-variance': 'Accepted' };
+            const label = { add: 'Added', modify: 'Modified', delete: 'Deleted', undo: 'Undone', lock: 'Locked', reopen: 'Reopened', 'accept-variance': 'Accepted', submit: 'Submit started', 'sheet-write': 'Sheet verified', 'sheet-verify': 'Sheet check failed', 'sheet-reversal': 'Sheet reversed' };
             body = state.history.map(h => {
                 const canUndo = !locked() && ['add', 'modify', 'delete'].includes(h.act) && !undone.has(h.key);
                 return `<div class="eod-hist-row">
@@ -316,7 +330,12 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
             <div class="eod-tile"><strong>${fmt(state.match.totals?.matchedCount)}</strong><span>Matched</span></div>
             <div class="eod-tile"><strong>৳${fmt(aggregate.recon?.reportGross)}</strong><span>Report gross</span></div>
         </div>
-        ${locked() ? `<div class="eod-locked" role="status">🔒 Locked
+        ${state.dayState?.state === 'submitted' ? `<div class="eod-submitted" role="status">✓ Submitted
+            <span class="muted">Sheet tab ${escapeHtml(state.dayState.sheet?.tab || '')} · ${escapeHtml(state.dayState.by?.name || '')} · ${escapeHtml(String(state.dayState.at || '').slice(0, 16).replace('T', ' '))}</span>
+            ${canReopenDay(AppState.currentUserRole)
+                ? `<button type="button" class="eod-undo" data-eod-reopen ${state.busy ? 'disabled' : ''}>Reopen</button>`
+                : '<span class="muted">Admin can reopen</span>'}
+        </div>` : locked() ? `<div class="eod-locked" role="status">🔒 Locked${state.dayState.submitId ? ' · Submit pending' : ''}
             <span class="muted">${escapeHtml(state.dayState.by?.name || '')} · ${escapeHtml(String(state.dayState.at || '').slice(0, 16).replace('T', ' '))}</span>
             ${canReopenDay(AppState.currentUserRole)
                 ? `<button type="button" class="eod-undo" data-eod-reopen ${state.busy ? 'disabled' : ''}>Reopen</button>`
@@ -357,7 +376,8 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         <div class="eod-actions">
             ${canModify && !locked()
                 ? `<button type="button" class="eod-primary" data-eod-lock ${checklist.ok && !state.busy ? '' : 'disabled'}>🔒 Lock Day</button>` : ''}
-            <button type="button" disabled title="Phase 4">Final Submit</button>
+            ${canModify && state.dayState?.state !== 'submitted'
+                ? `<button type="button" class="eod-primary" data-eod-submit ${(checklist.ok || locked()) && !state.busy ? '' : 'disabled'}>Final Submit</button>` : ''}
         </div>`;
         bind();
     }
@@ -447,6 +467,9 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         });
         container.querySelector('[data-eod-reopen]')?.addEventListener('click', () => {
             if (!state.busy) openReopenSheet();
+        });
+        container.querySelector('[data-eod-submit]')?.addEventListener('click', () => {
+            if (!state.busy) openSubmitSheet();
         });
     }
 
@@ -689,8 +712,12 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
     }
 
     function openReopenSheet() {
+        const hasSubmit = Boolean(state.dayState && state.dayState.submitId);
         const { back, close, showError, confirmBtn } = sheetShell(
-            'Reopen Day', `${dateStr} · Entries can change again.`,
+            'Reopen Day',
+            hasSubmit
+                ? `${dateStr} · Sheet values are restored first, then entries can change.`
+                : `${dateStr} · Entries can change again.`,
             `<label class="eod-field">Reason (required)
                 <input type="text" data-sheet-reason maxlength="120" placeholder="Short reason" autocomplete="off"></label>`,
             'Reopen Day', false);
@@ -699,17 +726,125 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
             const reason = back.querySelector('[data-sheet-reason]').value;
             state.busy = true; confirmBtn.disabled = true; confirmBtn.textContent = 'Saving…';
             try {
-                const store = await loadLockStore();
-                const result = await store.reopenDay(
-                    { dateStr, dayState: state.dayState }, reason);
+                let result;
+                if (hasSubmit) {
+                    const [, submitStore] = await loadSubmit();
+                    result = await submitStore.reopenSubmittedDay(
+                        { dateStr, dayState: state.dayState }, reason);
+                } else {
+                    const store = await loadLockStore();
+                    result = await store.reopenDay(
+                        { dateStr, dayState: state.dayState }, reason);
+                }
                 setDayState(result.dayState);
                 state.busy = false; close();
-                state.notice = 'Day reopened'; state.error = '';
+                state.notice = hasSubmit ? 'Sheet restored · Day reopened' : 'Day reopened';
+                state.error = '';
                 render();
             } catch (err) {
                 state.busy = false; confirmBtn.disabled = false;
                 confirmBtn.textContent = 'Reopen Day';
                 showError(err.message || String(err));
+            }
+        });
+    }
+
+    // Final Submit: Sheet preview + checklist, then a second confirm
+    // with the summary. Nothing is written before the second confirm.
+    async function openSubmitSheet() {
+        let submitModule;
+        try {
+            [submitModule] = await loadSubmit();
+        } catch (err) {
+            state.error = 'Final Submit could not load. Check connection and try again.';
+            state.notice = '';
+            render();
+            return;
+        }
+        const config = submitModule.endpointConfig(AppState);
+        const version = submitModule.submitVersion(state.dayState);
+        const { payload, errors: buildErrors, sheetUnmapped } =
+            submitModule.buildSubmitPayload({
+                dateStr, match: state.match, transactions: state.transactions, version
+            });
+        const checklist = submitModule.submitChecklist({
+            match: state.match, proof,
+            unmappedItems: aggregate.unmappedItems || [],
+            variances: state.variances, dayState: state.dayState, config, payload,
+            payloadErrors: [...buildErrors, ...submitModule.validatePayload(payload)],
+            sheetUnmapped
+        });
+        const qtyRows = (items) => items.filter(i => i.qty > 0).map(i =>
+            `<div>${escapeHtml(i.name)}<span class="src">${escapeHtml(i.source)}</span><span class="qty">${fmt(i.qty)}</span></div>`).join('')
+            || '<div><span class="src">None</span></div>';
+        const preview = `
+            <div class="eod-check" style="margin:0 0 12px">${checklist.items.map(i =>
+                `<div><span class="${i.ok ? 'eod-ok' : 'eod-bad'}">${i.ok ? '✓' : '⚠'}</span>
+                ${escapeHtml(i.label)}${i.detail ? `<span class="detail">${escapeHtml(i.detail)}</span>` : ''}</div>`).join('')}
+            </div>
+            <div class="eod-preview" aria-label="Sheet preview">
+                <h5>Products · Sheet tab ${escapeHtml(payload.tab)}</h5>${qtyRows(payload.products)}
+                <h5>Services</h5>${qtyRows(payload.services)}
+                <div>ERS amount<span class="src">Report</span><span class="qty">৳${fmt(payload.ersAmount)}</span></div>
+                ${payload.handsets.length ? `<h5>Handsets</h5>${payload.handsets.map(h =>
+                    `<div>${escapeHtml(h.name)}<span class="src">${escapeHtml(h.source)}</span><span class="qty">${fmt(h.qty)} × ৳${fmt(h.price)}</span></div>`).join('')}` : ''}
+                <div><span class="src">Zero rows clear old Sheet values</span></div>
+                <h5>Expenses</h5>${payload.expenses.length ? payload.expenses.map(e =>
+                    `<div>${escapeHtml(e.description)}<span class="src">App</span><span class="qty">৳${fmt(e.amount)}</span></div>`).join('')
+                    : '<div><span class="src">None</span></div>'}
+            </div>`;
+        const { back, close, showError, confirmBtn } = sheetShell(
+            'Final Submit', `${dateStr} · Sheet tab ${payload.tab} values will be replaced.`,
+            `<div data-submit-body>${preview}</div>`, 'Continue', false);
+        confirmBtn.disabled = !checklist.ok;
+        let step = 1;
+        confirmBtn.addEventListener('click', async () => {
+            if (state.busy || !checklist.ok) return;
+            if (step === 1) {
+                step = 2;
+                back.querySelector('[data-submit-body]').innerHTML = `
+                    <div class="eod-preview">
+                        <div>Products<span class="qty">${fmt(payload.totals.productQty)}</span></div>
+                        <div>Services<span class="qty">${fmt(payload.totals.serviceQty)}</span></div>
+                        <div>Deactivation<span class="src">Report</span><span class="qty">${fmt(payload.deactivationQty)}</span></div>
+                        <div>My SIM<span class="src">App</span><span class="qty">${fmt(payload.mysimQty)}</span></div>
+                        <div>ERS amount<span class="qty">৳${fmt(payload.ersAmount)}</span></div>
+                        <div>Expenses<span class="src">App</span><span class="qty">৳${fmt(payload.totals.expenseAmount)}</span></div>
+                        <div>Accepted variances<span class="qty">${fmt(state.variances.length)}</span></div>
+                    </div>
+                    <div class="sub">Day locks, Sheet is written and read back for proof. Admin can reopen to reverse.</div>`;
+                confirmBtn.textContent = 'Final Submit';
+                return;
+            }
+            state.busy = true; confirmBtn.disabled = true;
+            confirmBtn.textContent = 'Submitting…';
+            try {
+                const [, submitStore] = await loadSubmit();
+                const result = await submitStore.finalSubmit({
+                    dateStr, match: state.match, aggregate, proof,
+                    unmappedItems: aggregate.unmappedItems || [],
+                    variances: state.variances, transactions: state.transactions,
+                    dayState: state.dayState
+                });
+                setDayState(result.dayState);
+                state.busy = false; close();
+                state.notice = result.alreadySubmitted
+                    ? 'Already submitted' : 'Submitted ✓ Sheet verified';
+                state.error = '';
+                render();
+            } catch (err) {
+                state.busy = false; confirmBtn.disabled = false;
+                confirmBtn.textContent = 'Final Submit';
+                showError(err.message || String(err));
+                // A failed submit leaves the day locked; reflect that
+                // behind the sheet so Cancel shows the true state.
+                try {
+                    const store = await loadLockStore();
+                    const fresh = await store.loadDayState(dateStr);
+                    if (fresh) setDayState(fresh);
+                } catch (_) { /* error already shown; state refresh is best-effort */ }
+                back.querySelector('[data-sheet-cancel]')
+                    ?.addEventListener('click', () => render(), { once: true });
             }
         });
     }
@@ -796,9 +931,12 @@ export function initEodCard() {
     const dayStateCache = new Map();
     const dayStateEl = root.querySelector('#eod-day-state');
     const showDayState = (dateStr, dayState) => {
-        dayStateEl.innerHTML = dayState && dayState.locked
-            ? `<div class="eod-locked" role="status">🔒 Locked · ${escapeHtml(dateStr)}
-                <span class="muted">${escapeHtml(dayState.by?.name || '')}</span></div>` : '';
+        dayStateEl.innerHTML = dayState && dayState.state === 'submitted'
+            ? `<div class="eod-submitted" role="status">✓ Submitted · ${escapeHtml(dateStr)}
+                <span class="muted">${escapeHtml(dayState.by?.name || '')}</span></div>`
+            : dayState && dayState.locked
+                ? `<div class="eod-locked" role="status">🔒 Locked · ${escapeHtml(dateStr)}
+                    <span class="muted">${escapeHtml(dayState.by?.name || '')}</span></div>` : '';
     };
     const loadDayStateFor = async (dateStr) => {
         if (dayStateCache.has(dateStr)) {
