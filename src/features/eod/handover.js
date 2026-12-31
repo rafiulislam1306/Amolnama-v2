@@ -74,9 +74,8 @@ const isApprovedUser = (u) =>
     && u?.disabled !== true && u?.disabled !== 'true';
 
 export function handoverRoster(users = [], expectedRows = []) {
-    const rows = [...(expectedRows || [])];
+    const rows = (expectedRows || []).map(r => ({ ...r, uids: [...(r.uids || [r.uid])] }));
     const seen = new Set(rows.map(r => identityKey(r.name, r.uid)));
-    const seenUids = new Set(rows.flatMap(r => r.uids || [r.uid]));
     // Group duplicate accounts by identity BEFORE filtering: Sumon
     // vanished live because filtering per-account can drop every copy
     // (e.g. one duplicate pending, the other carrying a manager-role
@@ -107,10 +106,27 @@ export function handoverRoster(users = [], expectedRows = []) {
             if (!g.members.some(m => !APPROVER_ONLY_ROLES.includes(m.role))) continue;
         }
         const uids = g.members.map(m => m.uid);
-        if (uids.some(uid => seenUids.has(uid)) || seen.has(key)) continue;
+        if (seen.has(key)) continue;
         const primary = approved.find(m => !APPROVER_ONLY_ROLES.includes(m.role))
             || approved[0];
+        // Live diag 31/12: roster 8 loaded, rows 5, Sumon missing.
+        // His uid already sat in an expected row under another
+        // agentName (desk-stamped tx), and the old seenUids skip
+        // dropped the roster person entirely. Identity name wins:
+        // a generic expected row for the same uid is renamed to the
+        // roster person (expected cash stays with that row); a
+        // differently-named expected row keeps its app cash and the
+        // roster person still shows once, expected 0, primary uid
+        // = own account uid.
+        const generic = rows.find(r => uids.some(uid => r.uids.includes(uid))
+            && identityKey(r.name, r.uid).startsWith('uid:'));
         seen.add(key);
+        if (generic) {
+            generic.name = g.name || generic.name;
+            generic.uid = primary.uid;
+            for (const uid of uids) if (!generic.uids.includes(uid)) generic.uids.push(uid);
+            continue;
+        }
         rows.push({ uid: primary.uid, uids, name: g.name || 'Agent',
             expectedCash: 0, expectedMfs: 0 });
     }
@@ -171,18 +187,24 @@ export function handoverSummary(records = [], agentUids = [], finalCount = null)
     // row: expected/declared/received sum across underlying records.
     const groups = new Map();
     const group = (name, uid) => {
-        // Same uid already grouped (e.g. uid-only expected + named
-        // record) joins that group instead of splitting the person.
-        const existing = [...groups.values()]
-            .find(g => g.uids.includes(clean(uid)));
+        // Identity name is primary, uid secondary: the same uid can
+        // sit in an expected row under another agentName (desk stamp)
+        // while the roster person (Sumon) is a separate row. Join by
+        // uid only when names agree or one side is generic/unnamed —
+        // never rename another person's row or swallow Sumon.
+        const key = identityKey(name, uid);
+        const named = !key.startsWith('uid:');
+        const existing = [...groups.values()].find(g =>
+            g.uids.includes(clean(uid))
+            && (!named || identityKey(g.name, g.uids[0]) === key
+                || identityKey(g.name, g.uids[0]).startsWith('uid:')));
         if (existing) {
             const n = clean(name);
-            if (n && n !== clean(uid) && n.toLowerCase() !== 'agent') {
+            if (named && identityKey(existing.name, existing.uids[0]).startsWith('uid:')) {
                 existing.name = n;
             }
             return existing;
         }
-        const key = identityKey(name, uid);
         if (!groups.has(key)) {
             groups.set(key, {
                 uid: clean(uid), uids: [], name: 'Agent', records: [],

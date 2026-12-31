@@ -34,7 +34,8 @@ export function initHandoverCard() {
         .find(r => (r.uids || [r.uid]).includes(me.uid))
         || { uid: me.uid, uids: [me.uid], name: me.name, expectedCash: 0, expectedMfs: 0 };
     const summary = () => handoverSummary(records, handoverRoster(rosterUsers, [...expected.values()]), finalCount);
-    const rowFor = (uid) => summary().rows.find(r => (r.uids || [r.uid]).includes(uid));
+    const rowFor = (uid) => summary().rows.find(r => r.name === me.name && (r.uids || [r.uid]).includes(uid))
+        || summary().rows.find(r => (r.uids || [r.uid]).includes(uid));
 
     function render() {
         const s = summary();
@@ -43,7 +44,7 @@ export function initHandoverCard() {
             : r.status === 'corrected' ? '<span style="color:#b45309;font-weight:800">✓ Corrected</span>'
             : r.status === 'declared' ? '<span style="color:#b45309;font-weight:800">⏳ Waiting</span>'
             : '<span style="color:#b91c1c;font-weight:800">⚠ Pending</span>';
-        const agentRows = manager ? s.rows.map(r => `
+        const agentRows = manager ? s.rows.map((r, ri) => `
             <div style="border-top:1px solid var(--border-color);padding:10px 0">
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                     <b>${escapeHtml(r.name)}</b>${statusBadge(r)}
@@ -54,10 +55,10 @@ export function initHandoverCard() {
                     ${r.varianceCash !== null ? ` · Variance ৳${signed(r.varianceCash)}` : ''}
                 </div>
                 ${r.status === 'declared' ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-                    <button type="button" class="eod-act" data-ho-approve="${escapeHtml(r.uid)}" ${busy ? 'disabled' : ''}>Approve</button>
-                    <button type="button" class="eod-undo" data-ho-correct="${escapeHtml(r.uid)}" ${busy ? 'disabled' : ''}>Correct amount</button>
+                    <button type="button" class="eod-act" data-ho-approve="${ri}" ${busy ? 'disabled' : ''}>Approve</button>
+                    <button type="button" class="eod-undo" data-ho-correct="${ri}" ${busy ? 'disabled' : ''}>Correct amount</button>
                 </div>` : r.status === 'pending' ? `<div style="margin-top:8px">
-                    <button type="button" class="eod-undo" data-ho-enter="${escapeHtml(r.uid)}" ${busy ? 'disabled' : ''}>Enter amount</button>
+                    <button type="button" class="eod-undo" data-ho-enter="${ri}" ${busy ? 'disabled' : ''}>Enter amount</button>
                 </div>` : ''}
             </div>`).join('') : '';
         root.innerHTML = `
@@ -71,6 +72,7 @@ export function initHandoverCard() {
                 Diag · Roster: ${diagnostic.rosterLoadedCount === null ? 'loading' : `${diagnostic.rosterLoadedCount} loaded`}
                 · Rows: ${s.rows.length} · Role: ${escapeHtml(diagnostic.actorRole || me.role || 'unknown')}
                 · Error: ${escapeHtml(diagnostic.rosterErrorCode || 'none')}
+                · Roster names: ${escapeHtml(rosterUsers.map(u => u.nickname || u.displayName || u.name || '?').join(', ') || 'none')}
             </div>
             <div style="color:var(--text-secondary);font-size:.9rem;margin-bottom:10px">
                 App cash <b style="color:var(--text-primary)">৳${fmt(mineExpected.expectedCash)}</b>
@@ -133,7 +135,7 @@ export function initHandoverCard() {
         });
         root.querySelectorAll('[data-ho-approve]').forEach(btn =>
             btn.addEventListener('click', () => {
-                const r = s.rows.find(x => x.uid === btn.dataset.hoApprove);
+                const r = s.rows[Number(btn.dataset.hoApprove)];
                 act(async (store) => {
                     // Duplicate identity: approve every underlying record;
                     // a uid with no declaration is entered as 0 first.
@@ -149,8 +151,7 @@ export function initHandoverCard() {
             }));
         root.querySelectorAll('[data-ho-correct],[data-ho-enter]').forEach(btn =>
             btn.addEventListener('click', async () => {
-                const uid = btn.dataset.hoCorrect || btn.dataset.hoEnter;
-                const r = s.rows.find(x => x.uid === uid);
+                const r = s.rows[Number(btn.dataset.hoCorrect ?? btn.dataset.hoEnter)];
                 const cash = window.prompt(`Received cash from ${r.name} (৳)`,
                     r.declaredCash ?? '');
                 if (cash === null) return;

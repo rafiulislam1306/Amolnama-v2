@@ -276,3 +276,46 @@ test('handover diagnostic + every manager UI role alias loads roster', async () 
     assert.match(ui, /Diag · Roster:/);
     assert.match(ui, /diagnostic\.rosterErrorCode \|\| 'none'/);
 });
+
+test('live diag: Sumon uid in expected under Shovon name still shows once', () => {
+    // Diag live 31/12: Roster 8 loaded, Rows 5, Role admin, Error
+    // none — Asha,Rafi,Rakiba,Shovon,Wahid, Sumon missing. Sumon's
+    // uid sat in an expected row under another agentName and the
+    // seenUids skip dropped him; summary also merged by uid first.
+    const users = [
+        { uid: 'uid-asha', nickname: 'Asha', role: 'user', approved: true },
+        { uid: 'uid-rafi', nickname: 'Rafi', role: 'admin', approved: true },
+        { uid: 'uid-rakiba', nickname: 'Rakiba', role: 'agent', approved: true },
+        { uid: 'uid-shovon', nickname: 'Shovon', role: 'Employee', approved: true },
+        { uid: 'uid-sumon', nickname: 'Sumon', role: 'Floor Agent', approved: true, disabled: false },
+        { uid: 'uid-wahid', nickname: 'Wahid', role: 'user', approved: true },
+        { uid: 'uid-razu', nickname: 'Razu Vai', role: 'manager', approved: true },
+        { uid: 'uid-rana', nickname: 'Rana Vai', role: 'owner', approved: true }
+    ];
+    const exp = expectedByAgent([
+        { agentId: 'uid-asha', agentName: 'Asha', dateStr: '31/12/2026', name: 'ERS', cashAmt: 4280, mfsAmt: 0 },
+        { agentId: 'uid-rafi', agentName: 'Rafi', dateStr: '31/12/2026', name: 'ERS', cashAmt: 4175, mfsAmt: 0 },
+        { agentId: 'uid-rakiba', agentName: 'Rakiba', dateStr: '31/12/2026', name: 'ERS', cashAmt: 5174, mfsAmt: 0 },
+        // Desk-stamped: Sumon's uid, Shovon's name + app cash.
+        { agentId: 'uid-sumon', agentName: 'Shovon', dateStr: '31/12/2026', name: 'ERS', cashAmt: 8451, mfsAmt: 0 },
+        { agentId: 'uid-wahid', agentName: 'Wahid', dateStr: '31/12/2026', name: 'ERS', cashAmt: 4218, mfsAmt: 0 }
+    ], '31/12/2026');
+    const roster = handoverRoster(users, [...exp.values()]);
+    const s = handoverSummary([], roster, null);
+    assert.deepEqual(s.rows.map(r => r.name),
+        ['Asha', 'Rafi', 'Rakiba', 'Shovon', 'Sumon', 'Wahid']);
+    const sumon = s.rows.find(r => r.name === 'Sumon');
+    assert.equal(sumon.uid, 'uid-sumon');
+    assert.equal(sumon.expectedCash, 0);
+    assert.equal(sumon.status, 'pending');
+    // App cash stays attributed to the tx agentName row.
+    assert.equal(s.rows.find(r => r.name === 'Shovon').expectedCash, 8451);
+    assert.equal(s.detail.match(/Sumon/g).length, 1);
+    // Sumon's declaration attaches to Sumon, never renames Shovon.
+    const s2 = handoverSummary(
+        [{ uid: 'uid-sumon', name: 'Sumon', status: 'declared', expectedCash: 0, expectedMfs: 0, declaredCash: 0, declaredMfs: 0 }],
+        roster, null);
+    assert.equal(s2.rows.find(r => r.name === 'Sumon').status, 'declared');
+    assert.equal(s2.rows.find(r => r.name === 'Shovon').status, 'pending');
+    assert.equal(s2.rows.find(r => r.name === 'Shovon').expectedCash, 8451);
+});
