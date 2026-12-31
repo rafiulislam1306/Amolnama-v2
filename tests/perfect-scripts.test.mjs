@@ -93,6 +93,7 @@ function eodEnv(context, overrides = {}) {
     C2: '=A2+B2', C4: '=A4+B4' // C3 blank hole between same pattern
   });
   master.grid.set('A2', 'x'); master.grid.set('A3', 'y'); master.grid.set('A4', 'z');
+  master.grid.set('B2', 1); master.grid.set('B3', 2); master.grid.set('B4', 3);
   const items = mockSheet({
     A1: 'Code', B1: 'Sheet Name', C1: 'App Name', D1: 'Category',
     E1: 'Lifting source', F1: 'Fixed selling price', G1: 'Commission rule', H1: 'Active',
@@ -625,4 +626,28 @@ test('Monthly onEdit: exact code match, fill price only if blank, never overwrit
   assert.equal(context.mtOnEditPlan_({ ...base, sheetName: '30', value: 'SIM-N1', priceValue: '' }), null);
   assert.equal(context.mtOnEditPlan_({ ...base, col: 4, value: 'SIM-N1', priceValue: '' }), null);
   assert.equal(context.mtOnEditPlan_({ ...base, value: '', priceValue: '' }), null);
+});
+
+test('EOD endpoint: strict validation retry, specific error, header row not repaired', () => {
+  const context = loadGs('apps-script/EodSubmit.gs');
+  // Specific error surfaces, secret-like tokens never do.
+  const msg = context.eodEndpointError_(
+    new Error('Data validation rules reject Pocket Router ' + 'x'.repeat(40)));
+  assert.match(msg, /Sheet write failed: Data validation rules reject Pocket Router/);
+  assert.doesNotMatch(msg, /xxxx/);
+  assert.match(msg, /retry is safe/);
+  // GAS adapter clears validation on the one cell and retries.
+  const src = fs.readFileSync('apps-script/EodSubmit.gs', 'utf8');
+  assert.match(src, /clearDataValidations\(\)/);
+  assert.doesNotMatch(src, /Endpoint error\. Nothing was confirmed/);
+  // Section-header row (Master Handset: label in A, blank B/C) is
+  // intentional blank, not a formula hole.
+  const s = eodEnv(context);
+  s.master.grid.set('A5', 'Handset');
+  s.master.formulaGrid.set('C4', '=A4+B4');
+  s.master.formulaGrid.set('C6', '=A6+B6');
+  s.master.grid.set('A6', 'GDL G2'); s.master.grid.set('B6', 4);
+  const result = s.execute(submitPayload(context), s.env);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(s.master.formulaGrid.get('C5'), undefined);
 });

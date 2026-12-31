@@ -122,8 +122,11 @@ export async function postEndpoint(config, payload, {
             'Sheet endpoint returned an unreadable response. Retry Final Submit — it is safe to repeat.');
     }
     if (data.ok !== true) {
+        // Surface the endpoint's specific reason, never the secret.
+        let reason = String(data.error || 'unknown error');
+        if (config.secret) reason = reason.split(config.secret).join('[hidden]');
         throw new EodSubmitError(
-            `Sheet endpoint rejected the submit: ${String(data.error || 'unknown error').slice(0, 200)}`);
+            `Sheet endpoint rejected the submit: ${reason.slice(0, 200)}`);
     }
     return data;
 }

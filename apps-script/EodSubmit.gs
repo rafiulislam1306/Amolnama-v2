@@ -36,6 +36,9 @@
  *   (devices [{code,model,qty,sellingPrice}], handovers {cash,mfs},
  *   mode "stockIn" items [...]) keep working. The read-back proof
  *   is returned in the caller's dialect (hash + handover shape).
+ * - Strict data validation on input cells (e.g. device dropdown
+ *   limited to handset models) never blocks a validated submit:
+ *   the adapter clears validation on that one cell and retries.
  * - Kept from v1: secret check, validation before any write,
  *   quantities-hash check, workbook backup before first write,
  *   pre-submit cell record + append-only "EOD Log", idempotent
@@ -1048,6 +1051,12 @@ function eodRepairFormulas_(env) {
       // two ERS rows is a non-ERS row, never a hole to repair.
       if (name === 'Stock In' && col === 6) continue;
       for (var row = 1; row < rowCount - 1; row++) {
+        // Section-header row (label in A, blank B with no formula,
+        // e.g. Master "Handset" row 33): blanks are intentional,
+        // never a hole to repair.
+        if (col > 0 && eodClean_((values[row] || [])[0])
+            && !eodClean_((values[row] || [])[1])
+            && !((formulas[row] || [])[1])) continue;
         var here = (formulas[row] || [])[col] || '';
         var hereValue = (values[row] || [])[col];
         if (here || (hereValue !== '' && hereValue !== null
@@ -1550,11 +1559,29 @@ function eodStockInReversal_(payload, env) {
 // ---- Google Apps Script adapter -------------------------------------------------------
 
 function eodGasSheet_(sheet) {
+  // A validated endpoint write must not die on strict data
+  // validation (device dropdowns list handset models only, so
+  // Pocket Router / Modem / Alo writes throw). Clear validation
+  // on that one cell and retry once; manual entry elsewhere
+  // keeps its validation.
+  function writeCell(a1, apply) {
+    var range = sheet.getRange(a1);
+    try {
+      apply(range);
+    } catch (err) {
+      range.clearDataValidations();
+      apply(range);
+    }
+  }
   return {
     getValues: function (a1) { return sheet.getRange(a1).getValues(); },
     getValue: function (a1) { return sheet.getRange(a1).getValue(); },
-    setValue: function (a1, value) { sheet.getRange(a1).setValue(value); },
-    setFormula: function (a1, formula) { sheet.getRange(a1).setFormula(formula); },
+    setValue: function (a1, value) {
+      writeCell(a1, function (range) { range.setValue(value); });
+    },
+    setFormula: function (a1, formula) {
+      writeCell(a1, function (range) { range.setFormula(formula); });
+    },
     getAllValues: function (maxRows) {
       var rows = Math.min(sheet.getMaxRows(), maxRows || 1200);
       var cols = Math.min(sheet.getMaxColumns(), 30);
@@ -1623,6 +1650,16 @@ function eodGasEnv_() {
   };
 }
 
+// Specific, short endpoint error for the app. Never echoes the
+// secret or payload: long token-like strings are stripped.
+function eodEndpointError_(err) {
+  var message = eodClean_(err && err.message ? err.message : err)
+    .replace(/[A-Za-z0-9_\-]{24,}/g, '[hidden]')
+    .slice(0, 160);
+  return 'Sheet write failed: ' + (message || 'unknown error')
+    + '. Nothing was confirmed. Day stays locked; retry is safe.';
+}
+
 function doPost(e) {
   var lock = LockService.getScriptLock();
   var result;
@@ -1631,7 +1668,7 @@ function doPost(e) {
     var payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     result = eodExecute_(payload, eodGasEnv_());
   } catch (err) {
-    result = { ok: false, error: 'Endpoint error. Nothing was confirmed.' };
+    result = { ok: false, error: eodEndpointError_(err) };
   } finally {
     try { lock.releaseLock(); } catch (ignored) { /* lock already released */ }
   }
