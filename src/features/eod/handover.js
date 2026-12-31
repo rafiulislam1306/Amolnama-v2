@@ -66,19 +66,52 @@ export function expectedByAgent(transactions, dateStr) {
 // approvers, not roster rows, unless they had day activity (then
 // they are already in expected). Expected rows win (app cash);
 // roster-only rows start at 0. Duplicate accounts merge by identity.
+const normRole = (v) => clean(v).toLowerCase().replace(/[\s-]+/g, '_');
+const APPROVER_ONLY_ROLES = ['manager', 'owner', 'center_manager',
+    'floor_manager', 'system_owner'];
+const isApprovedUser = (u) =>
+    u?.approved !== false && u?.approved !== 'false'
+    && u?.disabled !== true && u?.disabled !== 'true';
+
 export function handoverRoster(users = [], expectedRows = []) {
     const rows = [...(expectedRows || [])];
     const seen = new Set(rows.map(r => identityKey(r.name, r.uid)));
     const seenUids = new Set(rows.flatMap(r => r.uids || [r.uid]));
+    // Group duplicate accounts by identity BEFORE filtering: Sumon
+    // vanished live because filtering per-account can drop every copy
+    // (e.g. one duplicate pending, the other carrying a manager-role
+    // label). A person is on the roster when ANY copy is approved and
+    // not disabled, and not every copy is an approver-only role.
+    const groups = new Map();
     for (const u of users || []) {
-        const uid = clean(u?.uid);
-        if (!uid || u.approved === false || u.disabled === true) continue;
-        const role = clean(u.role).toLowerCase();
-        if (['manager', 'owner', 'center_manager'].includes(role)) continue;
-        const name = clean(u.nickname) || clean(u.displayName);
-        if (seenUids.has(uid) || seen.has(identityKey(name, uid))) continue;
-        seen.add(identityKey(name, uid));
-        rows.push({ uid, uids: [uid], name: name || 'Agent',
+        const uid = clean(u?.uid || u?.id);
+        if (!uid) continue;
+        const name = clean(u.nickname) || clean(u.displayName)
+            || clean(u.name) || clean(u.fullName);
+        const key = identityKey(name, uid);
+        const g = groups.get(key) || { name, members: [] };
+        if (!g.name && name) g.name = name;
+        g.members.push({ ...u, uid, role: normRole(u.role) });
+        groups.set(key, g);
+    }
+    for (const [key, g] of groups) {
+        const approved = g.members.filter(isApprovedUser);
+        if (!approved.length) continue;
+        if (approved.every(m => APPROVER_ONLY_ROLES.includes(m.role))
+            && g.members.every(m => APPROVER_ONLY_ROLES.includes(m.role)
+                || !isApprovedUser(m) && APPROVER_ONLY_ROLES.includes(m.role))) {
+            // Pure approver (Razu/Rana): no roster row unless day
+            // activity already put them in expectedRows. But if a
+            // duplicate copy carries an agent role, the person holds
+            // cash too — include them once (Sumon case).
+            if (!g.members.some(m => !APPROVER_ONLY_ROLES.includes(m.role))) continue;
+        }
+        const uids = g.members.map(m => m.uid);
+        if (uids.some(uid => seenUids.has(uid)) || seen.has(key)) continue;
+        const primary = approved.find(m => !APPROVER_ONLY_ROLES.includes(m.role))
+            || approved[0];
+        seen.add(key);
+        rows.push({ uid: primary.uid, uids, name: g.name || 'Agent',
             expectedCash: 0, expectedMfs: 0 });
     }
     return rows;

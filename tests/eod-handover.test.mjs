@@ -166,3 +166,35 @@ test('Sumon with zero day activity still shows once (roster, not tx-only)', () =
     const ui = fs.readFileSync(new URL('../src/features/eod/handover-ui.js', import.meta.url), 'utf8');
     assert.match(ui, /handoverRoster\(rosterUsers/);
 });
+
+test('Sumon live shape: pending duplicate + manager-role copy still shows once', () => {
+    // Eric screenshot 31/12: Waiting Asha,Rafi,Rakiba,Shovon,Wahid —
+    // no Sumon. Per-account filtering drops every duplicate copy when
+    // one is pending and the other carries an approver-role label.
+    const users = [
+        { uid: 'sumon-a', nickname: 'Sumon', role: 'center_manager', approved: true },
+        { uid: 'sumon-b', displayName: 'Sumon', role: 'user', approved: false },
+        { uid: 'asha', nickname: 'Asha', role: 'user', approved: true },
+        { uid: 'rafi', nickname: 'Rafi', role: 'admin', approved: true },
+        { uid: 'rakiba', nickname: 'Rakiba', role: 'agent', approved: true },
+        { uid: 'shovon', nickname: 'Shovon', role: 'Employee', approved: true },
+        { uid: 'wahid', nickname: 'Wahid', role: 'user', approved: true },
+        { uid: 'razu', nickname: 'Razu Vai', role: 'manager', approved: true },
+        { uid: 'rana', nickname: 'Rana Vai', role: 'System Owner', approved: true }
+    ];
+    const exp = expectedByAgent([
+        { agentId: 'shovon', agentName: 'Shovon', dateStr: '31/12/2026', name: 'ERS', cashAmt: 8451, mfsAmt: 0 },
+        { agentId: 'wahid', agentName: 'Wahid', dateStr: '31/12/2026', name: 'ERS', cashAmt: 4218, mfsAmt: 0 }
+    ], '31/12/2026');
+    const s = handoverSummary([], handoverRoster(users, [...exp.values()]), null);
+    assert.deepEqual(s.rows.map(r => r.name),
+        ['Asha', 'Rafi', 'Rakiba', 'Shovon', 'Sumon', 'Wahid']);
+    const sumon = s.rows.find(r => r.name === 'Sumon');
+    assert.deepEqual(sumon.uids.sort(), ['sumon-a', 'sumon-b']);
+    assert.equal(sumon.status, 'pending');
+    assert.equal(s.detail.match(/Sumon/g).length, 1);
+    // Roster load failure must surface, never silently hide agents.
+    const store = fs.readFileSync(new URL('../src/features/eod/handover-store.js', import.meta.url), 'utf8');
+    assert.match(store, /rosterError/);
+    assert.doesNotMatch(store, /loadRosterUsers\(\)\.catch\(\(\) => \[\]\)/);
+});

@@ -41,20 +41,33 @@ const stamp = (a, act, before, after, reason = '') => ({
 const hist = (old, entry) => [...(Array.isArray(old) ? old : []), entry].slice(-50);
 
 let rosterCache = null;
+let rosterCacheAt = 0;
 async function loadRosterUsers() {
-    if (rosterCache) return rosterCache;
+    // Never cache an empty/failed roster: a silent empty list hid
+    // zero-activity agents (Sumon) with no error shown. Refresh
+    // after 5 minutes so approval/role fixes appear same session.
+    if (rosterCache?.length && Date.now() - rosterCacheAt < 5 * 60 * 1000) {
+        return rosterCache;
+    }
     const snap = await getDocs(collection(db, 'users'));
     rosterCache = snap.docs.map(d => ({ uid: d.id, ...(d.data() || {}) }));
+    rosterCacheAt = Date.now();
     return rosterCache;
 }
 
 export async function loadHandovers(dateStr) {
     const a = actor();
+    let rosterError = '';
     const [finalSnap, agentsSnap, rosterUsers] = canApproveHandover(a.role)
         ? await Promise.all([
             getDoc(finalRef(dateStr)),
             getDocs(collection(db, 'cash_handovers', dateKeyOf(dateStr), 'agents')),
-            loadRosterUsers().catch(() => [])
+            loadRosterUsers().catch((err) => {
+                rosterError = 'Staff list could not load, so an agent '
+                    + 'with no sale today may be missing. Reopen Center to retry.'
+                    + (err?.code ? ` (${err.code})` : '');
+                return [];
+            })
         ])
         : [null, null, []];
     if (!canApproveHandover(a.role)) {
@@ -67,7 +80,8 @@ export async function loadHandovers(dateStr) {
     return {
         records: agentsSnap.docs.map(d => ({ ...d.data(), uid: d.id })),
         finalCount: finalSnap.exists() ? finalSnap.data() : null,
-        rosterUsers
+        rosterUsers,
+        rosterError
     };
 }
 
