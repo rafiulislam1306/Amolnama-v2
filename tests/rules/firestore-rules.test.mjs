@@ -593,3 +593,95 @@ test('EOD correction Add: manager/owner stamped correction allowed, plain forge 
     await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_forge3'),
         correction('agent', { agentId: 'cashAgent' })));
 });
+
+// ---------- EOD future phases: lock/submit/reopen (2026-12-31) ----------
+
+const eodDay = (uid, role, name, overrides = {}) => ({
+    v: 1, date: '30/12/2026', state: 'checking', version: 1,
+    by: eodBy(uid, role, name), at: '2026-12-31T04:00:00.000Z',
+    quantities: [{ item: 'Normal Kit', qty: 53 }, { item: 'My SIM', qty: 2 }],
+    expenses: [{ name: 'Tea', amount: 100 }], mysimQty: 2,
+    totals: { gross: 19807.23, ers: 2029 }, variances: [],
+    ...overrides
+});
+
+test('day lock: submitted/locked blocks agent+admin tx writes; checking = today', async () => {
+    // No reconciliation doc: daily flow unchanged.
+    await assertSucceeds(setDoc(doc(db('agent'), 'transactions', 'tx_unlocked'),
+        validTx({ clientTxId: 'u1', docId: 'tx_unlocked', dateStr: '30/12/2026', deskId: null, sessionId: null })));
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'reconciliations', '2026-12-30'),
+            eodDay('admin', 'admin', 'Admin', { state: 'checking' }));
+    });
+    await assertSucceeds(setDoc(doc(db('agent'), 'transactions', 'tx_checking'),
+        validTx({ clientTxId: 'u2', docId: 'tx_checking', dateStr: '30/12/2026', deskId: null, sessionId: null })));
+    await assertSucceeds(updateDoc(doc(db('manager'), 'reconciliations', '2026-12-30'),
+        { ...eodDay('manager', 'manager', 'Manager'), state: 'locked', submitId: 'submit_2026-12-30_1' }));
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_locked'),
+        validTx({ clientTxId: 'u3', docId: 'tx_locked', dateStr: '30/12/2026', deskId: null, sessionId: null })));
+    await assertFails(updateDoc(doc(db('admin'), 'transactions', 'tx_unlocked'),
+        { amount: 60, cashAmt: 60 }));
+    // Other days unaffected.
+    await assertSucceeds(setDoc(doc(db('agent'), 'transactions', 'tx_otherday'),
+        validTx({ clientTxId: 'u4', docId: 'tx_otherday', dateStr: '31/12/2026', deskId: null, sessionId: null })));
+});
+
+test('reopen: only Admin leaves locked state; agent cannot create day doc', async () => {
+    await assertFails(setDoc(doc(db('agent'), 'reconciliations', '2026-12-29'),
+        eodDay('agent', 'user', 'Agent', { date: '29/12/2026' })));
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'reconciliations', '2026-12-30'),
+            eodDay('admin', 'admin', 'Admin', { state: 'locked', version: 1 }));
+    });
+    await assertFails(updateDoc(doc(db('manager'), 'reconciliations', '2026-12-30'),
+        { ...eodDay('manager', 'manager', 'Manager'), state: 'reopened', version: 2 }));
+    await assertFails(updateDoc(doc(db('owner'), 'reconciliations', '2026-12-30'),
+        { ...eodDay('owner', 'owner', 'Owner'), state: 'reopened', version: 2 }));
+    await assertSucceeds(updateDoc(doc(db('admin'), 'reconciliations', '2026-12-30'),
+        { ...eodDay('admin', 'admin', 'Admin'), state: 'reopened', version: 2 }));
+    await assertFails(deleteDoc(doc(db('admin'), 'reconciliations', '2026-12-30')));
+});
+
+test('submission: immutable quantities, status progress, reversal Admin only', async () => {
+    const path = ['reconciliations', '2026-12-30', 'submissions', 'submit_2026-12-30_1'];
+    const sub = {
+        ...eodDay('manager', 'manager', 'Manager'),
+        submitId: 'submit_2026-12-30_1', status: 'pending',
+        quantitiesHash: 'abc123', sheet: { tab: '30' }
+    };
+    await assertFails(setDoc(doc(db('agent'), ...path),
+        { ...sub, by: eodBy('agent', 'user', 'Agent') }));
+    await assertSucceeds(setDoc(doc(db('manager'), ...path), sub));
+    await assertSucceeds(updateDoc(doc(db('owner'), ...path),
+        { status: 'verified', sheetProof: { readBack: true }, verifiedAt: '2026-12-31T05:00:00.000Z' }));
+    await assertFails(updateDoc(doc(db('admin'), ...path),
+        { quantities: [{ item: 'Normal Kit', qty: 999 }] }));
+    await assertFails(updateDoc(doc(db('manager'), ...path), { status: 'reversed' }));
+    await assertSucceeds(updateDoc(doc(db('admin'), ...path),
+        { status: 'reversed', reversedBy: 'admin' }));
+    await assertFails(deleteDoc(doc(db('admin'), ...path)));
+});
+
+test('sheet log + final snapshot + mappings: append/immutable/Admin-write', async () => {
+    const log = ['reconciliations', '2026-12-30', 'sheet_log', 'log1'];
+    const entry = {
+        v: 1, date: '30/12/2026', act: 'sheet-write',
+        by: eodBy('admin', 'admin', 'Admin'), at: '2026-12-31T05:00:00.000Z',
+        submitId: 'submit_2026-12-30_1', quantitiesHash: 'abc123', tab: '30',
+        cells: [{ cell: 'B8', value: 53 }], proof: { ok: true }
+    };
+    await assertSucceeds(setDoc(doc(db('admin'), ...log), entry));
+    await assertFails(updateDoc(doc(db('admin'), ...log), { tab: '31' }));
+    await assertFails(deleteDoc(doc(db('admin'), ...log)));
+    const fin = ['reconciliations', '2026-12-30', 'snapshots', 'final'];
+    await assertSucceeds(setDoc(doc(db('owner'), ...fin),
+        eodSnapshot('owner', 'owner', 'Owner')));
+    await assertFails(updateDoc(doc(db('admin'), ...fin),
+        { touched: { tx_x: { q: 1, a: 1 } } }));
+    await assertSucceeds(setDoc(doc(db('admin'), 'eod_mappings', 'agents'),
+        { aliases: { anjam: 'Shovon' }, updatedByUid: 'admin' }));
+    await assertFails(setDoc(doc(db('manager'), 'eod_mappings', 'products'),
+        { products: {}, updatedByUid: 'manager' }));
+    await assertSucceeds(getDoc(doc(db('manager'), 'eod_mappings', 'agents')));
+    await assertFails(getDoc(doc(db('agent'), 'eod_mappings', 'agents')));
+});
