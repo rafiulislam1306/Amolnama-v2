@@ -248,9 +248,9 @@ function getOnboardingBadge(tx) {
 
 let centerCashActionsExpanded = false;
 let centerCashCategoriesExpanded = {
-    drop_manager: false,
-    expense: false,
-    handset_cash: false,
+    cash_handover: false,
+    mfs_handover: false,
+    device_sale: false,
     receive_float: false
 };
 
@@ -296,11 +296,12 @@ function classifyCashAction(tx) {
     if (tx.type !== 'adjustment') return null;
     const name = String(tx.name || '').toLowerCase();
     const pay = String(tx.payment || '').toLowerCase();
-    if (name.includes('handset') || tx.handsetModel) return 'handset_cash';
-    if (name.includes('expense') || name.includes('donation') || pay.includes('cash out')) return 'expense';
+    if (name.includes('handset') || tx.handsetModel) return 'device_sale';
+    if (name === 'mfs handover' || pay === 'mfs handover') return 'mfs_handover';
     if (name.includes('float') || name.includes('receive cash') || pay.includes('float') || pay.includes('cash in')) return 'receive_float';
-    if (name.includes('drop') || name.includes('handover') || pay.includes('drop')) return 'drop_manager';
-    return (tx.cashAmt !== undefined && num(tx.cashAmt) >= 0) ? 'receive_float' : 'drop_manager';
+    // Legacy Manager Drop / Closing / Expense cash-outs display as
+    // Cash Handover. There is no Expense option or label.
+    return 'cash_handover';
 }
 
 const ledgerFiltersByScope = {
@@ -461,9 +462,9 @@ export async function renderPersonalReport() {
     let floorOpeningCash = 0;
     let floorManagerDrops = 0;
     let cashActionCategories = {
-        drop_manager: { total: 0, items: [] },
-        expense: { total: 0, items: [] },
-        handset_cash: { total: 0, items: [] },
+        cash_handover: { total: 0, items: [] },
+        mfs_handover: { total: 0, items: [] },
+        device_sale: { total: 0, items: [] },
         receive_float: { total: 0, items: [] }
     };
     
@@ -516,7 +517,9 @@ export async function renderPersonalReport() {
             myMfs += safeMfsAmt;
             const catKey = classifyCashAction(tx);
             if (catKey && cashActionCategories[catKey]) {
-                cashActionCategories[catKey].total += safeCashAmt;
+                cashActionCategories[catKey].total += catKey === 'mfs_handover'
+                    ? safeMfsAmt
+                    : catKey === 'device_sale' ? safeCashAmt + safeMfsAmt : safeCashAmt;
                 cashActionCategories[catKey].items.push(tx);
             }
         } else if (tx.type !== 'transfer_out' && tx.type !== 'transfer_in') {
@@ -577,8 +580,8 @@ export async function renderPersonalReport() {
         if (tx.isEdited) badges += `<span role="button" tabindex="0" style="font-size: 0.7rem; background: rgba(139, 92, 246, 0.15); color: var(--purple-text, #6d28d9); padding: 2px 8px; border-radius: 10px; margin-left: 8px; font-weight: 700; cursor: pointer;" onclick="event.stopPropagation(); showAuditTrail('${escapeJsSingleQuote(String(tx.id))}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();showAuditTrail('${escapeJsSingleQuote(String(tx.id))}');}">Edited</span>`;
         
         let detailsHTML = '';
-        if (tx.handsetModel) {
-            detailsHTML += `<div style="font-size: 0.8rem; color: var(--accent-color); font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><span>Model: ${escapeHtml(tx.handsetModel)}</span></div>`;
+        if (tx.deviceModel || tx.handsetModel) {
+            detailsHTML += `<div style="font-size: 0.8rem; color: var(--accent-color); font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><span>Model: ${escapeHtml(tx.deviceModel || tx.handsetModel)}</span></div>`;
         }
         if (tx.notes) {
             detailsHTML += `<div style="font-size: 0.78rem; color: var(--text-secondary); font-weight: 600; margin-top: 2px; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;" title="${escapeHtml(tx.notes)}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>${escapeHtml(tx.notes)}</span></div>`;
@@ -659,9 +662,9 @@ export async function renderPersonalReport() {
     let expectedCenterCash = roundMoney(floorOpeningCash + myCash + floorManagerDrops);
     
     const catConfigs = [
-        { key: 'drop_manager', title: 'Cash Drop to Manager' },
-        { key: 'expense', title: 'Expense / Donation' },
-        { key: 'handset_cash', title: 'Receive Handset Cash' },
+        { key: 'cash_handover', title: 'Cash Handover' },
+        { key: 'mfs_handover', title: 'MFS Handover' },
+        { key: 'device_sale', title: 'Device Sale' },
         { key: 'receive_float', title: 'Receive Cash from Manager' }
     ];
 
@@ -689,17 +692,18 @@ export async function renderPersonalReport() {
             drillHTML = txList.map(tx => {
                 let safeCash = tx.cashAmt != null ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
                 let safeMfs = tx.mfsAmt != null ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
-                let signedCashText = safeCash >= 0 ? `+${fmt(safeCash)} Tk` : `-${fmt(Math.abs(safeCash))} Tk`;
-                let signedCashColor = safeCash >= 0 ? 'var(--success-text)' : 'var(--danger-text)';
+                let signedAmount = cfg.key === 'mfs_handover' ? safeMfs : cfg.key === 'device_sale' ? safeCash + safeMfs : safeCash;
+                let signedCashText = signedAmount >= 0 ? `+${fmt(signedAmount)} Tk` : `-${fmt(Math.abs(signedAmount))} Tk`;
+                let signedCashColor = signedAmount >= 0 ? 'var(--success-text)' : 'var(--danger-text)';
 
-                if (cfg.key === 'handset_cash') {
+                if (cfg.key === 'device_sale') {
                     let splitText = tx.payment === 'Split' ? `<span style="opacity: 0.85; margin-left: 4px;">(Cash: ${fmt(safeCash)}, MFS: ${fmt(safeMfs)})</span>` : '';
                     return `
                         <div style="background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.02);">
                             <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; min-width: 0;">
                                 <div style="font-weight: 800; font-size: 0.85rem; color: var(--accent-color); overflow-wrap: anywhere; display: flex; align-items: center; gap: 4px; min-width: 0;">
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
-                                    <span>Model: ${escapeHtml(tx.handsetModel || 'Handset (Model Unspecified)')}</span>
+                                    <span>Model: ${escapeHtml(tx.deviceModel || tx.handsetModel || 'Device')}</span>
                                 </div>
                                 <div class="tabular-nums" style="font-weight: 800; font-size: 0.85rem; color: ${signedCashColor}; white-space: nowrap; flex-shrink: 0;">
                                     ${signedCashText}
@@ -721,7 +725,7 @@ export async function renderPersonalReport() {
                         <div style="background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.02);">
                             <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; min-width: 0;">
                                 <div style="font-weight: 700; font-size: 0.82rem; color: var(--text-primary); overflow-wrap: anywhere; min-width: 0;">
-                                    ${escapeHtml(tx.name || cfg.title)}
+                                    ${escapeHtml(cfg.key === 'cash_handover' || cfg.key === 'mfs_handover' ? cfg.title : (tx.name || cfg.title))}
                                 </div>
                                 <div class="tabular-nums" style="font-weight: 800; font-size: 0.85rem; color: ${signedCashColor}; white-space: nowrap; flex-shrink: 0;">
                                     ${signedCashText}
@@ -1560,8 +1564,8 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
         if (tx.isEdited) badges += `<span role="button" tabindex="0" style="font-size: 0.7rem; background: var(--purple-bg); color: var(--purple-text); padding: 2px 6px; border-radius: 10px; margin-left: 8px; font-weight: bold; cursor: pointer;" onclick="event.stopPropagation(); showAuditTrail('${escapeJsSingleQuote(String(tx.id))}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();showAuditTrail('${escapeJsSingleQuote(String(tx.id))}');}">Edited</span>`;
 
         let detailsHTML = '';
-        if (tx.handsetModel) {
-            detailsHTML += `<div style="font-size: 0.8rem; color: var(--accent-color); font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><span>Model: ${escapeHtml(tx.handsetModel)}</span></div>`;
+        if (tx.deviceModel || tx.handsetModel) {
+            detailsHTML += `<div style="font-size: 0.8rem; color: var(--accent-color); font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><span>Model: ${escapeHtml(tx.deviceModel || tx.handsetModel)}</span></div>`;
         }
         if (tx.notes) {
             detailsHTML += `<div style="font-size: 0.78rem; color: var(--text-secondary); font-weight: 600; margin-top: 2px; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;" title="${escapeHtml(tx.notes)}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>${escapeHtml(tx.notes)}</span></div>`;
@@ -1950,8 +1954,8 @@ export async function openHistoricalSession(sessionId) {
             let badges = tx.isEdited ? `<span style="font-size: 0.7rem; background: var(--purple-bg); color: var(--purple-text); padding: 2px 6px; border-radius: 10px; margin-left: 8px; font-weight: bold;">Edited</span>` : '';
 
             let detailsHTML = '';
-            if (tx.handsetModel) {
-                detailsHTML += `<div style="font-size: 0.8rem; color: var(--accent-color); font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><span>Model: ${escapeHtml(tx.handsetModel)}</span></div>`;
+            if (tx.deviceModel || tx.handsetModel) {
+                detailsHTML += `<div style="font-size: 0.8rem; color: var(--accent-color); font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><span>Model: ${escapeHtml(tx.deviceModel || tx.handsetModel)}</span></div>`;
             }
             if (tx.notes) {
                 detailsHTML += `<div style="font-size: 0.78rem; color: var(--text-secondary); font-weight: 600; margin-top: 2px; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;" title="${escapeHtml(tx.notes)}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>${escapeHtml(tx.notes)}</span></div>`;
@@ -2059,7 +2063,7 @@ export async function openHistoricalSession(sessionId) {
                             </div>
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background: var(--surface-color); border-radius: 8px; border: 1px solid var(--border-color); margin-bottom: 12px;">
-                            <span style="font-weight: 700; font-size: 0.85rem; color: var(--text-secondary); text-transform: uppercase;">Manager Drop</span>
+                            <span style="font-weight: 700; font-size: 0.85rem; color: var(--text-secondary); text-transform: uppercase;">Cash Handover</span>
                             <span class="tabular-nums" style="font-weight: 800; font-size: 1.1rem; color: var(--purple-text);">${fmt(eodData.managerDrop)} Tk</span>
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background: var(--surface-color); border-radius: 8px; border: 1px solid var(--border-color); margin-bottom: ${invDiffHTML ? '12px' : '0'};">

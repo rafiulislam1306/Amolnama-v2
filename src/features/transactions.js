@@ -1087,7 +1087,7 @@ export function isTransactionModifiable(tx, action) {
         return false;
     }
     if (action === 'edit' && tx.type === 'adjustment') {
-        showAppAlert("Action Blocked", "Cash adjustments (Drops, Floats, Expenses) cannot be edited to protect ledger integrity. Please delete the item and log it again.");
+        showAppAlert("Action Blocked", "Cash adjustments (Handovers, Floats) cannot be edited to protect ledger integrity. Please delete the item and log it again.");
         return false;
     }
     if (tx.isOffline) {

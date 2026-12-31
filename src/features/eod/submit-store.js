@@ -137,11 +137,11 @@ function submitSummary(payload, match, aggregate, variances, sheetStatus) {
         quantities: [
             ...payload.products.map(p => ({ section: 'products', name: p.name, qty: p.qty })),
             ...payload.services.map(s => ({ section: 'services', name: s.name, qty: s.qty })),
-            ...payload.handsets.map(h => ({
-                section: 'handsets', name: h.name, qty: h.qty, price: h.price
+            ...payload.devices.map(d => ({
+                section: 'devices', name: d.item, qty: d.qty, price: d.price
             }))
         ].slice(0, 500),
-        expenses: payload.expenses.map(e => ({ description: e.description, amount: e.amount })),
+        handovers: payload.handovers.map(h => ({ name: h.name, amount: h.amount })),
         mysimQty: payload.mysimQty,
         totals: { ...base.totals, ...payload.totals },
         sheet: { tab: payload.tab, status: sheetStatus },

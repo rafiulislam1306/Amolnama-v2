@@ -11,6 +11,14 @@ export const UPDATE_NOTICES = [
             'GP Shield is now ৳51 ERS.',
             'Enter GP Shield only — do not add a separate ৳51 ERS entry.'
         ]
+    },
+    {
+        id: '2026-12-31-device-handover',
+        date: '2026-12-31',
+        lines: [
+            'Device Sale: select the model, quantity, selling price, and Cash or MFS.',
+            'Use Cash Handover or MFS Handover. There is no Expense option.'
+        ]
     }
 ];
 

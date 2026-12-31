@@ -70,3 +70,32 @@ export const defaultCatalog = {
     "foc_govt": { name: 'Govt. FOC', display: 'Govt. FOC', price: 0, cat: 'free-action', trackAs: 'Regular Kit', isActive: true, order: 27, managerOnly: true },
     "foc_death": { name: 'Death TOF', display: 'Death TOF', price: 0, cat: 'free-action', trackAs: 'Regular Kit', isActive: true, order: 28, managerOnly: true }
 };
+
+// Device models known from Master / daily Sheet rows. Admins can add
+// more models through Catalog / Inventory Groups; the entry screens
+// merge those names into this list without a code change.
+export const DEVICE_MODEL_GROUPS = [
+    {
+        label: 'Handsets',
+        models: [
+            'GDL G2', 'BENCO', 'Nokia 108', 'Nokia Xtra X1',
+            'Symphony HERO 30', 'REDMI A7 Pro 4/64',
+            'ZTE F30 Pro SF', 'ZTE U10S Pro SF'
+        ]
+    },
+    { label: 'Router / Modem', models: ['Pocket Router', 'Modem'] },
+    {
+        label: 'Alo',
+        models: ['Alo CC Camera A3A', 'Alo CC Camera A4A', 'Alo CC Camera']
+    }
+];
+export const DEVICE_MODELS = DEVICE_MODEL_GROUPS.flatMap(g => g.models);
+
+export const STOCK_IN_ITEMS = [
+    'ERS', 'No. 1 Plan', 'Prime', 'Djuice', 'Skitto', 'Power Prime',
+    'Recycle SIM', 'eSIM Prepaid', 'eSIM Postpaid', 'eSIM Skitto',
+    'Nishchinto Basic', 'Pair SIM', 'Normal Kit', 'Skitto Kit',
+    'eSIM Kit', 'eSIM Skitto Kit',
+    'GP 10 Tk Card', 'GP 20 Tk Card', 'GP 50 Tk Card', 'GP 100 Tk Card',
+    ...DEVICE_MODELS
+];

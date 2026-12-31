@@ -68,7 +68,7 @@ test('index: live regions, labels, pending screen, install in hub', () => {
 });
 
 test('index: money inputs decimal + autocomplete off, required key fields', () => {
-    for (const id of ['mgr-cash-amount', 'mgr-cash-split-cash', 'mgr-cash-split-mfs',
+    for (const id of ['mgr-cash-amount', 'stock-in-price',
         'new-item-price', 'edit-tx-amount', 'edit-tx-cash', 'edit-tx-mfs']) {
         const tag = indexHtml.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`))?.[0] || '';
         assert.match(tag, /inputmode="decimal"/, id);

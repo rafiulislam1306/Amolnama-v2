@@ -68,6 +68,7 @@ export function matchesLedgerFilters(tx, filterState = {}, catalog = {}) {
             tx.id !== undefined && tx.id !== null ? String(tx.id) : '',
             tx.agentName || '',
             tx.notes || '',
+            tx.deviceModel || '',
             tx.handsetModel || '',
             tx.recycledNumber || '',
             tx.trackAs || '',

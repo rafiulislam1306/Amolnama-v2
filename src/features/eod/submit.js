@@ -7,8 +7,9 @@
 // flag OFF never loads either module).
 //
 // Eric's decisions encoded here: Deactivation qty from AgentWise report;
-// MySIM qty + expenses from app entries; Ownership Transfer FOC, refunds
-// and SIM Verification excluded (never written); anjam = Shovon is already
+// MySIM qty, device sales and handovers from app entries; Ownership
+// Transfer FOC, refunds and SIM Verification excluded (never written);
+// anjam = Shovon is already
 // resolved by matching.js; GP Shield is already inside the ERS amount.
 // Sheet conventions (validated against Dec 2026): Normal Kit qty =
 // paid Regular Kit + FOC Regular (FOC Normal is the offsetting service
@@ -20,6 +21,9 @@
 // known sale is never silently dropped to zero.
 
 import { dateKeyOf, isLockedState, round2, unresolvedDifferences } from './lock.js';
+import { endpointConfig, hashString } from '../../utils/sheet-endpoint.js';
+
+export { endpointConfig, hashString };
 
 export const EOD_SUBMIT_ROLES = ['admin', 'manager', 'owner', 'center_manager'];
 export function canSubmitDay(role) {
@@ -48,13 +52,15 @@ export const SHEET_PRODUCTS = [
 export const SHEET_SERVICES = [
     'Deactivation', 'My SIM', 'Death TOF', 'MNP', 'Ownership Transfer',
     'Recycle SIM Re-issue', 'FOC Normal', 'FOC eSIM', 'FOC Govt.',
-    'Itemized Bill'
+    // App name stays "Itemized Bill"; Sheet row is this exact name.
+    'Itemized Bill (230/Month)'
 ];
 // Canonical items folded into a Sheet row above (not written separately).
 const FOLDED_ITEMS = new Set([
     'ERS', 'Regular Kit', 'FOC Regular', 'FOC Govt. Regular', 'FOC Govt. eSIM'
 ]);
-const HANDSET_RE = /^(zte|alo|nokia|samsung|walton|symphony|itel|tecno|infinix|realme|xiaomi|oppo|vivo|handset)\b/i;
+const DEVICE_RE = /^(gdl|benco|zte|alo|nokia|samsung|walton|symphony|itel|tecno|infinix|realme|xiaomi|oppo|vivo|redmi|handset|pocket router|modem)\b/i;
+export const isDeviceItem = (item) => DEVICE_RE.test(clean(item));
 const CARD_RE = /\bcard$/i;
 
 export function isExcludedFromSheet(item) {
@@ -96,56 +102,82 @@ function amountOf(totals, item) {
     return round2(t.reportAmount !== 0 ? t.reportAmount : t.appAmount);
 }
 
-// Expenses from app entries (Eric: app -> Sheet). Only Expense /
-// Donation adjustments; Manager Drop, Float and Handset Cash are drawer
-// movements, not Sheet expenses. Description is the entry note.
-export function collectExpenses(transactions, dateStr) {
-    const byDescription = new Map();
+// Handovers from app entries. There is no Expense option: Cash
+// Handover (incl. legacy Manager Drop / Closing / System Auto-
+// Handover) and MFS Handover are cash-outs, never expenses or profit.
+export function collectHandovers(transactions, dateStr) {
+    const totals = new Map();
+    const add = (name, amount) => {
+        const value = round2(Math.abs(num(amount)));
+        if (!(value > 0)) return;
+        totals.set(name, round2((totals.get(name) || 0) + value));
+    };
     for (const tx of transactions || []) {
         if (!tx || tx.isDeleted === true) continue;
         if (dateStr && tx.dateStr && tx.dateStr !== dateStr) continue;
         if (clean(tx.type).toLowerCase() !== 'adjustment') continue;
-        if (!/expense/i.test(clean(tx.name))) continue;
+        const name = clean(tx.name).toLowerCase();
+        const payment = clean(tx.payment).toLowerCase();
+        if (name === 'mfs handover' || payment === 'mfs handover') {
+            add('MFS Handover', tx.mfsAmt !== null && tx.mfsAmt !== undefined
+                ? tx.mfsAmt : tx.amount);
+        } else if (['cash handover', 'manager drop', 'closing',
+            'system auto-handover'].includes(name)
+            || payment.includes('dropped to manager')) {
+            add('Cash Handover', tx.cashAmt !== null && tx.cashAmt !== undefined
+                ? tx.cashAmt : tx.amount);
+        }
+    }
+    return ['Cash Handover', 'MFS Handover']
+        .filter(name => totals.has(name))
+        .map(name => ({ name, amount: totals.get(name), source: 'App' }));
+}
+
+// Device sales from app entries: model + qty + agent selling price.
+// Same model at different prices stays on separate Sheet rows.
+export function collectDeviceSales(transactions, dateStr) {
+    const byItemPrice = new Map();
+    for (const tx of transactions || []) {
+        if (!tx || tx.isDeleted === true) continue;
+        if (dateStr && tx.dateStr && tx.dateStr !== dateStr) continue;
+        const type = clean(tx.type).toLowerCase();
+        const legacyHandset = type === 'adjustment'
+            && /handset cash/i.test(clean(tx.name)) && clean(tx.handsetModel);
+        const deviceSale = clean(tx.cat).toLowerCase() === 'device'
+            || Boolean(clean(tx.deviceModel));
+        if (!legacyHandset && !deviceSale) continue;
+        const item = clean(tx.deviceModel || tx.handsetModel || tx.name);
+        const qty = Math.max(0, Math.round(num(tx.qty, 1)));
         const amount = round2(num(tx.amount));
-        if (amount <= 0) continue;
-        const description = (clean(tx.notes) || 'Expense').slice(0, 80);
-        byDescription.set(description,
-            round2((byDescription.get(description) || 0) + amount));
+        if (!item || !qty || !(amount > 0)) continue;
+        const price = round2(amount / qty);
+        const key = `${item}|${price}`;
+        const row = byItemPrice.get(key) || { item, qty: 0, price, source: 'App' };
+        row.qty += qty;
+        byItemPrice.set(key, row);
     }
-    let expenses = [...byDescription.entries()]
-        .map(([description, amount]) => ({ description, amount, source: 'App' }))
-        .sort((a, b) => b.amount - a.amount || a.description.localeCompare(b.description));
-    // Sheet expenses section is A57:D63 = 7 rows. Overflow is combined,
-    // never dropped, and shown as such in the preview.
-    if (expenses.length > 7) {
-        const kept = expenses.slice(0, 6);
-        const rest = expenses.slice(6);
-        kept.push({
-            description: 'Other expenses',
-            amount: round2(rest.reduce((s, e) => s + e.amount, 0)),
-            source: 'App'
-        });
-        expenses = kept;
+    return [...byItemPrice.values()]
+        .sort((a, b) => a.item.localeCompare(b.item) || a.price - b.price);
+}
+
+// Short excluded summary: one aggregated count per item.
+export function excludedSummary(rows) {
+    const byItem = new Map();
+    for (const row of rows || []) {
+        const item = clean(row.item);
+        if (!item) continue;
+        const qty = num(row.reportQty) || num(row.appQty);
+        byItem.set(item, round2((byItem.get(item) || 0) + qty));
     }
-    return expenses;
+    return [...byItem.entries()]
+        .map(([item, qty]) => ({ item, qty }))
+        .sort((a, b) => a.item.localeCompare(b.item));
 }
 
 // --- Hash (identical algorithm in apps-script/EodSubmit.gs) -------------------
 export function fmtNum(value) {
     return String(round2(num(value)));
 }
-export function hashString(text) {
-    let h1 = 0x811c9dc5;
-    let h2 = 0x01000193;
-    const s = String(text || '');
-    for (let i = 0; i < s.length; i++) {
-        const c = s.charCodeAt(i);
-        h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
-        h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
-    }
-    return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
-}
-
 // Canonical lines the hash covers, in payload order. The Apps Script
 // recomputes this from the values it read back after writing.
 export function canonicalLines(data) {
@@ -153,11 +185,11 @@ export function canonicalLines(data) {
     for (const p of data.products || []) lines.push(`p|${p.name}|${fmtNum(p.qty)}`);
     for (const s of data.services || []) lines.push(`s|${s.name}|${fmtNum(s.qty)}`);
     lines.push(`ers||${fmtNum(data.ersAmount)}`);
-    for (const h of data.handsets || []) {
-        lines.push(`h|${h.name}|${fmtNum(h.qty)}|${fmtNum(h.price)}`);
+    for (const d of data.devices || []) {
+        lines.push(`d|${d.item}|${fmtNum(d.qty)}|${fmtNum(d.price)}`);
     }
-    for (const e of data.expenses || []) {
-        lines.push(`e|${e.description}|${fmtNum(e.amount)}`);
+    for (const h of data.handovers || []) {
+        lines.push(`h|${h.name}|${fmtNum(h.amount)}`);
     }
     return lines.join('\n');
 }
@@ -196,7 +228,8 @@ export function buildSubmitPayload({ dateStr, match, transactions = [], version 
         'Death TOF': qtyOf(totals, 'Death ToF'),
         'FOC Normal': qtyOf(totals, 'FOC Regular'),
         'FOC Govt.': qtyOf(totals, 'FOC Govt. Regular') + qtyOf(totals, 'FOC Govt. eSIM'),
-        'My SIM': Math.max(0, Math.round(num(totals.get('My SIM')?.appQty)))
+        'My SIM': Math.max(0, Math.round(num(totals.get('My SIM')?.appQty))),
+        'Itemized Bill (230/Month)': qtyOf(totals, 'Itemized Bill')
     };
     const services = SHEET_SERVICES.map(name => ({
         name,
@@ -206,11 +239,16 @@ export function buildSubmitPayload({ dateStr, match, transactions = [], version 
     const ersAmount = Math.max(0, amountOf(totals, 'ERS'));
 
     // Anything else with quantity/amount must have a Sheet home or the
-    // submit hard-blocks — a sale is never silently left out.
-    const handsets = [];
+    // submit hard-blocks — a sale is never silently left out. Device
+    // sales come from app entries first (model + selling price); a
+    // report-only device row is the fallback so it is never dropped.
+    const devices = collectDeviceSales(transactions, dateStr);
+    const deviceFamily = (item) => /^alo\b/i.test(clean(item))
+        ? 'alo' : clean(item).toLowerCase();
+    const deviceItems = new Set(devices.map(d => deviceFamily(d.item)));
     const sheetUnmapped = [];
     const known = new Set([...SHEET_PRODUCTS, ...SHEET_SERVICES, ...FOLDED_ITEMS,
-        'Death ToF', 'My SIM']);
+        'Death ToF', 'My SIM', 'Itemized Bill']);
     for (const t of totals.values()) {
         if (known.has(t.item) || isExcludedFromSheet(t.item)) continue;
         const qty = qtyOf(totals, t.item);
@@ -218,23 +256,25 @@ export function buildSubmitPayload({ dateStr, match, transactions = [], version 
         if (!qty && !amount) continue;
         if (CARD_RE.test(t.item)) {
             products.push({ name: t.item, qty, source: t.reportQty ? 'Report' : 'App' });
-        } else if (HANDSET_RE.test(t.item)) {
-            handsets.push({
-                name: t.item, qty,
-                price: qty > 0 ? round2(amount / qty) : 0,
-                source: t.reportQty ? 'Report' : 'App'
-            });
+        } else if (isDeviceItem(t.item)) {
+            if (!deviceItems.has(deviceFamily(t.item))) {
+                devices.push({
+                    item: t.item, qty,
+                    price: qty > 0 ? round2(amount / qty) : 0,
+                    source: t.reportQty ? 'Report' : 'App'
+                });
+            }
         } else {
             sheetUnmapped.push(t.item);
         }
     }
-    handsets.sort((a, b) => a.name.localeCompare(b.name));
+    devices.sort((a, b) => a.item.localeCompare(b.item) || a.price - b.price);
     sheetUnmapped.sort();
 
-    const expenses = collectExpenses(transactions, dateStr);
+    const handovers = collectHandovers(transactions, dateStr);
     const data = {
         dateKey: dateKeyOf(dateStr), tab: tabOf(dateStr),
-        products, services, ersAmount, handsets, expenses
+        products, services, ersAmount, devices, handovers
     };
     const quantitiesHash = quantitiesHashOf(data);
     const submitId = `submit_${data.dateKey}_${num(version, 1)}_${quantitiesHash.slice(0, 8)}`;
@@ -242,14 +282,14 @@ export function buildSubmitPayload({ dateStr, match, transactions = [], version 
         v: 1, mode: 'submit', submitId,
         date: dateStr, dateKey: data.dateKey, tab: data.tab,
         version: num(version, 1), quantitiesHash,
-        products, services, ersAmount, handsets, expenses,
+        products, services, ersAmount, devices, handovers,
         mysimQty: serviceQty['My SIM'],
         deactivationQty: qtyOf(totals, 'Deactivation'),
         totals: {
             productQty: products.reduce((s, p) => s + p.qty, 0),
             serviceQty: services.reduce((s, p) => s + p.qty, 0),
-            handsetQty: handsets.reduce((s, h) => s + h.qty, 0),
-            expenseAmount: round2(expenses.reduce((s, e) => s + e.amount, 0)),
+            deviceQty: devices.reduce((s, d) => s + d.qty, 0),
+            handoverAmount: round2(handovers.reduce((s, h) => s + h.amount, 0)),
             ersAmount
         }
     };
@@ -263,49 +303,32 @@ export function validatePayload(payload) {
     if (!/^(?:[1-9]|[12]\d|3[01])$/.test(p.tab || '')) errors.push('Invalid Sheet tab.');
     if ((p.products || []).length > 18) errors.push('Too many product rows for the Sheet (max 18).');
     if ((p.services || []).length > 10) errors.push('Too many service rows for the Sheet (max 10).');
-    if ((p.handsets || []).length > 15) errors.push('Too many handset rows for the Sheet (max 15).');
-    if ((p.expenses || []).length > 7) errors.push('Too many expense rows for the Sheet (max 7).');
-    for (const item of [...(p.products || []), ...(p.services || []), ...(p.handsets || [])]) {
+    if ((p.devices || []).length > 15) errors.push('Too many device rows for the Sheet (max 15).');
+    if ((p.handovers || []).length > 2) errors.push('Too many handover rows for the Sheet (max 2).');
+    for (const item of [...(p.products || []), ...(p.services || [])]) {
         if (!clean(item.name) || clean(item.name).length > 80) errors.push('Invalid item name.');
         if (!Number.isInteger(item.qty) || item.qty < 0 || item.qty > 100000) {
             errors.push(`Invalid quantity for ${clean(item.name) || 'item'}.`);
         }
     }
-    for (const h of p.handsets || []) {
-        if (!(num(h.price) >= 0) || num(h.price) > 10000000) errors.push(`Invalid price for ${h.name}.`);
+    for (const item of p.devices || []) {
+        if (!clean(item.item) || clean(item.item).length > 80) errors.push('Invalid device item.');
+        if (!Number.isInteger(item.qty) || item.qty < 0 || item.qty > 100000) {
+            errors.push(`Invalid quantity for ${clean(item.item) || 'device'}.`);
+        }
     }
-    for (const e of p.expenses || []) {
-        if (!clean(e.description) || !(num(e.amount) > 0) || num(e.amount) > 10000000) {
-            errors.push('Invalid expense row.');
+    for (const d of p.devices || []) {
+        if (!(num(d.price) >= 0) || num(d.price) > 10000000) errors.push(`Invalid price for ${d.item}.`);
+    }
+    for (const h of p.handovers || []) {
+        if (!['Cash Handover', 'MFS Handover'].includes(clean(h.name))
+            || !(num(h.amount) > 0) || num(h.amount) > 10000000) {
+            errors.push('Invalid handover row.');
         }
     }
     if (!(num(p.ersAmount) >= 0) || num(p.ersAmount) > 10000000) errors.push('Invalid ERS amount.');
     if (p.quantitiesHash !== quantitiesHashOf(p)) errors.push('Quantities hash mismatch.');
     return [...new Set(errors)];
-}
-
-// --- Endpoint config --------------------------------------------------------------
-// URL + shared secret live in global/settings (Admin-only settings UI),
-// are read into AppState in app-init, and are never hardcoded, logged or
-// displayed. The script only ever writes Sheet input cells, so a leaked
-// secret cannot reach formulas, stock or money — worst case is wrong
-// quantities, reversible from the EOD Log.
-export function endpointConfig(state = {}) {
-    const url = clean(state.eodSheetEndpointUrl);
-    const secret = String(state.eodSheetSecret || '');
-    let urlOk = false;
-    try {
-        const parsed = new URL(url);
-        urlOk = parsed.protocol === 'https:' && parsed.hostname === 'script.google.com';
-    } catch (_) { urlOk = false; }
-    const configured = urlOk && secret.length >= 16;
-    return {
-        url: configured ? url : '',
-        secret: configured ? secret : '',
-        configured,
-        error: configured ? ''
-            : 'Sheet endpoint is not configured. Admin: add the Apps Script URL and secret in Settings.'
-    };
 }
 
 // --- Pre-submit checklist ---------------------------------------------------------
@@ -367,7 +390,7 @@ export function submitVersion(dayState) {
 
 // --- Read-back verification ---------------------------------------------------------
 // proof: { ok, submitId, quantitiesHash, cells: [{section, name, value,
-// price?, skipped?}], ersAmount, expenses: [{description, amount}] }
+// price?, skipped?}], ersAmount, handovers: [{name, amount}] }
 export function verifyProof(payload, proof) {
     const mismatches = [];
     if (!proof || proof.ok !== true) {
@@ -377,7 +400,10 @@ export function verifyProof(payload, proof) {
     if (proof.quantitiesHash !== payload.quantitiesHash) {
         mismatches.push('Quantities hash mismatch in Sheet proof.');
     }
-    const cells = new Map((proof.cells || []).map(c => [`${c.section}|${clean(c.name)}`, c]));
+    const cells = new Map((proof.cells || []).map(c => [
+        c.section === 'devices'
+            ? `${c.section}|${clean(c.name)}|${fmtNum(c.price)}`
+            : `${c.section}|${clean(c.name)}`, c]));
     const checkQty = (section, item) => {
         const cell = cells.get(`${section}|${item.name}`);
         if (!cell) { mismatches.push(`${item.name}: missing from Sheet proof.`); return; }
@@ -391,22 +417,29 @@ export function verifyProof(payload, proof) {
     };
     for (const p of payload.products) checkQty('products', p);
     for (const s of payload.services) checkQty('services', s);
-    for (const h of payload.handsets) {
-        checkQty('handsets', h);
-        const cell = cells.get(`handsets|${h.name}`);
-        if (cell && !cell.skipped && round2(num(cell.price)) !== round2(h.price)) {
-            mismatches.push(`${h.name}: Sheet price ${fmtNum(cell.price)} ≠ ${fmtNum(h.price)}.`);
+    for (const d of payload.devices) {
+        const cell = cells.get(`devices|${d.item}|${fmtNum(d.price)}`);
+        if (!cell) { mismatches.push(`${d.item}: missing from Sheet proof.`); continue; }
+        if (cell.skipped) {
+            if (d.qty !== 0) mismatches.push(`${d.item}: Sheet row not found.`);
+            continue;
+        }
+        if (num(cell.value) !== d.qty) {
+            mismatches.push(`${d.item}: Sheet ${fmtNum(cell.value)} ≠ ${d.qty}.`);
+        }
+        if (cell && !cell.skipped && round2(num(cell.price)) !== round2(d.price)) {
+            mismatches.push(`${d.item}: Sheet price ${fmtNum(cell.price)} ≠ ${fmtNum(d.price)}.`);
         }
     }
     if (round2(num(proof.ersAmount)) !== round2(payload.ersAmount)) {
         mismatches.push(`ERS: Sheet ${fmtNum(proof.ersAmount)} ≠ ${fmtNum(payload.ersAmount)}.`);
     }
-    const proofExpenses = (proof.expenses || [])
-        .map(e => `${clean(e.description)}|${fmtNum(e.amount)}`).sort();
-    const payloadExpenses = payload.expenses
-        .map(e => `${e.description}|${fmtNum(e.amount)}`).sort();
-    if (JSON.stringify(proofExpenses) !== JSON.stringify(payloadExpenses)) {
-        mismatches.push('Expenses in Sheet proof do not match.');
+    const proofHandovers = (proof.handovers || [])
+        .map(h => `${clean(h.name)}|${fmtNum(h.amount)}`).sort();
+    const payloadHandovers = payload.handovers
+        .map(h => `${h.name}|${fmtNum(h.amount)}`).sort();
+    if (JSON.stringify(proofHandovers) !== JSON.stringify(payloadHandovers)) {
+        mismatches.push('Handovers in Sheet proof do not match.');
     }
     return { ok: mismatches.length === 0, mismatches };
 }
@@ -434,11 +467,11 @@ export function buildSubmissionDoc({ payload, actor, at, variances = [] }) {
         quantities: [
             ...payload.products.map(p => ({ section: 'products', name: p.name, qty: p.qty })),
             ...payload.services.map(s => ({ section: 'services', name: s.name, qty: s.qty })),
-            ...payload.handsets.map(h => ({
-                section: 'handsets', name: h.name, qty: h.qty, price: h.price
+            ...payload.devices.map(d => ({
+                section: 'devices', name: d.item, qty: d.qty, price: d.price
             }))
         ].slice(0, 500),
-        expenses: payload.expenses.map(e => ({ description: e.description, amount: e.amount })),
+        handovers: payload.handovers.map(h => ({ name: h.name, amount: h.amount })),
         mysimQty: payload.mysimQty,
         variances: (variances || []).slice(0, 500),
         totals: payload.totals,

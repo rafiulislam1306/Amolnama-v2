@@ -8,6 +8,7 @@ import { selectTodaysOpenSessions, shouldIncludeDeskSession, resolveDrawerDispla
 import { showAppAlert, showFlashMessage, openModal, closeModal } from '../utils/ui-helpers.js';
 import { getInventoryChange, getNormalizedTrackAs } from './inventory.js';
 import { canUserPerformCashActions, openManagerCashModal } from './transfers.js';
+import { syncStockInBar } from './stock-in.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 import { computeLiveCashVariance, formatLiveVarianceLabel } from '../utils/redesign-helpers.js';
 import { priorityInventorySortOrder } from '../core/constants.js';
@@ -938,6 +939,7 @@ export async function renderLiveFloorTab() {
         const showCashBar = shouldShowFloorManagerCashBar();
         cashBar.style.display = showCashBar ? 'block' : 'none';
     }
+    syncStockInBar();
 
     const container = document.getElementById('live-floor-container');
     container.innerHTML = '<div class="spinner" style="align-self: center; margin-top: 40px;"></div>';

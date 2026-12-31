@@ -57,6 +57,13 @@ export function isAppOnlyItem(item) {
     return APP_ONLY_ITEMS.includes(String(item || ''));
 }
 
+// Device sales are entered in the app (model + selling price) and are
+// Sheet-only in AgentWise terms: app-only, never a difference.
+const DEVICE_ITEM_RE = /^(gdl|benco|zte|alo|nokia|samsung|walton|symphony|itel|tecno|infinix|realme|xiaomi|oppo|vivo|redmi|handset|pocket router|modem)\b/i;
+export function isDeviceItem(item) {
+    return DEVICE_ITEM_RE.test(String(item || '').trim());
+}
+
 // Known catalog-vs-Sheet unit-price deltas (design §5.3). An amount-diff on
 // one of these items is probably this delta, not a missing/extra entry;
 // quantity is the truth until Eric aligns prices.
@@ -110,6 +117,9 @@ export const APP_ITEM_TO_CANONICAL = {
     'Ownership Transfer FOC': 'Ownership Transfer FOC',
     'MNP': 'MNP',
     'Itemized Bill': 'Itemized Bill',
+    'Itemized Bill (230/Month)': 'Itemized Bill',
+    'Pocket Router': 'Pocket Router',
+    'Modem': 'Modem',
     'Recycle SIM Reissue': 'Recycle SIM Re-issue',
     'Recycle SIM Re-issue': 'Recycle SIM Re-issue',
     'ERS Flexiload': 'ERS',
@@ -129,8 +139,9 @@ const APP_ITEM_LOOKUP = new Map(
 );
 
 const ADJUSTMENT_NAMES = new Set([
-    'manager drop', 'expense', 'float', 'handset cash',
-    'system auto-handover', 'physical cash'
+    'cash handover', 'mfs handover', 'manager drop', 'closing',
+    'expense', 'expense / donation', 'float', 'manager float',
+    'handset cash', 'system auto-handover', 'physical cash'
 ]);
 
 function num(value, fallback = 0) {
@@ -191,6 +202,9 @@ export function canonicalItemForTransaction(tx) {
     const type = cleanName(t.type).toLowerCase();
     if (type === 'ers' || name.toLowerCase() === 'ers flexiload') return 'ERS';
     if (/^pair\s*sim$/i.test(name)) return 'No. 1 Plan';
+    const deviceModel = cleanName(t.deviceModel || t.handsetModel);
+    if (deviceModel) return deviceModel;
+    if (cleanName(t.cat).toLowerCase() === 'device' && name) return name;
     const byName = APP_ITEM_LOOKUP.get(name.toLowerCase());
     if (byName) return byName;
 
@@ -410,7 +424,7 @@ export function matchDay({ agentWiseSummary, transactions, dateStr } = {}) {
             status = 'unmapped-agent';
         } else if (isReportOnlyItem(row.item)) {
             status = 'report-only';
-        } else if (isAppOnlyItem(row.item)) {
+        } else if (isAppOnlyItem(row.item) || isDeviceItem(row.item)) {
             status = 'app-only';
         } else if (row.item === 'ERS') {
             // Amount-primary: entry counts legitimately differ.
