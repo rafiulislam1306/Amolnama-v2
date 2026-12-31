@@ -184,3 +184,28 @@ test('duplicate Sumon detection + unique nickname vs displayName', () => {
     assert.equal(validateNickname('SUMON', { uid: 'a1', users: dup }).ok, false);
     assert.equal(validateNickname('Sumon 2', { uid: 's2', users: dup }).ok, true);
 });
+
+test('complete audit: cross-name duplicate, phone normalize, approval guard', async () => {
+    const { validateApprovalIdentity, normalizePhone } = await import('../src/utils/user-management.js');
+    const users = [
+        { id: 's1', role: 'user', approved: true, nickname: 'Sumon', linkedPhone: '+8801712345678' },
+        { id: 's2', role: 'user', approved: false, displayName: 'Sumon', linkedPhone: '01712345678' },
+        { id: 's3', role: 'user', approved: false, displayName: 'New Person' }
+    ];
+    // nickname vs displayName cross-duplicate + BD phone formats = one group set
+    assert.deepEqual([...duplicateUids(users)].sort(), ['s1', 's2']);
+    assert.equal(normalizePhone('+8801712345678'), '01712345678');
+    assert.equal(normalizePhone('8801712345678'), '01712345678');
+    // approving duplicate blocked; unique nickname first unblocks; new person ok
+    assert.equal(validateApprovalIdentity(users[1], users).ok, false);
+    assert.equal(validateApprovalIdentity({ ...users[1], nickname: 'Sumon 2', displayName: 'Sumon' }, users).ok, true);
+    assert.equal(validateApprovalIdentity(users[2], users).ok, true);
+    // disabled duplicate does not block re-approval of the kept account
+    const disabledDup = users.map(u => u.id === 's1' ? { ...u, disabled: true } : u);
+    assert.equal(validateApprovalIdentity(users[1], disabledDup).ok, true);
+    const admin = fs.readFileSync(new URL('../src/features/admin.js', import.meta.url), 'utf8');
+    assert.match(admin, /dupSet\.has\(uid\)/);
+    assert.match(admin, /validateApprovalIdentity\(targetUser/);
+    const rules = fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+    assert.match(rules, /get\('nickname', ''\) == ''/);
+});

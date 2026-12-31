@@ -59,13 +59,20 @@ service cloud.firestore {
         || (uid() == userId
             && request.resource.data.role == 'user'
             && request.resource.data.approved == false
+            && request.resource.data.get('disabled', false) == false
+            && request.resource.data.get('nickname', '') == ''
             && (!('canPerformCashActions' in request.resource.data)
                 || request.resource.data.canPerformCashActions == false)
             && optStr(request.resource.data, 'email', 254)
             && optStr(request.resource.data, 'displayName', 120))
       );
       allow update: if signedIn() && (
-        isAdmin()
+        (isAdmin()
+          && request.resource.data.get('role', 'user') in ['user', 'manager', 'center_manager', 'admin', 'owner']
+          && optStr(request.resource.data, 'nickname', 60)
+          && optBool(request.resource.data, 'approved')
+          && optBool(request.resource.data, 'disabled')
+          && optBool(request.resource.data, 'canPerformCashActions'))
         || (uid() == userId
             && changedOnly(['email', 'displayName', 'assignedDeskId',
                             'assignedDate', 'linkedPhone', 'photoURL',

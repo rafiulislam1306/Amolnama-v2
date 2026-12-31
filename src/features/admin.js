@@ -11,7 +11,7 @@ import { ReadCache, invalidateUserCaches, invalidateDeskCaches } from '../utils/
 import { writeGuardedTransactions, isStockGuardError } from './stock-guard-write.js';
 import { selectTodaysOpenSessions, resolveDrawerDisplay, isPersonalDrawerId, isAgentLessSession, isEmptySession } from '../utils/desk-session.js';
 import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
-import { roleLabel, userStatus, userDisplayTitle, validateNickname, sortUsersForManagement, matchesUserRoleFilter, countUsersByFilter, validateUserDelete, userActivityLine, findDuplicateGroups, duplicateUids } from '../utils/user-management.js';
+import { roleLabel, userStatus, userDisplayTitle, validateNickname, sortUsersForManagement, matchesUserRoleFilter, countUsersByFilter, validateUserDelete, userActivityLine, findDuplicateGroups, duplicateUids, validateApprovalIdentity } from '../utils/user-management.js';
 
 let isSaving = false;
 let cachedUsersForManagement = [];
@@ -763,7 +763,9 @@ export function renderUsersList(usersOverride = null) {
             u.displayName || '',
             userIdentifier,
             u.id || '',
-            currentRole
+            currentRole,
+            u.linkedPhone || '',
+            userStatus(u)
         ].join(' ').toLowerCase();
         return haystack.includes(queryText);
     }));
@@ -872,7 +874,7 @@ export function renderUsersList(usersOverride = null) {
                     </div>
                     <span class="user-dirty-badge">Unsaved</span>
                 </div>
-                <div class="user-card-badges">${roleBadgeHTML}${approvalBadgeHTML}${currentNick ? '' : '<span class="user-status-badge is-nonick">No nickname</span>'}</div>
+                <div class="user-card-badges">${roleBadgeHTML}${approvalBadgeHTML}${currentNick ? '' : '<span class="user-status-badge is-nonick">No nickname</span>'}${dupSet.has(uid) ? '<span class="user-status-badge is-pending">Duplicate</span>' : ''}</div>
                 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end;">
                     <div style="min-width: 0;">
                         <label class="admin-label" for="nick_${safeUidAttr}" style="font-size: 0.74rem; margin-bottom: 4px;">Nickname (Floor/Transfer name)</label>
@@ -1009,6 +1011,11 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
     const newApproved = approvedCheckbox ? Boolean(approvedCheckbox.checked) && !newDisabled
         : isApprovedUser(cachedTarget || {});
 
+    if (newApproved && !isApprovedUser(cachedTarget || {})) {
+        const idVerdict = validateApprovalIdentity(
+            { ...(cachedTarget || {}), id: uid, nickname: newNick }, cachedUsersForManagement);
+        if (!idVerdict.ok) { showAppAlert('Duplicate Account', idVerdict.reason); return; }
+    }
     busyUserActions.add(uid);
     setButtonLoading(btnEl, true, 'Saving...');
 
@@ -1156,6 +1163,11 @@ export async function approveUser(uid, btnEl = null) {
     if (!guardRealRole(['admin'], 'Only Center Admins can approve users.')) return false;
     const targetUid = String(uid || '').trim();
     if (!targetUid || busyUserActions.has(targetUid)) return false;
+    const targetUser = cachedUsersForManagement.find(u => u.id === targetUid) || null;
+    if (targetUser) {
+        const idVerdict = validateApprovalIdentity(targetUser, cachedUsersForManagement);
+        if (!idVerdict.ok) { showAppAlert('Duplicate Account', idVerdict.reason); return false; }
+    }
     busyUserActions.add(targetUid);
     setButtonLoading(btnEl, true, 'Approving...');
     try {
@@ -1171,7 +1183,7 @@ export async function approveUser(uid, btnEl = null) {
             updatedAt: serverTimestamp()
         });
         invalidateUserCaches();
-        await writeAuditLog('user_approved', { targetUid });
+        await writeAuditLog('user_approved', { targetUid, targetName: targetUser ? userDisplayTitle(targetUser) : '', before: { status: targetUser ? userStatus(targetUser) : '' }, after: { status: 'approved' } });
         const cachedIdx = cachedUsersForManagement.findIndex(u => u.id === targetUid);
         if (cachedIdx > -1) {
             cachedUsersForManagement[cachedIdx] = { ...cachedUsersForManagement[cachedIdx], approved: true, disabled: false };
