@@ -233,8 +233,8 @@ test('Apps Script Stock In: appends once, idempotent, rejects bad role/month', (
     assert.equal(stockSheet.rows[1][2], 'GDL G2');
     assert.equal(stockSheet.rows[1][3], 3);
     assert.equal(stockSheet.rows[1][4], 1000);
-    assert.equal(stockSheet.rows[1][5], '=D2*E2');
-    assert.equal(log.rows[1][1], 'stock-in');
+    assert.equal(stockSheet.rows[1][5], '=ROUND(D2*E2,2)');
+    assert.equal(log.rows[1][1], 'stockIn');
 
     const retry = execute({ ...payload, secret: env.secret }, env);
     assert.equal(retry.ok, true);

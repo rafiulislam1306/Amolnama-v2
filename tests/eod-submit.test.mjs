@@ -279,10 +279,12 @@ test('Apps Script: writes only editable input cells, backup once, read-back hash
   assert.equal(day.grid.get('A39'), 'GDL G2');
   assert.equal(day.grid.get('B39'), 2);
   assert.equal(day.grid.get('C39'), 1200);
-  assert.equal(day.grid.get('A57'), 'Cash Handover');
-  assert.equal(day.grid.get('D57'), 250);
-  assert.equal(day.grid.get('A58'), 'MFS Handover');
-  assert.equal(day.grid.get('D58'), 700);
+  assert.equal(day.grid.get('A57'), 'Old handover'); // v2 never wipes existing handover rows
+  assert.equal(day.grid.get('D57'), 777);
+  assert.equal(day.grid.get('A64'), 'Cash Handover');
+  assert.equal(day.grid.get('D64'), 250);
+  assert.equal(day.grid.get('A65'), 'MFS Handover');
+  assert.equal(day.grid.get('D65'), 700);
   assert.equal(day.grid.get('C3'), 'FORMULA'); // formulas untouched
   assert.equal(day.grid.get('E70'), 'FORMULA');
   for (const cell of day.writes) assert.ok(context.eodEditableCell_(cell), cell);
