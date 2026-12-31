@@ -40,14 +40,23 @@ const stamp = (a, act, before, after, reason = '') => ({
 });
 const hist = (old, entry) => [...(Array.isArray(old) ? old : []), entry].slice(-50);
 
+let rosterCache = null;
+async function loadRosterUsers() {
+    if (rosterCache) return rosterCache;
+    const snap = await getDocs(collection(db, 'users'));
+    rosterCache = snap.docs.map(d => ({ uid: d.id, ...(d.data() || {}) }));
+    return rosterCache;
+}
+
 export async function loadHandovers(dateStr) {
     const a = actor();
-    const [finalSnap, agentsSnap] = canApproveHandover(a.role)
+    const [finalSnap, agentsSnap, rosterUsers] = canApproveHandover(a.role)
         ? await Promise.all([
             getDoc(finalRef(dateStr)),
-            getDocs(collection(db, 'cash_handovers', dateKeyOf(dateStr), 'agents'))
+            getDocs(collection(db, 'cash_handovers', dateKeyOf(dateStr), 'agents')),
+            loadRosterUsers().catch(() => [])
         ])
-        : [null, null];
+        : [null, null, []];
     if (!canApproveHandover(a.role)) {
         const own = await getDoc(agentRef(dateStr, a.uid));
         return {
@@ -57,7 +66,8 @@ export async function loadHandovers(dateStr) {
     }
     return {
         records: agentsSnap.docs.map(d => ({ ...d.data(), uid: d.id })),
-        finalCount: finalSnap.exists() ? finalSnap.data() : null
+        finalCount: finalSnap.exists() ? finalSnap.data() : null,
+        rosterUsers
     };
 }
 

@@ -4,7 +4,7 @@
 import { AppState } from '../../core/state.js';
 import { escapeHtml, getStrictDate, num } from '../../utils/helpers.js';
 import {
-    canApproveHandover, expectedByAgent, handoverSummary
+    canApproveHandover, expectedByAgent, handoverRoster, handoverSummary
 } from './handover.js';
 
 const fmt = (n) => num(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -24,14 +24,14 @@ export function initHandoverCard() {
         role: String(AppState.currentUserRole || '').toLowerCase()
     };
     const manager = canApproveHandover(me.role);
-    let records = [], finalCount = null, busy = false, error = '', notice = '';
+    let records = [], finalCount = null, rosterUsers = [], busy = false, error = '', notice = '';
     // Manager list = staff with day transactions (+ existing records
     // via summary). Zero-activity self is not a pending row.
     const expected = expectedByAgent(AppState.transactions || [], dateStr);
     const mineExpected = [...expected.values()]
         .find(r => (r.uids || [r.uid]).includes(me.uid))
         || { uid: me.uid, uids: [me.uid], name: me.name, expectedCash: 0, expectedMfs: 0 };
-    const summary = () => handoverSummary(records, [...expected.values()], finalCount);
+    const summary = () => handoverSummary(records, handoverRoster(rosterUsers, [...expected.values()]), finalCount);
     const rowFor = (uid) => summary().rows.find(r => (r.uids || [r.uid]).includes(uid));
 
     function render() {
@@ -107,7 +107,7 @@ export function initHandoverCard() {
         try {
             await fn(await loadStore());
             const loaded = await (await loadStore()).loadHandovers(dateStr);
-            records = loaded.records; finalCount = loaded.finalCount;
+            records = loaded.records; finalCount = loaded.finalCount; rosterUsers = loaded.rosterUsers || rosterUsers;
             notice = okNotice;
         } catch (err) {
             error = err.message || String(err); notice = '';
@@ -179,7 +179,7 @@ export function initHandoverCard() {
 
     render();
     loadStore().then(store => store.loadHandovers(dateStr)).then(loaded => {
-        records = loaded.records; finalCount = loaded.finalCount; render();
+        records = loaded.records; finalCount = loaded.finalCount; rosterUsers = loaded.rosterUsers || []; render();
     }).catch(err => {
         error = String(err?.code || '').includes('permission-denied')
             ? 'Cash handover is blocked by Firestore rules. Admin: publish updated rules.'

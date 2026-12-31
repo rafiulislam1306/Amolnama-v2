@@ -60,6 +60,30 @@ export function expectedByAgent(transactions, dateStr) {
     return map;
 }
 
+// Roster: every approved agent shows once, even with zero day
+// activity (Sumon missing bug: list was transactions-only, so an
+// agent with no sale that day never appeared). Manager/Owner are
+// approvers, not roster rows, unless they had day activity (then
+// they are already in expected). Expected rows win (app cash);
+// roster-only rows start at 0. Duplicate accounts merge by identity.
+export function handoverRoster(users = [], expectedRows = []) {
+    const rows = [...(expectedRows || [])];
+    const seen = new Set(rows.map(r => identityKey(r.name, r.uid)));
+    const seenUids = new Set(rows.flatMap(r => r.uids || [r.uid]));
+    for (const u of users || []) {
+        const uid = clean(u?.uid);
+        if (!uid || u.approved === false || u.disabled === true) continue;
+        const role = clean(u.role).toLowerCase();
+        if (['manager', 'owner', 'center_manager'].includes(role)) continue;
+        const name = clean(u.nickname) || clean(u.displayName);
+        if (seenUids.has(uid) || seen.has(identityKey(name, uid))) continue;
+        seen.add(identityKey(name, uid));
+        rows.push({ uid, uids: [uid], name: name || 'Agent',
+            expectedCash: 0, expectedMfs: 0 });
+    }
+    return rows;
+}
+
 export function validateDeclare(input = {}) {
     const errors = [];
     const declaredCash = amountCheck(input.declaredCash, 'Cash', errors);

@@ -783,7 +783,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
             const loaded = await hoStore.loadHandovers(dateStr);
             const expected = ho.expectedByAgent(state.transactions, dateStr);
             handoverSummary = ho.handoverSummary(
-                loaded.records, [...expected.values()], loaded.finalCount);
+                loaded.records, ho.handoverRoster(loaded.rosterUsers || [], [...expected.values()]), loaded.finalCount);
         } catch (err) {
             handoverSummary = { ready: false, sheetHandovers: [],
                 detail: 'Cash handover could not be loaded.' };

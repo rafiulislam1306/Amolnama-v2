@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-    expectedByAgent, handoverSummary, validateApprove, validateDeclare,
+    expectedByAgent, handoverRoster, handoverSummary, validateApprove, validateDeclare,
     validateFinalCount
 } from '../src/features/eod/handover.js';
 import { buildSubmitPayload, submitChecklist } from '../src/features/eod/submit.js';
@@ -140,4 +140,29 @@ test('double Shovon: unnamed tx uid renamed by record merges into named row', ()
     assert.deepEqual(row.uids.sort(), ['desk-uid', 'shovon-uid']);
     assert.equal(row.expectedCash, 4189);
     assert.equal(s.detail.match(/Shovon/g).length, 1);
+});
+
+test('Sumon with zero day activity still shows once (roster, not tx-only)', () => {
+    const users = [
+        { uid: 'sumon-uid', nickname: 'Sumon', role: 'user', approved: true },
+        { uid: 'sumon-dup', displayName: 'Sumon', role: 'user', approved: true },
+        { uid: 'wahid-uid', nickname: 'Wahid', role: 'user', approved: true },
+        { uid: 'razu-uid', nickname: 'Razu Vai', role: 'manager', approved: true },
+        { uid: 'rana-uid', nickname: 'Rana Vai', role: 'owner', approved: true },
+        { uid: 'pend-uid', nickname: 'New', role: 'user', approved: false },
+        { uid: 'dis-uid', nickname: 'Gone', role: 'user', approved: true, disabled: true },
+        { uid: 'rafi-uid', nickname: 'Rafi', role: 'admin', approved: true }
+    ];
+    const exp = expectedByAgent([
+        { agentId: 'wahid-uid', agentName: 'Wahid', dateStr: '31/12/2026', name: 'ERS', cashAmt: 4518, mfsAmt: 0 }
+    ], '31/12/2026');
+    const s = handoverSummary([], handoverRoster(users, [...exp.values()]), null);
+    assert.deepEqual(s.rows.map(r => r.name), ['Rafi', 'Sumon', 'Wahid']);
+    const sumon = s.rows.find(r => r.name === 'Sumon');
+    assert.equal(sumon.status, 'pending');
+    assert.equal(sumon.expectedCash, 0);
+    assert.equal(s.rows.find(r => r.name === 'Wahid').expectedCash, 4518);
+    assert.match(s.detail, /Sumon/);
+    const ui = fs.readFileSync(new URL('../src/features/eod/handover-ui.js', import.meta.url), 'utf8');
+    assert.match(ui, /handoverRoster\(rosterUsers/);
 });
