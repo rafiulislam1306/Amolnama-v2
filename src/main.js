@@ -16,6 +16,7 @@ import { initUserData } from './core/app-init.js';
 import { renderPersonalReport, renderDeskDashboard, fetchTransactionsForDate, getTxListenerUnsubscribe, setTxListenerUnsubscribe, downloadReportAsPDF, toggleCenterCashActions, toggleCenterCashCategory, syncHistoricalDateBanner, returnToToday, setLedgerFilterField, clearSingleLedgerFilter, resetLedgerFilters } from './features/reports.js';
 import { openRecycleTracker, filterRecycleList, clearRecycleSearch, filterRecycleByStatus, resetRecycleFilters, openAddRecycleModal, submitRecycleApplication, openUpdateRecycleStatusModal, onRecycleStatusChangeSelect, onAddRecycleStatusChange, saveRecycleStatusUpdate, deleteRecycleSimEntry, triggerStoreRecycleSale, populateStoreRecycleSaleOptions, onSelectRecycleSaleNumberChange, confirmRecycleSimSale, setRecycleContactTimeToNow, onRecycleContactTimeClick, onRecycleContactTimeManualChange, onRecycleAgentChange, resetRecycleContactTimeToPrevious } from './features/recycle.js';
 import { initEodCard } from './features/eod/eod-ui.js';
+import { showUpdateNotices } from './utils/update-notices.js';
 import { openCallRates, closeCallRates, filterRatesList, filterRatesByType, resetRatesFilters, clearRatesSearch, openManageRates, closeManageRates, renderManageRatesDashboard, clearManageRatesSearch, openPackageForm, closePackageForm, addRateRow, savePackageData, deletePackage, autoCalcRateTax } from './features/rates.js';
 
 // ==========================================
@@ -142,6 +143,11 @@ initAuth(
                 isInitialLoad = false; 
             }
             initEodCard();
+            // Sales/entry change notices: once per user/device, approved
+            // staff only. Dismiss tap only — never blocks the sale flow.
+            if (AppState.isApproved !== false && !document.getElementById('modal-pending-approval')) {
+                try { showUpdateNotices((AppState.realUser || user).uid); } catch (_) {}
+            }
             if (navigator.onLine && window.syncOfflineTransactions) {
                 window.syncOfflineTransactions();
             }

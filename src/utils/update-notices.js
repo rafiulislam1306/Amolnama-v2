@@ -1,0 +1,104 @@
+// In-app update notices (Eric rule, 2026-12-31): any system update that
+// changes sales/entry behaviour must be announced to all staff in-app —
+// short, clear, English or Bangla, never Banglish. Add one entry here per
+// such change; each user sees it once per device (localStorage ack).
+// No Firestore reads/writes (Spark free tier).
+export const UPDATE_NOTICES = [
+    {
+        id: '2026-12-31-gp-shield-51',
+        date: '2026-12-31',
+        lines: [
+            'GP Shield is now ৳51 ERS.',
+            'Enter GP Shield only — do not add a separate ৳51 ERS entry.'
+        ]
+    }
+];
+
+export const NOTICE_ACK_PREFIX = 'amolnama_update_notices_seen_';
+
+export function noticeAckKey(uid) {
+    return NOTICE_ACK_PREFIX + (uid || 'device');
+}
+
+export function unseenNotices(uid, storage, notices = UPDATE_NOTICES) {
+    let seen = [];
+    try {
+        const raw = storage?.getItem(noticeAckKey(uid));
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) seen = parsed;
+    } catch (_) { seen = []; }
+    return notices.filter(n => n && n.id && !seen.includes(n.id));
+}
+
+export function ackNotices(uid, storage, notices) {
+    try {
+        const key = noticeAckKey(uid);
+        let seen = [];
+        try {
+            const parsed = JSON.parse(storage?.getItem(key) || '[]');
+            if (Array.isArray(parsed)) seen = parsed;
+        } catch (_) { seen = []; }
+        for (const n of notices) if (n?.id && !seen.includes(n.id)) seen.push(n.id);
+        storage?.setItem(key, JSON.stringify(seen.slice(-50)));
+        return true;
+    } catch (_) { return false; }
+}
+
+/**
+ * Show unseen notices once, as a bottom sheet on document.body (never
+ * inside a transformed tab — see EOD sheet bug). One dismiss tap acks all
+ * shown notices. Returns the notices shown (empty when none).
+ */
+export function showUpdateNotices(uid, {
+    storage = (typeof window !== 'undefined' ? window.localStorage : null),
+    doc = (typeof document !== 'undefined' ? document : null),
+    notices = UPDATE_NOTICES
+} = {}) {
+    if (!doc?.body) return [];
+    const pending = unseenNotices(uid, storage, notices);
+    if (!pending.length) return [];
+    if (doc.getElementById('modal-update-notice')) return [];
+
+    const overlay = doc.createElement('div');
+    overlay.id = 'modal-update-notice';
+    overlay.className = 'modal-overlay active';
+    overlay.style.zIndex = '9600';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', "What's New");
+
+    const sheet = doc.createElement('div');
+    sheet.className = 'modal-content';
+    sheet.style.maxWidth = '480px';
+    sheet.style.margin = '0 auto';
+
+    const title = doc.createElement('h2');
+    title.textContent = "What's New";
+    title.style.cssText = 'margin:0 0 12px;font-size:1.25rem;font-weight:800;color:var(--text-primary);';
+    sheet.appendChild(title);
+
+    for (const notice of pending) {
+        for (const line of (notice.lines || [])) {
+            const p = doc.createElement('p');
+            p.textContent = line;
+            p.style.cssText = 'margin:0 0 8px;font-size:1rem;line-height:1.5;color:var(--text-primary);';
+            sheet.appendChild(p);
+        }
+    }
+
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Got it';
+    btn.style.cssText = 'width:100%;min-height:48px;margin-top:12px;padding:14px;border:none;border-radius:14px;background:var(--accent-color,#0b6fa4);color:#fff;font-weight:800;font-size:1rem;cursor:pointer;';
+    const dismiss = () => {
+        ackNotices(uid, storage, pending);
+        overlay.remove();
+    };
+    btn.addEventListener('click', dismiss);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) dismiss(); });
+    sheet.appendChild(btn);
+    overlay.appendChild(sheet);
+    doc.body.appendChild(overlay);
+    try { btn.focus(); } catch (_) {}
+    return pending;
+}
