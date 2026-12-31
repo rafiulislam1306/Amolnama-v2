@@ -20,6 +20,15 @@ export const UPDATE_NOTICES = [
             'Use Cash Handover or MFS Handover. There is no Expense option.'
         ]
     }
+    ,
+    {
+        id: '2026-12-31-cash-handover',
+        date: '2026-12-31',
+        lines: [
+            'Cash Handover is now in the Center tab.',
+            'Enter the actual Cash and MFS you give the manager. Stock In is also in Center.'
+        ]
+    }
 ];
 
 export const NOTICE_ACK_PREFIX = 'amolnama_update_notices_seen_';

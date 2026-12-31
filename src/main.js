@@ -16,6 +16,7 @@ import { initUserData } from './core/app-init.js';
 import { renderPersonalReport, renderDeskDashboard, fetchTransactionsForDate, getTxListenerUnsubscribe, setTxListenerUnsubscribe, downloadReportAsPDF, toggleCenterCashActions, toggleCenterCashCategory, syncHistoricalDateBanner, returnToToday, setLedgerFilterField, clearSingleLedgerFilter, resetLedgerFilters } from './features/reports.js';
 import { openRecycleTracker, filterRecycleList, clearRecycleSearch, filterRecycleByStatus, resetRecycleFilters, openAddRecycleModal, submitRecycleApplication, openUpdateRecycleStatusModal, onRecycleStatusChangeSelect, onAddRecycleStatusChange, saveRecycleStatusUpdate, deleteRecycleSimEntry, triggerStoreRecycleSale, populateStoreRecycleSaleOptions, onSelectRecycleSaleNumberChange, confirmRecycleSimSale, setRecycleContactTimeToNow, onRecycleContactTimeClick, onRecycleContactTimeManualChange, onRecycleAgentChange, resetRecycleContactTimeToPrevious } from './features/recycle.js';
 import { initEodCard } from './features/eod/eod-ui.js';
+import { initHandoverCard } from './features/eod/handover-ui.js';
 import { openStockInModal, saveStockIn, syncStockInBar } from './features/stock-in.js';
 import { showUpdateNotices } from './utils/update-notices.js';
 import { openCallRates, closeCallRates, filterRatesList, filterRatesByType, resetRatesFilters, clearRatesSearch, openManageRates, closeManageRates, renderManageRatesDashboard, clearManageRatesSearch, openPackageForm, closePackageForm, addRateRow, savePackageData, deletePackage, autoCalcRateTax } from './features/rates.js';
@@ -144,6 +145,7 @@ initAuth(
                 isInitialLoad = false; 
             }
             initEodCard();
+            initHandoverCard();
             syncStockInBar();
             // Sales/entry change notices: once per user/device, approved
             // staff only. Dismiss tap only — never blocks the sale flow.
@@ -221,6 +223,8 @@ export function switchTab(tabId, title) {
         }
     } else if (tabId === 'report') {
         initEodCard();
+        initHandoverCard();
+        syncStockInBar();
         if (AppState.needsRender.report && typeof window.renderPersonalReport === 'function') {
             window.renderPersonalReport();
             AppState.needsRender.report = false; // Clear the flag

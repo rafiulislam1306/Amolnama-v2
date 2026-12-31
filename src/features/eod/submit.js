@@ -218,7 +218,7 @@ export function tabOf(dateStr) {
     return m ? String(Number(m[1])) : '';
 }
 
-export function buildSubmitPayload({ dateStr, match, transactions = [], version = 1 } = {}) {
+export function buildSubmitPayload({ dateStr, match, transactions = [], version = 1, handoverSummary = null } = {}) {
     const totals = centerTotals(match);
     const errors = [];
     const pairSimQty = [...totals.values()].reduce((s, t) => s + num(t.pairSimQty), 0);
@@ -286,7 +286,12 @@ export function buildSubmitPayload({ dateStr, match, transactions = [], version 
     devices.sort((a, b) => a.item.localeCompare(b.item) || a.price - b.price);
     sheetUnmapped.sort();
 
-    const handovers = collectHandovers(transactions, dateStr);
+    // Perfect handover: Sheet rows come only from approved agents +
+    // final count. Legacy app-entry handovers are never auto-used
+    // when a handover summary is supplied.
+    const handovers = handoverSummary
+        ? (handoverSummary.ready ? handoverSummary.sheetHandovers : [])
+        : collectHandovers(transactions, dateStr);
     const data = {
         dateKey: dateKeyOf(dateStr), tab: tabOf(dateStr),
         products, services, ersAmount, devices, handovers
@@ -349,7 +354,8 @@ export function validatePayload(payload) {
 // --- Pre-submit checklist ---------------------------------------------------------
 export function submitChecklist({
     match, proof, unmappedItems = [], variances = [], dayState = null,
-    config = null, payload = null, payloadErrors = [], sheetUnmapped = []
+    config = null, payload = null, payloadErrors = [], sheetUnmapped = [],
+    handoverSummary = null
 } = {}) {
     const unresolved = unresolvedDifferences(match, variances);
     const unmapped = [...(unmappedItems || []), ...(sheetUnmapped || [])];
@@ -385,6 +391,11 @@ export function submitChecklist({
             ok: Boolean(payload) && payloadErrors.length === 0,
             detail: payloadErrors[0] || ''
         },
+        ...(handoverSummary ? [{
+            id: 'handover', label: 'Cash handover approved + final count',
+            ok: Boolean(handoverSummary.ready),
+            detail: handoverSummary.ready ? '' : handoverSummary.detail
+        }] : []),
         {
             id: 'state', label: 'Day ready to submit',
             ok: !alreadySubmitted && !pendingOther,

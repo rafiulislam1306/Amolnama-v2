@@ -776,16 +776,28 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         }
         const config = submitModule.endpointConfig(AppState);
         const version = submitModule.submitVersion(state.dayState);
+        let handoverSummary = null;
+        try {
+            const [ho, hoStore] = await Promise.all([
+                import('./handover.js'), import('./handover-store.js')]);
+            const loaded = await hoStore.loadHandovers(dateStr);
+            const expected = ho.expectedByAgent(state.transactions, dateStr);
+            handoverSummary = ho.handoverSummary(
+                loaded.records, [...expected.keys()], loaded.finalCount);
+        } catch (err) {
+            handoverSummary = { ready: false, sheetHandovers: [],
+                detail: 'Cash handover could not be loaded.' };
+        }
         const { payload, errors: buildErrors, sheetUnmapped } =
             submitModule.buildSubmitPayload({
-                dateStr, match: state.match, transactions: state.transactions, version
+                dateStr, match: state.match, transactions: state.transactions, version, handoverSummary
             });
         const checklist = submitModule.submitChecklist({
             match: state.match, proof,
             unmappedItems: aggregate.unmappedItems || [],
             variances: state.variances, dayState: state.dayState, config, payload,
             payloadErrors: [...buildErrors, ...submitModule.validatePayload(payload)],
-            sheetUnmapped
+            sheetUnmapped, handoverSummary
         });
         const knownModels = [
             ...Object.values(AppState.globalCatalog || {}).map(i => i && i.name),

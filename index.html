@@ -388,6 +388,16 @@
             <!-- Redesigned Adaptive Profile/Center Report Card Container -->
             <div id="report-profile-card-container" style="margin-bottom: 24px;"></div>
 
+            <!-- Stock In (Center tab, Admin/Manager/Owner) -->
+            <div id="stock-in-bar" style="display: none; margin-bottom: 16px;">
+                <button type="button" class="btn-primary-full" style="background: linear-gradient(135deg, #0369a1, #075985); color: white; border-radius: 14px; padding: 14px 18px; font-weight: 700; font-size: 0.95rem; display: flex; align-items: center; justify-content: center; gap: 10px; box-shadow: 0 4px 14px rgba(3, 105, 161, 0.25);" onclick="openStockInModal()">
+                    Stock In
+                </button>
+            </div>
+
+            <!-- EOD Cash Handover (Center tab, all approved staff) -->
+            <div id="cash-handover-root"></div>
+
             <!-- EOD Reconciliation (Phase 1, feature-flagged; empty+hidden when OFF) -->
             <div id="eod-reconciliation-root" style="display: none;"></div>
 
@@ -538,11 +548,6 @@
             <button type="button" class="btn-primary-full" style="background: linear-gradient(135deg, #059669, #047857); color: white; border-radius: 14px; padding: 14px 18px; font-weight: 700; font-size: 0.95rem; display: flex; align-items: center; justify-content: center; gap: 10px; box-shadow: 0 4px 14px rgba(4, 120, 87, 0.25);" onclick="openManagerCashModal()">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
                 Record Cash Action
-            </button>
-        </div>
-        <div id="stock-in-bar" style="display: none; margin-bottom: 16px;">
-            <button type="button" class="btn-primary-full" style="background: linear-gradient(135deg, #0369a1, #075985); color: white; border-radius: 14px; padding: 14px 18px; font-weight: 700; font-size: 0.95rem; display: flex; align-items: center; justify-content: center; gap: 10px; box-shadow: 0 4px 14px rgba(3, 105, 161, 0.25);" onclick="openStockInModal()">
-                Stock In
             </button>
         </div>
         <div id="live-floor-container" style="display: flex; flex-direction: column; gap: 16px;">

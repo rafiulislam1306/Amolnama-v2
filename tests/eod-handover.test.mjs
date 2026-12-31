@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {
+    expectedByAgent, handoverSummary, validateApprove, validateDeclare,
+    validateFinalCount
+} from '../src/features/eod/handover.js';
+import { buildSubmitPayload, submitChecklist } from '../src/features/eod/submit.js';
+
+const txs = [
+    { agentId: 'a1', agentName: 'Sumon', dateStr: '31/12/2026', name: 'Prime', cashAmt: 400, mfsAmt: 0 },
+    { agentId: 'a1', agentName: 'Sumon', dateStr: '31/12/2026', name: 'Cash Handover', type: 'adjustment', cashAmt: -400, mfsAmt: 0 },
+    { agentId: 'a2', agentName: 'Wahid', dateStr: '31/12/2026', name: 'ERS', cashAmt: 0, mfsAmt: 500 }
+];
+
+test('expected excludes handover entries; declare may differ from app cash', () => {
+    const exp = expectedByAgent(txs, '31/12/2026');
+    assert.equal(exp.get('a1').expectedCash, 400);
+    assert.equal(validateDeclare({ declaredCash: 350, declaredMfs: 0 }).ok, true);
+    assert.equal(validateDeclare({ declaredCash: 450, declaredMfs: 0 }).ok, true);
+    assert.equal(validateDeclare({ declaredCash: -1 }).ok, false);
+});
+
+test('approve exact, correct needs reason', () => {
+    const rec = { status: 'declared', declaredCash: 350, declaredMfs: 0 };
+    assert.equal(validateApprove(rec, {}).value.corrected, false);
+    assert.equal(validateApprove(rec, { receivedCash: 340 }).ok, false);
+    const fixed = validateApprove(rec, { receivedCash: 340, reason: 'Counted less' });
+    assert.equal(fixed.ok, true);
+    assert.equal(fixed.value.corrected, true);
+});
+
+test('ready only when all approved + final count; sheet rows from final count', () => {
+    const records = [
+        { uid: 'a1', name: 'Sumon', status: 'corrected', expectedCash: 400, expectedMfs: 0, declaredCash: 350, declaredMfs: 0, receivedCash: 340, receivedMfs: 0 },
+        { uid: 'a2', name: 'Wahid', status: 'declared', expectedCash: 0, expectedMfs: 500, declaredCash: 0, declaredMfs: 500 }
+    ];
+    let s = handoverSummary(records, ['a1', 'a2'], { finalCashCount: 340 });
+    assert.equal(s.ready, false);
+    assert.match(s.detail, /Wahid/);
+    records[1] = { ...records[1], status: 'approved', receivedCash: 0, receivedMfs: 500 };
+    s = handoverSummary(records, ['a1', 'a2'], null);
+    assert.equal(s.ready, false);
+    assert.match(s.detail, /Final cash count/);
+    assert.equal(validateFinalCount(s, { finalCashCount: 335 }).ok, false);
+    s = handoverSummary(records, ['a1', 'a2'],
+        { finalCashCount: 335, finalMfsCount: 500 });
+    assert.equal(s.ready, true);
+    assert.deepEqual(s.sheetHandovers.map(h => [h.name, h.amount]),
+        [['Cash Handover', 335], ['MFS Handover', 500]]);
+    assert.equal(s.rows[0].varianceCash, -50);
+});
+
+test('Final Submit hard-blocks incomplete handover, uses approved rows only', () => {
+    const match = { rows: [], differences: [], totals: {} };
+    const blocked = { ready: false, sheetHandovers: [], detail: 'Waiting: Wahid' };
+    const { payload } = buildSubmitPayload({
+        dateStr: '31/12/2026', match, transactions: txs, handoverSummary: blocked
+    });
+    assert.deepEqual(payload.handovers, []);
+    const check = submitChecklist({
+        match, proof: { balanced: true }, config: { configured: true },
+        payload, handoverSummary: blocked
+    });
+    assert.equal(check.ok, false);
+    assert.equal(check.items.find(i => i.id === 'handover').ok, false);
+});
+
+test('Stock In + Cash Handover live in Center tab, notice added', () => {
+    const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
+    assert.ok(center.includes('id="stock-in-bar"'));
+    assert.ok(center.includes('id="cash-handover-root"'));
+    const floor = html.slice(html.indexOf('id="tab-floor"'));
+    assert.ok(!floor.includes('id="stock-in-bar"'));
+    const notices = fs.readFileSync(
+        new URL('../src/utils/update-notices.js', import.meta.url), 'utf8');
+    assert.match(notices, /Cash Handover is now in the Center tab/);
+    const rules = fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+    assert.match(rules, /match \/cash_handovers\/\{dateKey\}/);
+});
