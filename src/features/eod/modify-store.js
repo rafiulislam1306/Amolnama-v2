@@ -66,6 +66,12 @@ export function currentActor() {
     };
 }
 
+function assertDayUnlocked(ctx) {
+    if (ctx && ctx.locked) {
+        throw new EodModifyError('Day is locked. Admin must reopen it first.');
+    }
+}
+
 function assertCanModify(actor) {
     if (!actor.uid) throw new EodModifyError('Not signed in.');
     if (!canUseEod(actor.role)) {
@@ -220,6 +226,7 @@ async function freshTx(docId) {
 export async function executePlan(ctx, plan, reasonInput) {
     const actor = ctx.actor || currentActor();
     assertCanModify(actor);
+    assertDayUnlocked(ctx);
     if (!plan?.ok) throw new EodModifyError(plan?.error || 'Invalid change.');
     const reasonCheck = validateReason(reasonInput);
     if (!reasonCheck.ok) throw new EodModifyError(reasonCheck.error);
@@ -346,6 +353,7 @@ export async function executePlan(ctx, plan, reasonInput) {
 export async function executeUndo(ctx, audit, reasonInput) {
     const actor = ctx.actor || currentActor();
     assertCanModify(actor);
+    assertDayUnlocked(ctx);
     const plan = planUndo(audit);
     if (!plan.ok) throw new EodModifyError(plan.error);
     const reasonCheck = validateReason(reasonInput, { required: false });
