@@ -365,3 +365,24 @@ test('matching: ERS amount difference is amount-diff, missing ERS is missing-ent
     assert.equal(findRow(result, 'Sumon', 'ERS').amountDelta, -29);
     assert.equal(findRow(result, 'Asha', 'ERS').status, 'missing-entry');
 });
+
+test('matching: GP Shield counts as 51 taka Powerload ERS, no double count', () => {
+    // Report: other ERS 500 + 2 x 51 Powerload (GP Shield) = 602.
+    const agentWiseSummary = { sumon: { ERS: bucket(4, 602) } };
+    const transactions = [
+        tx('Sumon', 'ERS Flexiload', 1, 500, { type: 'ERS' }),
+        tx('Sumon', 'GP Shield', 2, 102)
+    ];
+    const result = matchDay({ agentWiseSummary, transactions, dateStr: DATE });
+    const row = findRow(result, 'Sumon', 'ERS');
+    assert.equal(row.status, 'matched');
+    assert.equal(row.appAmount, 602);
+    assert.equal(row.gpShieldQty, 2);
+    assert.match(row.note, /GP Shield x2 counted as 51 taka Powerload/);
+    assert.equal(result.rows.filter(r => /shield/i.test(r.item)).length, 0);
+    assert.equal(result.totals.differenceCount, 0);
+    // Blank amount fills qty x 51; different entered price stays visible.
+    assert.equal(canonicalizeTransaction(tx('Sumon', 'GP Shield', 3, 0)).amount, 153);
+    assert.equal(canonicalizeTransaction(tx('Sumon', 'GP Shield', 1, 60)).amount, 60);
+    assert.equal(canonicalItemForTransaction({ name: 'GP Shield' }), 'ERS');
+});

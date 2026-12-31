@@ -12,6 +12,9 @@
 // app entries). Pair SIM: one Pair SIM sale consumes 2x No. 1 Plan in
 // AgentWise, so app No. 1 Plan qty = plain No. 1 Plan qty + 2 * Pair SIM qty.
 //
+// GP Shield (Eric, 2026-12-31): app GP Shield entry = 51 taka Powerload
+// (ERS) row in AgentWise; qty x 51 joins the ERS amount, no separate row.
+//
 // Matching is quantity-primary: qty must agree first; if qty agrees but the
 // amount differs by more than AMOUNT_TOLERANCE the row is 'amount-diff'
 // (with a known-price-delta note where one is known). ERS is the exception:
@@ -109,6 +112,9 @@ export const APP_ITEM_TO_CANONICAL = {
     'Recycle SIM Re-issue': 'Recycle SIM Re-issue',
     'ERS Flexiload': 'ERS',
     'ERS': 'ERS',
+    'GP Shield': 'ERS',
+    'GPShield': 'ERS',
+    'Grameenphone Shield': 'ERS',
     'MySIM': 'My SIM',
     'My SIM': 'My SIM',
     'MySim': 'My SIM',
@@ -223,7 +229,7 @@ export function canonicalizeTransaction(tx) {
     const type = cleanName(t.type).toLowerCase();
     const agent = canonicalAgentName(t.agentName || t.agent || t.soldBy || t.nickname);
     const slug = slugForAgentName(agent) || slugify(agent);
-    const base = { agent, slug, rawName, pairSimQty: 0 };
+    const base = { agent, slug, rawName, pairSimQty: 0, gpShieldQty: 0 };
 
     if (t.isDeleted === true || t.deleted === true) {
         return { ...base, kind: 'deleted', item: canonicalItemForTransaction(t), qty: 0, amount: 0 };
@@ -241,6 +247,12 @@ export function canonicalizeTransaction(tx) {
     if (/^pair\s*sim$/i.test(rawName)) {
         return { ...base, kind: 'sale', item, qty: rawQty * 2, amount, pairSimQty: rawQty };
     }
+    if (/^(gp|grameenphone)\s*shield$/i.test(rawName) || /^(gp|grameenphone)\s*shield$/i.test(cleanName(t.trackAs))) {
+        // Report side is a 51 taka Powerload ERS row per shield. Keep the
+        // entered amount when present (a different price stays visible as
+        // an ERS amount-diff); fill qty x 51 only when amount is blank/0.
+        return { ...base, kind: 'sale', item: 'ERS', qty: rawQty, amount: amount || round2(rawQty * 51), gpShieldQty: rawQty };
+    }
     return { ...base, kind: 'sale', item, qty: rawQty, amount };
 }
 
@@ -255,6 +267,9 @@ function rowNote(row) {
     }
     if (row.status === 'amount-diff' && KNOWN_PRICE_DELTAS[row.item]) {
         notes.push(KNOWN_PRICE_DELTAS[row.item]);
+    }
+    if (row.gpShieldQty) {
+        notes.push(`GP Shield x${row.gpShieldQty} counted as 51 taka Powerload (ERS).`);
     }
     if (row.item === 'ERS') {
         notes.push('ERS matches on amount; qty is entry count only.');
@@ -311,7 +326,7 @@ export function matchDay({ agentWiseSummary, transactions, dateStr } = {}) {
             row = {
                 agent, slug, item,
                 reportQty: 0, reportAmount: 0, appQty: 0, appAmount: 0,
-                pairSimQty: 0, unmappedSlug: Boolean(unmappedSlug)
+                pairSimQty: 0, gpShieldQty: 0, unmappedSlug: Boolean(unmappedSlug)
             };
             rowsByKey.set(key, row);
         }
@@ -354,6 +369,7 @@ export function matchDay({ agentWiseSummary, transactions, dateStr } = {}) {
         row.appQty += c.qty;
         row.appAmount = round2(row.appAmount + c.amount);
         row.pairSimQty += c.pairSimQty;
+        row.gpShieldQty += c.gpShieldQty || 0;
     }
 
     const rows = [];
