@@ -87,6 +87,9 @@ self.addEventListener('install', event => {
       // prompting an update that breaks offline reload (review H6).
       await Promise.all(CORE_ASSETS.map(url => cache.add(url)));
       await trimCache(cache);
+      // Force update: never leave staff on a stale bundle waiting for a
+      // banner tap (Sumon roster fix deployed but old session kept running).
+      await self.skipWaiting();
     })
   );
 });

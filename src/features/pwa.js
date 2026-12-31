@@ -79,7 +79,7 @@ function showUpdateBanner() {
     banner.setAttribute('aria-live', 'polite');
 
     const text = document.createElement('span');
-    text.textContent = 'Notun version ready — sale shesh kore Refresh tap korun.';
+    text.textContent = 'New version ready. Tap Refresh.';
     const reloadBtn = document.createElement('button');
     reloadBtn.type = 'button';
     reloadBtn.className = 'pwa-update-reload';
@@ -114,6 +114,9 @@ function showUpdateBanner() {
 function trackWaitingWorker(worker) {
     if (!worker) return;
     waitingWorker = worker;
+    // Auto-apply when nothing is in progress: a stale session hid a
+    // deployed fix live. Dirty input still gets the banner choice.
+    if (!hasDirtyInput()) { applyUpdate(); return; }
     // Don't cover the splash/auth flow; the pill is non-blocking anyway.
     const splash = document.getElementById('splash-screen');
     if (splash && splash.classList.contains('active')) {
@@ -127,7 +130,7 @@ export function initPWA() {
     if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
             const baseUrl = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
-            navigator.serviceWorker.register(`${baseUrl}sw.js`, { scope: baseUrl })
+            navigator.serviceWorker.register(`${baseUrl}sw.js`, { scope: baseUrl, updateViaCache: 'none' })
               .then(reg => {
                   if (!reg || typeof reg.update !== 'function') return;
                   // Update downloaded in a previous session (P2-14)
@@ -142,7 +145,7 @@ export function initPWA() {
                   let lastUpdateCheck = Date.now();
                   document.addEventListener('visibilitychange', () => {
                       if (document.visibilityState !== 'visible') return;
-                      if (Date.now() - lastUpdateCheck < 5 * 60 * 1000) return;
+                      if (Date.now() - lastUpdateCheck < 60 * 1000) return;
                       lastUpdateCheck = Date.now();
                       reg.update().catch(() => {});
                       if (reg.waiting && navigator.serviceWorker.controller) {
@@ -163,10 +166,11 @@ export function initPWA() {
         });
 
         let refreshing = false;
+        const hadController = !!navigator.serviceWorker.controller;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
-            // Only reload when the user accepted the update — never yank
-            // the page away from in-progress work on a background activation.
-            if (updateAccepted && !refreshing) {
+            // Reload on accepted/auto update — never yank the page away
+            // from in-progress work (dirty input keeps the banner).
+            if (hadController && (updateAccepted || !hasDirtyInput()) && !refreshing) {
                 refreshing = true;
                 window.location.reload();
             }

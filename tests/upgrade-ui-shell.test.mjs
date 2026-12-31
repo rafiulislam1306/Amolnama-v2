@@ -134,6 +134,9 @@ test('pwa/sw/manifest hardening', () => {
     assert.match(pwaJs, /setInterval\(\(\) => \{ reg\.update\(\)/);
     assert.match(pwaJs, /pwa-update-banner/);
     assert.match(pwaJs, /hasDirtyInput/);
+    assert.match(pwaJs, /updateViaCache: 'none'/);
+    assert.match(pwaJs, /Auto-apply when nothing is in progress/);
+    assert.match(read('public', 'sw.js'), /await self\.skipWaiting\(\);/);
     assert.match(pwaJs, /showIosInstallGuidance/);
     assert.match(pwaJs, /querySelectorAll\('\[data-install-app\]'\)/);
 
