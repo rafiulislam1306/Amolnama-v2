@@ -180,7 +180,9 @@ export const CANONICAL_TO_APP_ITEM = {
     'SMS Roaming': { name: 'SMS Roaming', trackAs: '', cat: 'service' },
     'Biometric Check': { name: 'Biometric Check', trackAs: '', cat: 'service' },
     'Faulty /Damaged Scratch Card': { name: 'Faulty /Damaged Scratch Card', trackAs: '', cat: 'service' },
-    'Alo CC Camera': { name: 'Alo CC Camera', trackAs: '', cat: 'service' },
+    'Alo CC Camera': { name: 'Alo CC Camera', trackAs: 'Alo CC Camera', cat: 'device' },
+    'Pocket Router': { name: 'Pocket Router', trackAs: 'Pocket Router', cat: 'device' },
+    'Modem': { name: 'Modem', trackAs: 'Modem', cat: 'device' },
     'ERS': { name: 'ERS Flexiload', trackAs: '', cat: 'service', type: 'ERS' }
 };
 

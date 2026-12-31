@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {
-  buildReversalPayload, buildSubmitPayload, canSubmitDay, collectExpenses,
+  buildReversalPayload, buildSubmitPayload, canSubmitDay, collectHandovers,
   endpointConfig, quantitiesHashOf, submitChecklist, submitVersion,
   validatePayload, verifyProof
 } from '../src/features/eod/submit.js';
@@ -25,6 +25,7 @@ function fixtureMatch() {
       row('My SIM', 0, 0, 11, 550, { status: 'app-only' }),
       row('ERS', 32, 2029),
       row('Ownership Transfer', 10, 1150),
+      row('Itemized Bill', 2, 460),
       row('Ownership Transfer FOC', 79, 0, 0, 0, { status: 'excluded-info' }),
       row('SIM Verification', 5, 0, 0, 0, { status: 'excluded-info' }),
       row('Prepaid Balance Refund', 1, -30.27, 0, 0, { status: 'excluded-info' })
@@ -33,13 +34,15 @@ function fixtureMatch() {
   };
 }
 const fixtureTxs = [
-  { type: 'adjustment', name: 'Expense / Donation', amount: 200, notes: 'Tea', dateStr: '30/12/2026' },
-  { type: 'adjustment', name: 'Expense / Donation', amount: 50, notes: 'Tea', dateStr: '30/12/2026' },
-  { type: 'adjustment', name: 'Manager Drop', amount: 5000, dateStr: '30/12/2026' },
-  { type: 'adjustment', name: 'Expense / Donation', amount: 999, notes: 'Deleted', dateStr: '30/12/2026', isDeleted: true }
+  { type: 'adjustment', name: 'Cash Handover', amount: 200, cashAmt: -200, mfsAmt: 0, dateStr: '30/12/2026' },
+  { type: 'adjustment', name: 'Manager Drop', amount: 50, cashAmt: -50, mfsAmt: 0, dateStr: '30/12/2026' },
+  { type: 'adjustment', name: 'MFS Handover', amount: 700, cashAmt: 0, mfsAmt: -700, dateStr: '30/12/2026' },
+  { type: 'adjustment', name: 'Expense / Donation', amount: 999, cashAmt: -999, mfsAmt: 0, dateStr: '30/12/2026' },
+  { type: 'Item', name: 'GDL G2', cat: 'device', deviceModel: 'GDL G2', qty: 2, amount: 2400, payment: 'MFS', cashAmt: 0, mfsAmt: 2400, dateStr: '30/12/2026' },
+  { type: 'adjustment', name: 'Cash Handover', amount: 999, cashAmt: -999, mfsAmt: 0, dateStr: '30/12/2026', isDeleted: true }
 ];
 
-test('payload: Sheet conventions (Pair SIM, Normal/eSIM Kit + FOC, Deactivation report, MySIM + expenses app, excluded never written)', () => {
+test('payload: Sheet conventions (Pair SIM, kits, Itemized Bill sheet name, devices + handovers app, excluded never written)', () => {
   const { payload, errors, sheetUnmapped } = buildSubmitPayload({
     dateStr: '30/12/2026', match: fixtureMatch(), transactions: fixtureTxs, version: 1
   });
@@ -59,7 +62,13 @@ test('payload: Sheet conventions (Pair SIM, Normal/eSIM Kit + FOC, Deactivation 
   assert.equal(payload.services.find(s => s.name === 'My SIM').source, 'App');
   assert.equal(service['Ownership Transfer'], 10);
   assert.equal(payload.ersAmount, 2029);
-  assert.deepEqual(payload.expenses, [{ description: 'Tea', amount: 250, source: 'App' }]);
+  assert.equal(service['Itemized Bill (230/Month)'], 2);
+  assert.deepEqual(payload.devices, [{ item: 'GDL G2', qty: 2, price: 1200, source: 'App' }]);
+  assert.deepEqual(payload.handovers, [
+    { name: 'Cash Handover', amount: 250, source: 'App' },
+    { name: 'MFS Handover', amount: 700, source: 'App' }
+  ]);
+  assert.equal('expenses' in payload, false);
   const names = [...payload.products, ...payload.services].map(i => i.name).join(' ');
   assert.ok(!/Ownership Transfer FOC|SIM Verification|Refund/.test(names));
   assert.equal(payload.tab, '30');
@@ -80,7 +89,7 @@ test('payload: deterministic submitId + hash (retry-safe), version from day stat
   assert.ok(validatePayload(tampered).some(e => /hash/i.test(e)));
 });
 
-test('payload: unmapped-to-Sheet item and Pair SIM overflow hard-block; expense overflow combines', () => {
+test('payload: unmapped-to-Sheet item and Pair SIM overflow hard-block; handovers aggregate, Expense ignored', () => {
   const match = fixtureMatch();
   match.rows.push(row('MNP Check', 4, 0));
   const { sheetUnmapped } = buildSubmitPayload({ dateStr: '30/12/2026', match, transactions: [], version: 1 });
@@ -90,14 +99,16 @@ test('payload: unmapped-to-Sheet item and Pair SIM overflow hard-block; expense 
   assert.ok(buildSubmitPayload({ dateStr: '30/12/2026', match: pairBad, transactions: [], version: 1 })
     .errors.some(e => /Pair SIM/.test(e)));
 
-  const many = Array.from({ length: 9 }, (_, i) => ({
-    type: 'adjustment', name: 'Expense / Donation', amount: (i + 1) * 10,
-    notes: `Item ${i}`, dateStr: '30/12/2026'
-  }));
-  const expenses = collectExpenses(many, '30/12/2026');
-  assert.equal(expenses.length, 7);
-  assert.equal(expenses.reduce((s, e) => s + e.amount, 0), 450);
-  assert.ok(expenses.some(e => e.description === 'Other expenses'));
+  const many = [
+    { type: 'adjustment', name: 'Cash Handover', amount: 100, cashAmt: -100, dateStr: '30/12/2026' },
+    { type: 'adjustment', name: 'Closing', amount: 50, cashAmt: -50, dateStr: '30/12/2026' },
+    { type: 'adjustment', name: 'MFS Handover', amount: 70, mfsAmt: -70, dateStr: '30/12/2026' },
+    { type: 'adjustment', name: 'Expense / Donation', amount: 999, cashAmt: -999, dateStr: '30/12/2026' }
+  ];
+  assert.deepEqual(collectHandovers(many, '30/12/2026'), [
+    { name: 'Cash Handover', amount: 150, source: 'App' },
+    { name: 'MFS Handover', amount: 70, source: 'App' }
+  ]);
 });
 
 test('checklist hard-blocks unresolved / unbalanced / unmapped / missing endpoint; roles', () => {
@@ -137,12 +148,13 @@ test('verifyProof: exact match passes, any drift fails visibly', () => {
   });
   const proof = {
     ok: true, submitId: payload.submitId, quantitiesHash: payload.quantitiesHash,
+    ersAmount: payload.ersAmount,
     cells: [
       ...payload.products.map(p => ({ section: 'products', name: p.name, value: p.qty })),
-      ...payload.services.map(s => ({ section: 'services', name: s.name, value: s.qty }))
+      ...payload.services.map(s => ({ section: 'services', name: s.name, value: s.qty })),
+      ...payload.devices.map(d => ({ section: 'devices', name: d.item, value: d.qty, price: d.price }))
     ],
-    ersAmount: payload.ersAmount,
-    expenses: payload.expenses.map(e => ({ description: e.description, amount: e.amount }))
+    handovers: payload.handovers.map(h => ({ name: h.name, amount: h.amount }))
   };
   assert.ok(verifyProof(payload, proof).ok);
   const drift = structuredClone(proof);
@@ -223,8 +235,8 @@ function scriptEnv(context, { g70 = new Date(2026, 11, 30) } = {}) {
     A3: 'No. 1 Plan', B3: 99, A4: 'Prime', A5: 'Normal Kit', B5: 50,
     A25: 'Deactivation', B25: 100, A26: 'My SIM', A27: 'Death TOF',
     A28: 'MNP', A29: 'Ownership', A30: 'Recycle SIM Re-issue',
-    A31: 'FOC Normal', A32: 'FOC eSIM', A33: 'FOC Govt.', A34: 'Itemized Bill',
-    C24: 1111, A57: 'Old expense', D57: 777, G70: g70,
+    A31: 'FOC Normal', A32: 'FOC eSIM', A33: 'FOC Govt.', A34: 'Itemized Bill (230/Month)',
+    C24: 1111, A57: 'Old handover', D57: 777, G70: g70,
     C3: 'FORMULA', E70: 'FORMULA'
   });
   const log = mockSheet({
@@ -263,8 +275,14 @@ test('Apps Script: writes only editable input cells, backup once, read-back hash
   assert.equal(day.grid.get('B26'), 11); // My SIM
   assert.equal(day.grid.get('B29'), 10); // Ownership (alias)
   assert.equal(day.grid.get('C24'), 2029); // ERS amount
-  assert.equal(day.grid.get('A57'), 'Tea');
+  assert.equal(day.grid.get('B34'), 2); // Itemized Bill (230/Month)
+  assert.equal(day.grid.get('A39'), 'GDL G2');
+  assert.equal(day.grid.get('B39'), 2);
+  assert.equal(day.grid.get('C39'), 1200);
+  assert.equal(day.grid.get('A57'), 'Cash Handover');
   assert.equal(day.grid.get('D57'), 250);
+  assert.equal(day.grid.get('A58'), 'MFS Handover');
+  assert.equal(day.grid.get('D58'), 700);
   assert.equal(day.grid.get('C3'), 'FORMULA'); // formulas untouched
   assert.equal(day.grid.get('E70'), 'FORMULA');
   for (const cell of day.writes) assert.ok(context.eodEditableCell_(cell), cell);
@@ -300,7 +318,7 @@ test('Apps Script: idempotent retry (no rewrite, no second backup), reversal res
   assert.equal(day.grid.get('B5'), 50);
   assert.equal(day.grid.get('B25'), 100);
   assert.equal(day.grid.get('C24'), 1111);
-  assert.equal(day.grid.get('A57'), 'Old expense');
+  assert.equal(day.grid.get('A57'), 'Old handover');
   assert.equal(day.grid.get('D57'), 777);
   const again = execute(reversal, env);
   assert.equal(again.ok, true);

@@ -9,13 +9,14 @@ import { AppState } from './core/state.js';
 import { ersKeyPress, ersBackspace, ersClear, ersAddPreset, saveErs, selectItem, stepQty, onQtySliderChange, onQtyInputChange, saveQuantity, openEditTx, saveTxEdit, setEditPaymentMethod, toggleEditSplitFields, updateSplitTotal, cancelTxEdit, autoCalcEditTotal, deleteTransaction, openTrash, restoreTx, permanentlyDeleteTx, emptyTrash, showAuditTrail, promptSimOnboarding, confirmSimOnboarding, cancelSimOnboarding, toggleOnboardingRow, syncOnboardingCheck } from './features/transactions.js';
 import { getPhysicalItems, getInventoryChange, passStockFirewall, switchStoreCategory } from './features/inventory.js';
 import { loadFloorMap, handleDeskSelect, executeHandleDeskSelect, ensureFreshTodaySession, renderLiveFloorTab, openMyDeskDashboard, peekAtDesk, handleMyDrawerNav, initiateCloseDesk, submitClosingReport, updateCloseDeskVariance } from './features/desk.js';
-import { canUserPerformCashActions, openManagerCashModal, saveManagerCash, openMainStockModal, saveMainStock, openReturnStockModal, saveReturnStock, openDeskTransfer, executeDeskTransfer, openTransferModal, executeTransfer, toggleMgrCashPaymentFields, validateMgrCashSplit } from './features/transfers.js';
+import { canUserPerformCashActions, openManagerCashModal, saveManagerCash, openMainStockModal, saveMainStock, openReturnStockModal, saveReturnStock, openDeskTransfer, executeDeskTransfer, openTransferModal, executeTransfer } from './features/transfers.js';
 import { filterAdminCatalog, filterAdminCatalogByCategory, resetAdminCatalogFilters, clearAdminSearch, toggleAddForm, addInventoryGroup, removeInventoryGroup, openSettings, removeRow, addNewItem, saveSettings, openNicknameManager, filterUsersList, clearUsersSearch, filterUsersByRole, resetUsersFilters, saveAdminNickname, saveUserConfig, deleteUser, kickAgent, nukeAgent, resetMyDeskLock, forceCloseAllDesks, nukeTodaysLedger, fixPastManagerDrops, openAuditModal, fetchAuditLogs, healTodaysOpeningStock, runLedgerDiagnostic, healDeskTransfers, executeAdminDrawerTransfer, deleteAgentDateData, healDuplicateSessions } from './features/admin.js';
 import { renderAppUI, filterStoreCatalog, clearStoreSearch, toggleStoreInStockFilter, resetStoreFilters } from './features/catalog.js';
 import { initUserData } from './core/app-init.js';
 import { renderPersonalReport, renderDeskDashboard, fetchTransactionsForDate, getTxListenerUnsubscribe, setTxListenerUnsubscribe, downloadReportAsPDF, toggleCenterCashActions, toggleCenterCashCategory, syncHistoricalDateBanner, returnToToday, setLedgerFilterField, clearSingleLedgerFilter, resetLedgerFilters } from './features/reports.js';
 import { openRecycleTracker, filterRecycleList, clearRecycleSearch, filterRecycleByStatus, resetRecycleFilters, openAddRecycleModal, submitRecycleApplication, openUpdateRecycleStatusModal, onRecycleStatusChangeSelect, onAddRecycleStatusChange, saveRecycleStatusUpdate, deleteRecycleSimEntry, triggerStoreRecycleSale, populateStoreRecycleSaleOptions, onSelectRecycleSaleNumberChange, confirmRecycleSimSale, setRecycleContactTimeToNow, onRecycleContactTimeClick, onRecycleContactTimeManualChange, onRecycleAgentChange, resetRecycleContactTimeToPrevious } from './features/recycle.js';
 import { initEodCard } from './features/eod/eod-ui.js';
+import { openStockInModal, saveStockIn, syncStockInBar } from './features/stock-in.js';
 import { showUpdateNotices } from './utils/update-notices.js';
 import { openCallRates, closeCallRates, filterRatesList, filterRatesByType, resetRatesFilters, clearRatesSearch, openManageRates, closeManageRates, renderManageRatesDashboard, clearManageRatesSearch, openPackageForm, closePackageForm, addRateRow, savePackageData, deletePackage, autoCalcRateTax } from './features/rates.js';
 
@@ -82,7 +83,7 @@ window.Amolnama = {
     handleDeskSelect, executeHandleDeskSelect, ensureFreshTodaySession, renderPersonalReport,
     renderDeskDashboard, applyDeskFilter, resetDeskFilter, applyPersonalFilter, resetPersonalFilter, syncHistoricalDateBanner, returnToToday,
     setLedgerSearch, clearLedgerSearch, toggleLedgerFilters, setLedgerPaymentFilter, setLedgerStatusFilter, setLedgerAgentFilter, setLedgerSortFilter, clearLedgerFacet,
-    canUserPerformCashActions, openManagerCashModal, saveManagerCash, openMainStockModal, toggleMgrCashPaymentFields, validateMgrCashSplit,
+    canUserPerformCashActions, openManagerCashModal, saveManagerCash, openMainStockModal, openStockInModal, saveStockIn,
     saveMainStock, openReturnStockModal, saveReturnStock, openDeskTransfer,
     executeDeskTransfer, openTransferModal, executeTransfer, filterAdminCatalog, filterAdminCatalogByCategory, resetAdminCatalogFilters, clearAdminSearch,
     toggleAddForm, addInventoryGroup, removeInventoryGroup, openSettings,
@@ -143,6 +144,7 @@ initAuth(
                 isInitialLoad = false; 
             }
             initEodCard();
+            syncStockInBar();
             // Sales/entry change notices: once per user/device, approved
             // staff only. Dismiss tap only — never blocks the sale flow.
             if (AppState.isApproved !== false && !document.getElementById('modal-pending-approval')) {

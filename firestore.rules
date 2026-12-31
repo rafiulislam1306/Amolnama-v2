@@ -415,7 +415,7 @@ service cloud.firestore {
     // Day state doc (Phase 3/4): open -> checking -> submitted/locked
     // -> reopened (Admin only) -> checking -> submitted (version+1).
     // Carries the final result summary: quantities (incl. MySIM),
-    // expenses, totals, accepted variances — aggregates only, never
+    // handovers, totals, accepted variances — aggregates only, never
     // raw customer numbers (Eric: raw file/result numbers not stored).
     function eodSummaryOk(d) {
       return optStr(d, 'submitId', 120)
@@ -423,6 +423,7 @@ service cloud.firestore {
         && optNum(d, 'mysimQty', 0, 100000)
         && (!('quantities' in d) || (d.quantities is list && d.quantities.size() <= 500))
         && (!('expenses' in d) || (d.expenses is list && d.expenses.size() <= 200))
+        && (!('handovers' in d) || (d.handovers is list && d.handovers.size() <= 2))
         && (!('variances' in d) || (d.variances is list && d.variances.size() <= 500))
         && (!('totals' in d) || d.totals is map)
         && (!('sheet' in d) || d.sheet is map)
@@ -488,7 +489,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Final Submit record (Phase 4): quantities/expenses/MySIM/totals
+    // Final Submit record (Phase 4): quantities/handovers/MySIM/totals
     // immutable after create; only status + Sheet proof may progress.
     // Reversal status is Admin-only (Reopen path).
     match /reconciliations/{dateKey}/submissions/{submitId} {

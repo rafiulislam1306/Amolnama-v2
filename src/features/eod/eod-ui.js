@@ -97,6 +97,19 @@ export function proofState(recon = {}) {
     };
 }
 
+export function excludedSummary(rows) {
+    const byItem = new Map();
+    for (const row of rows || []) {
+        const item = String(row.item || '').trim();
+        if (!item) continue;
+        const qty = num(row.reportQty) || num(row.appQty);
+        byItem.set(item, (byItem.get(item) || 0) + qty);
+    }
+    return [...byItem.entries()]
+        .map(([item, qty]) => ({ item, qty }))
+        .sort((a, b) => a.item.localeCompare(b.item));
+}
+
 // ---- Scoped styles (injected once, only when EOD is enabled) --------------
 const EOD_CSS = `
 .eod-card{background:var(--surface-color);border:1px solid var(--border-color);border-radius:16px;padding:16px;margin-bottom:24px;box-shadow:0 2px 8px rgba(0,0,0,.02);color:var(--text-primary)}
@@ -364,8 +377,8 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         </div>
         <div data-eod-list>${listHtml(rows, state, actionsFor, state.busy, acceptedKeys())}</div>
         ${(state.match.excluded || []).length ? `<details class="eod-fold">
-            <summary>Excluded<span class="chev">▾</span></summary>
-            <div class="eod-excluded">${(state.match.excluded || []).map(e => `${escapeHtml(e.item)} × ${fmt(e.reportQty)}`).join(' · ')}</div>
+            <summary>Excluded · ${fmt(excludedSummary(state.match.excluded).reduce((sum, e) => sum + e.qty, 0))}<span class="chev">▾</span></summary>
+            <div class="eod-excluded">${excludedSummary(state.match.excluded).map(e => `${escapeHtml(e.item)} × ${fmt(e.qty)}`).join(' · ')}</div>
         </details>` : ''}
         ${historyHtml()}
         ${canModify && !locked() ? `<div class="eod-check" aria-label="Lock checklist">
@@ -786,11 +799,11 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                 <h5>Products · Sheet tab ${escapeHtml(payload.tab)}</h5>${qtyRows(payload.products)}
                 <h5>Services</h5>${qtyRows(payload.services)}
                 <div>ERS amount<span class="src">Report</span><span class="qty">৳${fmt(payload.ersAmount)}</span></div>
-                ${payload.handsets.length ? `<h5>Handsets</h5>${payload.handsets.map(h =>
-                    `<div>${escapeHtml(h.name)}<span class="src">${escapeHtml(h.source)}</span><span class="qty">${fmt(h.qty)} × ৳${fmt(h.price)}</span></div>`).join('')}` : ''}
+                ${payload.devices.length ? `<h5>Devices</h5>${payload.devices.map(d =>
+                    `<div>${escapeHtml(d.item)}<span class="src">${escapeHtml(d.source)}</span><span class="qty">${fmt(d.qty)} × ৳${fmt(d.price)}</span></div>`).join('')}` : ''}
                 <div><span class="src">Zero rows clear old Sheet values</span></div>
-                <h5>Expenses</h5>${payload.expenses.length ? payload.expenses.map(e =>
-                    `<div>${escapeHtml(e.description)}<span class="src">App</span><span class="qty">৳${fmt(e.amount)}</span></div>`).join('')
+                <h5>Handovers</h5>${payload.handovers.length ? payload.handovers.map(h =>
+                    `<div>${escapeHtml(h.name)}<span class="src">App</span><span class="qty">৳${fmt(h.amount)}</span></div>`).join('')
                     : '<div><span class="src">None</span></div>'}
             </div>`;
         const { back, close, showError, confirmBtn } = sheetShell(
@@ -809,7 +822,8 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                         <div>Deactivation<span class="src">Report</span><span class="qty">${fmt(payload.deactivationQty)}</span></div>
                         <div>My SIM<span class="src">App</span><span class="qty">${fmt(payload.mysimQty)}</span></div>
                         <div>ERS amount<span class="qty">৳${fmt(payload.ersAmount)}</span></div>
-                        <div>Expenses<span class="src">App</span><span class="qty">৳${fmt(payload.totals.expenseAmount)}</span></div>
+                        <div>Devices<span class="src">App</span><span class="qty">${fmt(payload.totals.deviceQty)}</span></div>
+                        <div>Handovers<span class="src">App</span><span class="qty">৳${fmt(payload.totals.handoverAmount)}</span></div>
                         <div>Accepted variances<span class="qty">${fmt(state.variances.length)}</span></div>
                     </div>
                     <div class="sub">Day locks, Sheet is written and read back for proof. Admin can reopen to reverse.</div>`;

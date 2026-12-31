@@ -55,6 +55,8 @@ const productMapping = {
     "Local Advance Refund": "Local Advance Refund",
     "Security Deposit Refund": "Security Deposit Refund",
     "Alo CC Camera": "Alo CC Camera",
+    "Pocket Router": "Pocket Router",
+    "Modem": "Modem",
     "ZTE F30 Pro SF": "ZTE F30 Pro SF",
     "ZTE U10S Pro SF": "ZTE U10S Pro SF",
     "Nishchinto Basic": "Nishchinto Basic",
@@ -215,6 +217,8 @@ const customSortOrder = [
     "SMS Roaming",
     "Faulty /Damaged Scratch Card",
     "Alo CC Camera",
+    "Pocket Router",
+    "Modem",
     "ZTE F30 Pro SF",
     "ZTE U10S Pro SF"
 ];

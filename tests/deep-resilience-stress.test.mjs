@@ -257,7 +257,7 @@ test('Deep Resilience & Adversarial Stress Suite', async (t) => {
         // 5a. Infinity / NaN / negative amount rejected
         for (const badAmt of ['Infinity', '-Infinity', 'NaN', '0', '-500', 'abc']) {
             ensureEl('mgr-cash-amount').value = badAmt;
-            ensureEl('mgr-cash-action').value = 'drop_manager';
+            ensureEl('mgr-cash-action').value = 'cash_handover';
             await transfers.saveManagerCash();
             assert.equal(ensureEl('app-alert-title').innerText, 'Invalid Input', `Amount "${badAmt}" must be rejected`);
         }
@@ -268,15 +268,14 @@ test('Deep Resilience & Adversarial Stress Suite', async (t) => {
         await transfers.saveManagerCash();
         assert.equal(ensureEl('app-alert-title').innerText, 'Invalid Selection');
 
-        // 5c. Negative split bypass (cash=1500, mfs=-500 sums to 1000!) MUST be rejected
+        // 5c. Device Sale payment is Cash or MFS only; Split is rejected.
         ensureEl('mgr-cash-amount').value = '1000';
-        ensureEl('mgr-cash-action').value = 'handset_cash';
+        ensureEl('mgr-cash-action').value = 'device_sale';
         ensureEl('mgr-cash-payment').value = 'Split';
-        ensureEl('mgr-cash-split-cash').value = '1500';
-        ensureEl('mgr-cash-split-mfs').value = '-500';
-        ensureEl('mgr-cash-handset-model').value = 'Galaxy A15';
+        ensureEl('mgr-cash-device-qty').value = '1';
+        ensureEl('mgr-cash-handset-model').value = 'GDL G2';
         await transfers.saveManagerCash();
-        assert.equal(ensureEl('app-alert-title').innerText, 'Invalid Split', 'Negative split component must be rejected');
+        assert.equal(ensureEl('app-alert-title').innerText, 'Invalid Selection', 'Split device payment must be rejected');
 
         // 5d. Malformed targetVal & selectedIndex = -1 in executeDeskTransfer must not throw or deadlock isSaving
         const targetSelect = ensureEl('desk-transfer-target', 'select');

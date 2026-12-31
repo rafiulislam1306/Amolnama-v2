@@ -7,7 +7,7 @@ Asol Sheet-e test na kore setup koro na.
 ## Ki ki hobe
 
 - App Final Submit korle Sheet-er sei diner tab-e (jemon "30") shudhu
-  quantity / ERS amount / expense boshe. Formula, Master Database,
+  quantity / ERS amount / device / handover boshe. Formula, Master Database,
   Live Stock — kichui chhowa hoy na, segulo nijei calculate kore.
 - Prothom write-er age puro workbook-er ekta backup copy Drive-e toiri hoy.
 - Prottek submit / reversal "EOD Log" tab-e lekha thake. Reopen korle
@@ -69,7 +69,7 @@ likhte parbe na. Secret vul hole script kichui lekhe na.
 1. App-e Center tab → Day Close → ekta purono din select koro.
 2. Sei diner AgentWise report upload koro, difference thik koro.
 3. **Final Submit** → preview dekho (quantity, Deactivation report
-   theke, My SIM + expense app theke, ERS amount) → Continue →
+   theke, My SIM + device + handover app theke, ERS amount) → Continue →
    abar **Final Submit**.
 4. "Submitted ✓ Sheet verified" ashle copy Sheet khule dekho:
    - Sei diner tab-e quantity bosheche kina.
@@ -105,3 +105,13 @@ likhte parbe na. Secret vul hole script kichui lekhe na.
   Setup chalio na, ar ekbar-er beshi chalio na.
 - Final Submit-er age diner sob difference thik ba accept korte hobe;
   na hole app submit korte dibe na.
+
+
+## Stock In / Device / Handover
+
+- Stock In (Admin / Manager / Owner): app theke item/model, quantity,
+  lifting price, invoice pathale `Stock In` tab-e ekta row jog hobe.
+  Same entry abar save korle duplicate hobe na.
+- Device Sale: model select + quantity + selling price + Cash/MFS.
+- Cash Handover / MFS Handover alada. Expense option nai.
+- Itemized Bill app-e eki naam; Sheet-e `Itemized Bill (230/Month)`.
