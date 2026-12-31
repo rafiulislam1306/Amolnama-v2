@@ -41,13 +41,13 @@ export function validateNickname(rawValue, { uid = '', users = [], currentNickna
     const raw = String(rawValue ?? '');
     const nickname = raw.trim().replace(/\s+/g, ' ').slice(0, 60);
     if (raw.length > 0 && nickname.length === 0) {
-        return { ok: false, nickname: '', reason: 'Nickname sudhu space hote parbe na. Name likhun, ba puropuri khali rakhun.' };
+        return { ok: false, nickname: '', reason: 'Nickname cannot be only spaces. Enter a name or leave it empty.' };
     }
     if (nickname && nickname.toLowerCase() !== String(currentNickname || '').trim().toLowerCase()) {
         const clash = (Array.isArray(users) ? users : []).find(u => u && u.id !== uid
-            && String(u.nickname || '').trim().toLowerCase() === nickname.toLowerCase());
+            && [u.nickname, u.displayName].some(v => normalizeIdentity(v) === normalizeIdentity(nickname)));
         if (clash) {
-            return { ok: false, nickname, reason: `"${nickname}" nickname onno ekjon staff-er ache. Floor/transfer-e confusion hobe — alada nickname din.` };
+            return { ok: false, nickname, reason: `"${nickname}" is already used by another staff member. Choose a unique nickname.` };
         }
     }
     return { ok: true, nickname, reason: '' };
@@ -98,15 +98,15 @@ export function validateUserDelete({ actorUid, actorRole, targetUid, target = nu
     const fail = (reason) => ({ ok: false, reason });
     if (actorRole !== 'admin') return fail('Only Center Admins can delete users.');
     if (!targetUid) return fail('User not found.');
-    if (actorUid && actorUid === targetUid) return fail('Nijeke delete kora jabe na. Onno Center Admin-ke bolun.');
+    if (actorUid && actorUid === targetUid) return fail('You cannot delete yourself. Ask another Center Admin.');
     const list = Array.isArray(users) ? users : [];
     const targetUser = target || list.find(u => u && u.id === targetUid) || null;
-    if (!targetUser) return fail('User not found. List refresh kore abar try korun.');
+    if (!targetUser) return fail('User not found. Refresh the list and try again.');
     if ((targetUser.role || 'user') === 'admin' && userStatus(targetUser) === 'approved') {
         const otherAdmins = list.filter(u => u && u.id !== targetUid
             && (u.role || 'user') === 'admin' && userStatus(u) === 'approved').length;
         if (otherAdmins === 0) {
-            return fail('Eta last Center Admin. Age onno kauke Center Admin banan, tarpor delete korun.');
+            return fail('This is the last Center Admin. Promote someone else first.');
         }
     }
     return { ok: true, reason: '' };
@@ -135,7 +135,7 @@ export function userActivityLine(user, todayStr = '') {
             ? 'Personal Drawer'
             : String(user.assignedDeskId).replace(/_/g, ' ').toUpperCase();
         const when = user.assignedDate
-            ? (todayStr && user.assignedDate === todayStr ? 'ajke' : user.assignedDate)
+            ? (todayStr && user.assignedDate === todayStr ? 'today' : user.assignedDate)
             : '';
         return `Desk: ${desk}${when ? ` · ${when}` : ''}`;
     }
@@ -146,4 +146,46 @@ export function userActivityLine(user, todayStr = '') {
         return `Profile updated: ${dd}/${mm}/${updated.getFullYear()}`;
     }
     return '';
+}
+
+/** Normalized identity key: case/space/punctuation-insensitive. */
+export function normalizeIdentity(value) {
+    return String(value || '').trim().toLowerCase().replace(/[^a-z0-9\u0980-\u09FF]+/g, ' ').trim();
+}
+
+/**
+ * Duplicate account detection (e.g. two "Sumon"): same normalized
+ * nickname/displayName, email, or linked phone across different UIDs.
+ * Detection only — never auto-merge/delete; admin decides which account
+ * to keep, then disables/deletes or renames the other.
+ */
+export function findDuplicateGroups(users) {
+    const list = (Array.isArray(users) ? users : []).filter(u => u && u.id);
+    const groups = [];
+    const seen = new Set();
+    const keysOf = (u) => [
+        ['name', normalizeIdentity(u.nickname || u.displayName)],
+        ['email', String(u.email || '').trim().toLowerCase()],
+        ['phone', String(u.linkedPhone || '').replace(/\D/g, '')]
+    ].filter(([, v]) => v && v.length >= 3);
+    for (const [kind] of [['name'], ['email'], ['phone']]) {
+        const byKey = new Map();
+        list.forEach(u => keysOf(u).filter(([k]) => k === kind)
+            .forEach(([, v]) => byKey.set(v, [...(byKey.get(v) || []), u])));
+        byKey.forEach((members, key) => {
+            if (members.length < 2) return;
+            const sig = members.map(m => m.id).sort().join('|');
+            if (seen.has(sig)) return;
+            seen.add(sig);
+            groups.push({ kind, key, users: members,
+                label: userDisplayTitle(members[0], key) });
+        });
+    }
+    return groups;
+}
+
+export function duplicateUids(users) {
+    const set = new Set();
+    findDuplicateGroups(users).forEach(g => g.users.forEach(u => set.add(u.id)));
+    return set;
 }

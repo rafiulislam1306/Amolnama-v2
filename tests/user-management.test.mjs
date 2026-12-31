@@ -9,7 +9,7 @@ import fs from 'node:fs';
 
 const {
     validateUserDelete, validateNickname, sortUsersForManagement,
-    countUsersByFilter, userStatus, userActivityLine, roleLabel
+    countUsersByFilter, userStatus, userActivityLine, roleLabel, findDuplicateGroups, duplicateUids, normalizeIdentity
 } = await import('../src/utils/user-management.js');
 
 const staff = [
@@ -33,7 +33,7 @@ test('Suite: user delete guards', async (t) => {
     await t.test('cannot delete self', () => {
         const v = validateUserDelete({ actorUid: 'admin1', actorRole: 'admin', targetUid: 'admin1', users: staff });
         assert.equal(v.ok, false);
-        assert.match(v.reason, /Nijeke/);
+        assert.match(v.reason, /cannot delete yourself/i);
     });
 
     await t.test('cannot delete last approved Center Admin', () => {
@@ -84,7 +84,7 @@ test('Suite: nickname validation', async (t) => {
     await t.test('duplicate nickname of another staff is rejected (drawer confusion)', () => {
         const v = validateNickname('rahim', { uid: 'pending1', users: staff, currentNickname: '' });
         assert.equal(v.ok, false);
-        assert.match(v.reason, /onno ekjon/);
+        assert.match(v.reason, /already used/);
         // Keeping your own nickname is fine.
         assert.equal(validateNickname('Rahim', { uid: 'agent1', users: staff, currentNickname: 'Rahim' }).ok, true);
     });
@@ -128,7 +128,7 @@ test('Suite: honest activity line', async (t) => {
     await t.test('assigned desk today', () => {
         assert.equal(
             userActivityLine({ assignedDeskId: 'personal_agent1', assignedDate: '19/12/2026' }, '19/12/2026'),
-            'Desk: Personal Drawer · ajke');
+            'Desk: Personal Drawer · today');
         assert.equal(
             userActivityLine({ assignedDeskId: 'desk_2', assignedDate: '18/12/2026' }, '19/12/2026'),
             'Desk: DESK 2 · 18/12/2026');
@@ -150,15 +150,15 @@ test('Suite: user management render contract', async (t) => {
     await t.test('delete button, confirm warnings and audit log exist', () => {
         assert.match(admin, /user-delete-btn/);
         assert.match(admin, /export async function deleteUser/);
-        assert.match(admin, /Approval Pending-e asbe/);
-        assert.match(admin, /open desk\/drawer session ache/);
+        assert.match(admin, /Pending Approval/);
+        assert.match(admin, /Close Desk First/);
         assert.match(admin, /writeAuditLog\('user_deleted'/);
         assert.match(admin, /deleteDoc\(doc\(db, 'users', targetUid\)\)/);
     });
 
     await t.test('card shows role/status badges and nickname-missing hint', () => {
         assert.match(admin, /user-role-badge/);
-        assert.match(admin, /Nickname set nai/);
+        assert.match(admin, /No nickname/);
         assert.match(admin, /sortUsersForManagement\(cachedUsersForManagement\.filter/);
         assert.match(html, /data-role-filter="pending"/);
     });
@@ -168,4 +168,19 @@ test('Suite: user management render contract', async (t) => {
         assert.match(css, /\.user-save-btn \{\n    min-height: 44px;/);
         assert.match(admin, /id="nick_\$\{safeUidAttr\}"[^>]*font-size: 16px; min-height: 44px;/);
     });
+});
+
+test('duplicate Sumon detection + unique nickname vs displayName', () => {
+    const dup = [
+        { id: 's1', role: 'user', approved: true, nickname: 'Sumon' },
+        { id: 's2', role: 'user', approved: true, displayName: ' sumon ' },
+        { id: 'a1', role: 'user', approved: true, nickname: 'Asha' }
+    ];
+    const groups = findDuplicateGroups(dup);
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].label, 'Sumon');
+    assert.deepEqual([...duplicateUids(dup)].sort(), ['s1', 's2']);
+    assert.equal(normalizeIdentity(' Sumon  Vai '), 'sumon vai');
+    assert.equal(validateNickname('SUMON', { uid: 'a1', users: dup }).ok, false);
+    assert.equal(validateNickname('Sumon 2', { uid: 's2', users: dup }).ok, true);
 });

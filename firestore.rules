@@ -67,7 +67,7 @@ service cloud.firestore {
       allow update: if signedIn() && (
         isAdmin()
         || (uid() == userId
-            && changedOnly(['email', 'displayName', 'nickname', 'assignedDeskId',
+            && changedOnly(['email', 'displayName', 'assignedDeskId',
                             'assignedDate', 'linkedPhone', 'photoURL',
                             'lastModifiedByUid', 'updatedAt'])
             && optStr(request.resource.data, 'email', 254)

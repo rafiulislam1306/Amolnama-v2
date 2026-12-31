@@ -11,7 +11,7 @@ import { ReadCache, invalidateUserCaches, invalidateDeskCaches } from '../utils/
 import { writeGuardedTransactions, isStockGuardError } from './stock-guard-write.js';
 import { selectTodaysOpenSessions, resolveDrawerDisplay, isPersonalDrawerId, isAgentLessSession, isEmptySession } from '../utils/desk-session.js';
 import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
-import { roleLabel, userStatus, userDisplayTitle, validateNickname, sortUsersForManagement, matchesUserRoleFilter, countUsersByFilter, validateUserDelete, userActivityLine } from '../utils/user-management.js';
+import { roleLabel, userStatus, userDisplayTitle, validateNickname, sortUsersForManagement, matchesUserRoleFilter, countUsersByFilter, validateUserDelete, userActivityLine, findDuplicateGroups, duplicateUids } from '../utils/user-management.js';
 
 let isSaving = false;
 let cachedUsersForManagement = [];
@@ -808,7 +808,11 @@ export function renderUsersList(usersOverride = null) {
     const effectiveAdminRole = AppState.realUser ? AppState.realUserRole : AppState.currentUserRole;
     const activeUid = AppState.currentUser?.uid || '';
 
-    let html = '';
+    const dupGroups = findDuplicateGroups(cachedUsersForManagement);
+    const dupSet = duplicateUids(cachedUsersForManagement);
+    let html = dupGroups.length ? `<div class="user-duplicate-banner" role="alert" style="background:var(--warning-bg);border:1px solid var(--warning-border);border-radius:14px;padding:12px 14px;margin-bottom:12px;">
+        <strong>⚠ Duplicate accounts: ${dupGroups.map(g => escapeHtml(g.label)).join(', ')}</strong>
+        <div style="font-size:0.82rem;margin-top:4px;">Same person twice splits sales and cash handover. Keep the account they use, rename it uniquely, then Disable or Delete the other. History is never merged or deleted automatically.</div></div>` : '';
     filteredUsers.forEach(u => {
         const uid = u.id;
         const safeUidAttr = escapeHtml(uid);
@@ -862,18 +866,18 @@ export function renderUsersList(usersOverride = null) {
                 <div class="user-card-head">
                     <img src="${escapeHtml(avatarUrl)}" alt="" class="user-card-avatar">
                     <div class="user-card-identity">
-                        <div class="user-card-title">${escapeHtml(cardTitle)}${isSelfCard ? ' <span class="user-self-tag">(Apni)</span>' : ''}</div>
+                        <div class="user-card-title">${escapeHtml(cardTitle)}${isSelfCard ? ' <span class="user-self-tag">(You)</span>' : ''}</div>
                         <div class="user-card-sub">${escapeHtml(userIdentifier)}${telHref ? ` · <a href="tel:${escapeHtml(telHref)}">${escapeHtml(u.linkedPhone)}</a>` : ''} · UID ${escapeHtml(uid.substring(0, 6))}</div>
                         ${activityLine ? `<div class="user-card-activity">${escapeHtml(activityLine)}</div>` : ''}
                     </div>
                     <span class="user-dirty-badge">Unsaved</span>
                 </div>
-                <div class="user-card-badges">${roleBadgeHTML}${approvalBadgeHTML}${currentNick ? '' : '<span class="user-status-badge is-nonick">Nickname set nai</span>'}</div>
+                <div class="user-card-badges">${roleBadgeHTML}${approvalBadgeHTML}${currentNick ? '' : '<span class="user-status-badge is-nonick">No nickname</span>'}</div>
                 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end;">
                     <div style="min-width: 0;">
                         <label class="admin-label" for="nick_${safeUidAttr}" style="font-size: 0.74rem; margin-bottom: 4px;">Nickname (Floor/Transfer name)</label>
-                        <input type="text" id="nick_${safeUidAttr}" class="settings-input" maxlength="60" autocomplete="off" style="padding: 8px 10px; width: 100%; box-sizing: border-box; font-size: 16px; min-height: 44px;" placeholder="Nickname likhun..." value="${escapeHtml(currentNick)}">
-                        ${currentNick ? '' : '<div class="user-nick-hint">Nickname set nai — Floor-e drawer name generic dekhabe.</div>'}
+                        <input type="text" id="nick_${safeUidAttr}" class="settings-input" maxlength="60" autocomplete="off" style="padding: 8px 10px; width: 100%; box-sizing: border-box; font-size: 16px; min-height: 44px;" placeholder="Enter nickname" value="${escapeHtml(currentNick)}">
+                        ${currentNick ? '' : '<div class="user-nick-hint">No nickname — Floor drawer name will be generic.</div>'}
                     </div>
                     <div style="min-width: 0;">
                         <label class="admin-label" for="role_${safeUidAttr}" style="font-size: 0.74rem; margin-bottom: 4px;">Role</label>
@@ -1135,8 +1139,8 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
     } catch(e) {
         console.error('Save user failed:', e?.code || e);
         showAppAlert("Error", e?.code === 'permission-denied'
-            ? 'Permission denied. Apni Center Admin kina check korun, tarpor abar try korun.'
-            : 'User save hoy ni. Connection check kore abar try korun — change hariye jay ni, card-ei ache.');
+            ? 'Permission denied. Check you are a Center Admin, then try again.'
+            : 'Could not save. Check the connection and try again — your changes are still on the card.');
     } finally {
         busyUserActions.delete(uid);
         setButtonLoading(btnEl, false);
@@ -1212,7 +1216,7 @@ export async function deleteUser(uid, btnEl = null) {
         actorUid: actor.uid, actorRole: getRealRole(AppState),
         targetUid, target, users: cachedUsersForManagement
     });
-    if (!verdict.ok) { showAppAlert('Delete Kora Jabe Na', verdict.reason); return false; }
+    if (!verdict.ok) { showAppAlert('Cannot Delete', verdict.reason); return false; }
 
     const identifier = target.email ? formatUserIdentifier(target.email) : 'No contact linked';
     const title = userDisplayTitle(target, identifier);
@@ -1223,12 +1227,13 @@ export async function deleteUser(uid, btnEl = null) {
         const open = snap.docs.map(d => d.data()).filter(d => d.dateStr === todayStr
             && (d.openedByUid === targetUid || d.deskId === `personal_${targetUid}`));
         if (open.length > 0) {
-            openSessionNote = `\n\n⚠️ Ajke tar open desk/drawer session ache. Delete korleo session ar ajker sale history theke jabe, kintu se app-e dhukte parbe na. Desk close kore delete korai bhalo.`;
+            openSessionNote = `\n\n⚠️ This user has an open desk today. Close the desk first, then delete.`;
         }
     } catch (_) { /* warning only; delete guard already passed */ }
 
-    showAppAlert('User Delete Korben?',
-        `${title} (${roleLabel(target.role || 'user')}, ${userStatus(target)}) delete hoye jabe.\n\nSale/transaction history muche jabe na. Kintu se abar login korle notun kore Approval Pending-e asbe — tokhon approve na korle app use korte parbe na.${openSessionNote}`,
+    if (openSessionNote) { showAppAlert('Close Desk First', `${title} has an open desk today. Close or kick the desk, then delete.`); return false; }
+    showAppAlert('Delete User?',
+        `${title} (${roleLabel(target.role || 'user')}, ${userStatus(target)}) will be deleted.\n\nSales history stays. If they sign in again, they return as Pending Approval.${openSessionNote}`,
         true, async () => {
             if (busyUserActions.has(targetUid)) return;
             busyUserActions.add(targetUid);
@@ -1245,15 +1250,15 @@ export async function deleteUser(uid, btnEl = null) {
                     hadOpenSessionToday: Boolean(openSessionNote)
                 });
                 cachedUsersForManagement = cachedUsersForManagement.filter(u => u.id !== targetUid);
-                showFlashMessage(`${title} delete hoye geche.`);
+                showFlashMessage(`${title} deleted.`);
                 renderUsersList();
                 renderUserManagementAdmin();
                 return true;
             } catch (e) {
                 console.error('Delete user failed:', e?.code || e);
-                showAppAlert('Delete Hoy Ni', e?.code === 'permission-denied'
-                    ? 'Permission denied. Rules deploy na howa porjonto kichu user delete block hote pare — user-ke Disabled kore rakhun, rules deploy hole delete hobe.'
-                    : 'Connection check kore abar try korun.');
+                showAppAlert('Delete Failed', e?.code === 'permission-denied'
+                    ? 'Permission denied. Disable the user instead, or publish the latest rules.'
+                    : 'Check the connection and try again.');
                 return false;
             } finally {
                 busyUserActions.delete(targetUid);
