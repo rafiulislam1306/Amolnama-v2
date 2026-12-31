@@ -549,8 +549,9 @@ service cloud.firestore {
     }
 
     // EOD cash handover (Eric 2026-12-31): agent declares actual
-    // Cash+MFS (own doc only, cannot approve self); Manager/Owner/
-    // Admin approve/correct + final count. No auto amount.
+    // Cash+MFS (own doc only); Manager/Owner/Admin approve/correct
+    // + final count, including their own declaration (Eric decision:
+    // self-approve allowed, Rafi is Admin+agent). No auto amount.
     match /cash_handovers/{dateKey} {
       allow read: if isManagerOrHigher() && eodDateKeyOk(dateKey);
       allow create, update: if isManagerOrHigher() && eodDateKeyOk(dateKey) && !dayLockedKey(dateKey)

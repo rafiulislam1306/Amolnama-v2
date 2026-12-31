@@ -14,6 +14,7 @@ import {
     refreshCustomDropdowns, setButtonLoading, showAppAlert, showFlashMessage
 } from '../utils/ui-helpers.js';
 import { endpointConfig, hashString } from '../utils/sheet-endpoint.js';
+import { offlineBlock } from '../utils/online-guard.js';
 
 export const STOCK_IN_ROLES = ['admin', 'manager', 'center_manager', 'owner'];
 export function canStockIn(role) {
@@ -240,6 +241,9 @@ export function openStockInModal() {
 let saving = false;
 export async function saveStockIn() {
     if (saving) return;
+    // Eric decision 2026-12-31: offline stock is blocked, never queued.
+    const offlineMsg = offlineBlock('Stock In');
+    if (offlineMsg) { showAppAlert('Connection Required', offlineMsg); return; }
     if (!canStockIn(AppState.currentUserRole)) {
         showAppAlert('Access Denied', 'Only Admin, Manager or Owner can add Stock In.');
         return;

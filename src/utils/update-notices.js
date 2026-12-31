@@ -30,6 +30,14 @@ export const UPDATE_NOTICES = [
         ]
     },
     {
+        id: '2026-12-31-offline-cash-stock',
+        date: '2026-12-31',
+        lines: [
+            'Cash actions, stock transfer and Stock In need internet.',
+            'Offline they will not save. Connect and try again.'
+        ]
+    },
+    {
         id: '2026-12-31-cash-handover',
         date: '2026-12-31',
         lines: [

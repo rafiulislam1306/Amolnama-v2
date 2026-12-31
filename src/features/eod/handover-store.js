@@ -11,6 +11,7 @@ import { dateKeyOf } from './lock.js';
 import {
     canApproveHandover, validateApprove, validateDeclare, validateFinalCount, round2
 } from './handover.js';
+import { offlineBlock } from '../../utils/online-guard.js';
 
 const clean = (v) => String(v ?? '').trim().replace(/\s+/g, ' ');
 export const agentRef = (dateStr, uid) =>
@@ -26,6 +27,12 @@ function actor() {
         name: AppState.userNickname || AppState.userDisplayName || 'Unknown',
         role: String(AppState.currentUserRole || '').toLowerCase()
     };
+}
+// Eric decision 2026-12-31: offline cash is blocked, never queued.
+// Self-approve is allowed for Admin/Manager/Owner (Rafi is Admin+agent).
+function requireOnline() {
+    const msg = offlineBlock('Cash Handover');
+    if (msg) throw new Error(msg);
 }
 const stamp = (a, act, before, after, reason = '') => ({
     act, by: a.name, byUid: a.uid, role: a.role,
@@ -56,6 +63,7 @@ export async function loadHandovers(dateStr) {
 
 export async function declareHandover(dateStr, { uid, name, expectedCash, expectedMfs }, input) {
     const a = actor();
+    requireOnline();
     const check = validateDeclare(input);
     if (!check.ok) throw new Error(check.errors[0]);
     const targetUid = clean(uid) || a.uid;
@@ -90,6 +98,7 @@ export async function declareHandover(dateStr, { uid, name, expectedCash, expect
 
 export async function approveHandover(dateStr, uid, input = {}) {
     const a = actor();
+    requireOnline();
     if (!canApproveHandover(a.role)) {
         throw new Error('Only Admin, Manager or Owner can approve.');
     }
@@ -127,6 +136,7 @@ export async function approveHandover(dateStr, uid, input = {}) {
 
 export async function saveFinalCount(dateStr, summary, input) {
     const a = actor();
+    requireOnline();
     if (!canApproveHandover(a.role)) {
         throw new Error('Only Admin, Manager or Owner can enter the final count.');
     }

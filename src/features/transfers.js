@@ -12,6 +12,15 @@ import { ensureFreshTodaySession } from './desk.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 import { ReadCache, CACHE_TTL, invalidateDeskCaches } from '../utils/read-cache.js';
 import { writeGuardedTransactions, isStockGuardError } from './stock-guard-write.js';
+import { offlineBlock } from '../utils/online-guard.js';
+
+// Eric decision 2026-12-31: offline cash/stock is blocked, never queued.
+function blockIfOffline(action) {
+    const msg = offlineBlock(action);
+    if (!msg) return false;
+    showAppAlert("Connection Required", msg);
+    return true;
+}
 
 let isSaving = false;
 
@@ -165,6 +174,7 @@ export function openManagerCashModal() {
 }
 
 export async function saveManagerCash() {
+    if (blockIfOffline('Cash actions')) return;
     if (AppState.currentUserRole === 'manager' && !AppState.canPerformCashActions) {
         showAppAlert("Access Denied", "You do not have cash action permissions. Contact a Center Admin.");
         return;
@@ -355,6 +365,7 @@ export function openMainStockModal() {
 }
 
 export async function saveMainStock() {
+    if (blockIfOffline('Main stock entry')) return;
     if (isViewingHistoricalDate()) {
         showAppAlert("Action Blocked", "You cannot add main stock while viewing a past date. Please return to 'Today'.");
         return;
@@ -431,6 +442,7 @@ export function openReturnStockModal() {
 }
 
 export async function saveReturnStock() {
+    if (blockIfOffline('Stock return')) return;
     if (isViewingHistoricalDate()) {
         showAppAlert("Action Blocked", "You cannot return stock while viewing a past date. Please return to 'Today'.");
         return;
@@ -668,10 +680,7 @@ export async function executeDeskTransfer() {
         showAppAlert("Action Blocked", "You cannot transfer stock while viewing a past date. Please return to 'Today'.");
         return;
     }
-    if (!navigator.onLine) {
-        showAppAlert("Connection Required", "Desk-to-desk transfers require an active internet connection so the receiving desk gets the stock immediately. Please connect and try again.");
-        return;
-    }
+    if (blockIfOffline('Desk-to-desk transfer')) return;
     if (!AppState.currentUser || !AppState.currentSessionId) {
         showAppAlert("Error", "Desk not open.");
         return;
@@ -799,6 +808,7 @@ export function openTransferModal(targetDesk, targetSession, targetName) {
 }
 
 export function executeTransfer() {
+    if (blockIfOffline('Force transfer')) return;
     if (isViewingHistoricalDate()) {
         showAppAlert("Action Blocked", "You cannot force-transfer stock while viewing a past date. Please return to 'Today'.");
         return;
