@@ -105,7 +105,8 @@ function eodEnv(context, overrides = {}) {
   });
   const stockIn = mockSheet({
     A1: 'Date', B1: 'Invoice No', C1: 'Item', D1: 'Qty',
-    E1: 'Unit Lifting', F1: 'Total', G1: 'Supplier', H1: 'Commission', I1: 'StockInId',
+    // TEST sheet layout: G Commission (Master G2 sums G), H Supplier.
+    E1: 'Unit Lifting', F1: 'Total', G1: 'Commission', H1: 'Supplier', I1: 'StockInId',
     A2: new Date(2026, 11, 1), C2: 'No. 1 Plan', D2: 100, E2: 400
   });
   const log = mockSheet({
@@ -265,9 +266,17 @@ test('Stock In: append, ERS commission 2.75%, idempotent, role gate, reversal bl
   assert.equal(result.rows[1].commission, 0);
   const ersRow = result.rows[0].row;
   assert.equal(s.stockIn.grid.get(`C${ersRow}`), 'ERS');
-  assert.equal(s.stockIn.formulaGrid.get(`H${ersRow}`), `=ROUND(D${ersRow}*E${ersRow}*0.0275,2)`);
-  assert.equal(s.stockIn.formulaGrid.get(`F${ersRow}`), `=ROUND(D${ersRow}*E${ersRow},2)`);
+  // Commission in G (Master G2 sums G), supplier in H, trace in I;
+  // formulas ride in the append row itself.
+  assert.equal(s.stockIn.grid.get(`G${ersRow}`), `=ROUND(D${ersRow}*E${ersRow}*0.0275,2)`);
+  assert.equal(s.stockIn.grid.get(`F${ersRow}`), `=ROUND(D${ersRow}*E${ersRow},2)`);
+  assert.equal(s.stockIn.grid.get(`H${ersRow}`), '');
   assert.equal(s.stockIn.grid.get(`I${ersRow}`), payload.stockInId);
+  assert.equal(result.rows[0].commissionCell, `G${ersRow}`);
+  assert.equal(result.row, ersRow);
+  const simRow = result.rows[1].row;
+  assert.equal(s.stockIn.grid.get(`G${simRow}`), ''); // non-ERS: no commission
+  assert.equal(s.stockIn.grid.get(`H${simRow}`), 'GP'); // supplier
 
   const retry = s.execute(payload, s.env);
   assert.equal(retry.ok, true);
@@ -290,6 +299,225 @@ test('Stock In: append, ERS commission 2.75%, idempotent, role gate, reversal bl
     role: 'owner', by: 'Rafi', secret: SECRET
   }, s.env);
   assert.equal(again.duplicate, true);
+});
+
+
+// ---- App dialect (perfect-system @93d14a4) exact payloads --------------------
+// App submit v1: devices [{item,qty,price,source}], handovers
+// [{name,amount,source}], no handsets/expenses, app quantities hash
+// (p, s, ers, d|item|qty|price, h|Name|amount). Proof must come
+// back in the same dialect or app verifyProof rejects it.
+function appSubmitPayload(context, extra = {}) {
+  const payload = {
+    v: 1, mode: 'submit', date: '30/12/2026', dateKey: '2026-12-30', tab: '30',
+    version: 1,
+    products: [
+      { name: 'No. 1 Plan', qty: 3, source: 'Report' },
+      { name: 'Prime', qty: 0, source: 'Report' }
+    ],
+    services: [
+      { name: 'Deactivation', qty: 10, source: 'Report' },
+      { name: 'Itemized Bill (230/Month)', qty: 5, source: 'Report' }
+    ],
+    ersAmount: 2029,
+    devices: [
+      { item: 'GDL G2', qty: 2, price: 1500, source: 'App' },
+      // Catalog model with no Items registry row: free-form device.
+      { item: 'Walton X', qty: 1, price: 5000, source: 'App' }
+    ],
+    handovers: [
+      { name: 'Cash Handover', amount: 50000, source: 'App' },
+      { name: 'MFS Handover', amount: 12000, source: 'App' }
+    ],
+    mysimQty: 0, deactivationQty: 10,
+    totals: { productQty: 3, serviceQty: 15, deviceQty: 3, handoverAmount: 62000, ersAmount: 2029 },
+    by: 'Rafi', secret: SECRET, ...extra
+  };
+  const lines = [
+    '2026-12-30|30', 'p|No. 1 Plan|3', 'p|Prime|0',
+    's|Deactivation|10', 's|Itemized Bill (230/Month)|5', 'ers||2029',
+    'd|GDL G2|2|1500', 'd|Walton X|1|5000',
+    'h|Cash Handover|50000', 'h|MFS Handover|12000'
+  ];
+  payload.quantitiesHash = context.eodHash_(lines.join('\n'));
+  payload.submitId = `submit_2026-12-30_1_${payload.quantitiesHash.slice(0, 8)}`;
+  return payload;
+}
+
+test('App submit v1 exact: item/price devices, name handovers, app hash, proof shape, expenses preserved', () => {
+  const context = loadGs('apps-script/EodSubmit.gs');
+  const s = eodEnv(context);
+  const payload = appSubmitPayload(context);
+  const result = s.execute(payload, s.env);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.quantitiesHash, payload.quantitiesHash);
+  assert.equal(JSON.stringify(result.handovers), JSON.stringify([
+    { name: 'Cash Handover', amount: 50000 },
+    { name: 'MFS Handover', amount: 12000 }
+  ]));
+  assert.equal(s.day.grid.get('B3'), 3);
+  assert.equal(s.day.grid.get('B34'), 5);
+  assert.equal(s.day.grid.get('B39'), 2); // GDL G2 qty
+  assert.equal(s.day.grid.get('C39'), 1500);
+  assert.equal(s.day.grid.get('A40'), 'Walton X'); // unregistered model row
+  assert.equal(s.day.grid.get('B40'), 1);
+  assert.equal(s.day.grid.get('C40'), 5000);
+  const deviceCells = result.cells.filter(c => c.section === 'devices');
+  assert.equal(JSON.stringify(deviceCells.map(c => [c.name, c.value, c.price])),
+    JSON.stringify([['GDL G2', 2, 1500], ['Walton X', 1, 5000]]));
+  // Handovers: Closing row updated in place, MFS at 65. Expenses
+  // field omitted -> existing Tea expense row untouched.
+  assert.equal(s.day.grid.get('A57'), 'Cash Handover');
+  assert.equal(s.day.grid.get('D57'), 50000);
+  assert.equal(s.day.grid.get('A65'), 'MFS Handover');
+  assert.equal(s.day.grid.get('D65'), 12000);
+  assert.equal(s.day.grid.get('A58'), 'Tea');
+  assert.equal(s.day.grid.get('D58'), 100);
+  // Idempotent retry + reversal restores prior cells.
+  const writes = s.day.writes.length;
+  const retry = s.execute(payload, s.env);
+  assert.equal(retry.duplicate, true);
+  assert.equal(JSON.stringify(retry.handovers), JSON.stringify(result.handovers));
+  assert.equal(s.day.writes.length, writes);
+  const reversal = s.execute({
+    v: 1, mode: 'reversal', submitId: payload.submitId,
+    date: '30/12/2026', dateKey: '2026-12-30', tab: '30',
+    reason: 'Wrong day', expectWritten: true, by: 'Rafi', secret: SECRET
+  }, s.env);
+  assert.equal(reversal.ok, true, reversal.error);
+  assert.equal(s.day.grid.get('A57'), 'Closing');
+  assert.equal(s.day.grid.get('D57'), 44521);
+  assert.equal(s.day.grid.get('D65'), '');
+  assert.equal(s.day.grid.get('A58'), 'Tea');
+});
+
+test('App submit: empty handovers array proof is []; bad handover name/duplicate rejected, zero writes', () => {
+  const context = loadGs('apps-script/EodSubmit.gs');
+  let s = eodEnv(context);
+  const payload = appSubmitPayload(context, { handovers: [], devices: [] });
+  const lines = [
+    '2026-12-30|30', 'p|No. 1 Plan|3', 'p|Prime|0',
+    's|Deactivation|10', 's|Itemized Bill (230/Month)|5', 'ers||2029'
+  ];
+  payload.quantitiesHash = context.eodHash_(lines.join('\n'));
+  payload.submitId = `submit_2026-12-30_1_${payload.quantitiesHash.slice(0, 8)}`;
+  const result = s.execute(payload, s.env);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(JSON.stringify(result.handovers), '[]');
+  assert.equal(s.day.grid.get('A57'), 'Closing'); // omitted type never wiped
+  assert.equal(s.day.grid.get('D57'), 44521);
+
+  s = eodEnv(context);
+  const bad = appSubmitPayload(context, {
+    handovers: [{ name: 'Closing', amount: 100, source: 'App' }]
+  });
+  assert.equal(s.execute(bad, s.env).ok, false);
+  assert.equal(s.day.writes.length, 0);
+
+  s = eodEnv(context);
+  const dup = appSubmitPayload(context, {
+    handovers: [
+      { name: 'Cash Handover', amount: 100, source: 'App' },
+      { name: 'Cash Handover', amount: 200, source: 'App' }
+    ]
+  });
+  assert.equal(s.execute(dup, s.env).ok, false);
+  assert.equal(s.day.writes.length, 0);
+});
+
+// App Stock In: type "stock-in", single item, actor, stockin_ id,
+// hash over dateKey|item|qty|liftingPrice|invoice|actorUid.
+function appStockPayload(context, extra = {}) {
+  const payload = {
+    v: 1, type: 'stock-in', date: '30/12/2026', dateKey: '2026-12-30',
+    item: 'ERS', qty: 1, liftingPrice: 50000, invoice: 'INV-9', total: 50000,
+    by: 'Rafi', actor: { uid: 'uid-1', name: 'Rafi', role: 'admin' },
+    secret: SECRET, ...extra
+  };
+  payload.hash = context.eodHash_(
+    [payload.dateKey, payload.item, String(payload.qty),
+     String(payload.liftingPrice), payload.invoice, payload.actor.uid].join('|'));
+  payload.stockInId = `stockin_${payload.dateKey}_${payload.hash.slice(0, 12)}`;
+  return payload;
+}
+
+test('App Stock In exact: type stock-in, G commission, A-I append, idempotent, reversal alias', () => {
+  const context = loadGs('apps-script/EodSubmit.gs');
+  const s = eodEnv(context);
+  // Blank G between two commission formulas is a non-ERS row:
+  // formula repair must not fill it. Blank F total hole is filled.
+  s.stockIn.grid.set('C3', 'ERS'); s.stockIn.grid.set('D3', 1); s.stockIn.grid.set('E3', 100);
+  s.stockIn.formulaGrid.set('F3', '=ROUND(D3*E3,2)');
+  s.stockIn.formulaGrid.set('G3', '=ROUND(D3*E3*0.0275,2)');
+  s.stockIn.grid.set('C4', 'Prime'); s.stockIn.grid.set('D4', 10); s.stockIn.grid.set('E4', 50);
+  s.stockIn.grid.set('C5', 'ERS'); s.stockIn.grid.set('D5', 1); s.stockIn.grid.set('E5', 100);
+  s.stockIn.formulaGrid.set('F5', '=ROUND(D5*E5,2)');
+  s.stockIn.formulaGrid.set('G5', '=ROUND(D5*E5*0.0275,2)');
+
+  const payload = appStockPayload(context);
+  const result = s.execute(payload, s.env);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.stockInId, payload.stockInId);
+  assert.equal(result.hash, payload.hash);
+  assert.equal(result.row, 6);
+  assert.equal(s.stockIn.grid.get('B6'), 'INV-9');
+  assert.equal(s.stockIn.grid.get('C6'), 'ERS');
+  assert.equal(s.stockIn.grid.get('D6'), 1);
+  assert.equal(s.stockIn.grid.get('E6'), 50000);
+  assert.equal(s.stockIn.grid.get('F6'), '=ROUND(D6*E6,2)');
+  assert.equal(s.stockIn.grid.get('G6'), '=ROUND(D6*E6*0.0275,2)');
+  assert.equal(s.stockIn.grid.get('H6'), '');
+  assert.equal(s.stockIn.grid.get('I6'), payload.stockInId);
+  assert.equal(result.rows[0].commission, 1375);
+  assert.equal(result.rows[0].commissionCell, 'G6');
+  assert.equal(s.stockIn.formulaGrid.get('G4'), undefined); // not hole-filled
+  assert.equal(s.stockIn.formulaGrid.get('F4'), '=ROUND(D4*E4,2)');
+
+  const retry = s.execute(payload, s.env);
+  assert.equal(retry.duplicate, true);
+  assert.equal(retry.row, 6);
+  assert.equal(s.stockIn.getAllValues().filter(r => r[8] === payload.stockInId).length, 1);
+
+  // Unregistered name-only model writes as-is, no commission.
+  const device = appStockPayload(context, {
+    item: 'Walton X', qty: 3, liftingPrice: 1000, invoice: 'INV-10', total: 3000
+  });
+  const deviceResult = s.execute(device, s.env);
+  assert.equal(deviceResult.ok, true, deviceResult.error);
+  assert.equal(s.stockIn.grid.get(`C${deviceResult.row}`), 'Walton X');
+  assert.equal(s.stockIn.grid.get(`G${deviceResult.row}`), '');
+
+  // Bad role / tampered hash rejected, nothing appended.
+  const agent = appStockPayload(context, {
+    invoice: 'INV-11', actor: { uid: 'uid-2', name: 'Agent', role: 'user' }
+  });
+  assert.equal(s.execute(agent, s.env).ok, false);
+  const tampered = { ...payload, qty: 2, total: 100000 };
+  assert.equal(s.execute(tampered, s.env).ok, false);
+
+  // Reversal via app alias spelling + actor role.
+  const reversal = s.execute({
+    v: 1, type: 'stock-in-reversal', stockInId: payload.stockInId,
+    date: '30/12/2026', actor: { uid: 'uid-1', name: 'Rafi', role: 'owner' },
+    reason: 'Wrong invoice', secret: SECRET
+  }, s.env);
+  assert.equal(reversal.ok, true, reversal.error);
+  assert.equal(reversal.blanked, 1);
+  assert.equal(s.stockIn.grid.get('C6'), '');
+  assert.equal(s.stockIn.grid.get('G6'), '');
+  assert.equal(s.stockIn.grid.get('I6'), '');
+});
+
+
+test('Script v2 submit with expenses omitted: expense rows preserved, proof hash still matches', () => {
+  const context = loadGs('apps-script/EodSubmit.gs');
+  const s = eodEnv(context);
+  const payload = submitPayload(context, { expenses: undefined });
+  const result = s.execute(payload, s.env);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.quantitiesHash, payload.quantitiesHash);
+  assert.equal(s.day.grid.get('A58'), 'Tea'); // preserved, reported not hashed
+  assert.equal(s.day.grid.get('D58'), 100);
 });
 
 // ---- MonthlyTemplateAndCalc ---------------------------------------------------------

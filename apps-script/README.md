@@ -15,15 +15,22 @@ and you approve.
 - Before any write, formulas on all sheets are checked. Daily tabs
   1–31 are checked against the Template tab. Blank or wrong formulas
   are restored and logged in `EOD Log`.
-- Items resolve through the `Items` registry tab by code.
+- Items resolve through the `Items` registry tab by code or name.
   App `Itemized Bill` writes to sheet row `Itemized Bill (230/Month)`.
-  An item with no registry row blocks the submit. Nothing is written.
+  A product/service (or any item sent with a code) with no registry
+  row blocks the submit. Nothing is written. Device models and
+  Stock In items sent by name only (the app sends catalog names,
+  not codes) write under their own name if they have no registry row.
 - Devices (handset / router / modem / Alo) write model + qty +
   agent selling price to rows 39–53.
 - `Cash Handover` and `MFS Handover` are never wiped by expenses.
-  Handover is not an expense and is not in profit.
+  Handover is not an expense and is not in profit. A handover type
+  the payload does not send keeps its Sheet row unchanged.
 - Stock In from the app (Admin / Manager / Owner only) appends rows
-  to `Stock In`. ERS lifting commission is auto: 2.75% in column H.
+  to `Stock In` columns A–I: Date, Invoice No, Item, Qty,
+  Unit Lifting, Total, Commission, Supplier, StockInId.
+  ERS lifting commission is auto: 2.75% formula in column G
+  (Master `G2` sums column G). Non-ERS rows leave G blank.
 - Backup copy before the first write, `EOD Log` record, read-back
   check, and Reopen reversal work as before.
 
@@ -99,8 +106,10 @@ Do these in order. Stop if any step fails.
    to the old values.
 5. **Stock In test:** From the app (Admin/Manager/Owner), send one
    small Stock In with one ERS row. Check `Stock In`: new row at the
-   bottom, Total formula in F, ERS commission in H = 2.75% of the
-   lifting amount. Send the same Stock In again: no duplicate row.
+   bottom, Total formula in F, ERS commission formula in G = 2.75%
+   of the lifting amount, Supplier in H, StockInId in I, and Master
+   `G2` includes the commission. Send the same Stock In again:
+   no duplicate row.
 6. **Monthly test:** In the TEST sheet, menu `Monthly Setup` →
    `Create Next Month`. Enter month `1`, year `2027`.
    Check the report: opening matched count, formula mismatches `0`,
@@ -129,20 +138,112 @@ Final Submit on a fresh day, in date order, and check the day tab,
 - Wrong numbers: Reopen the day in the app. The backup copy in
   Drive is the last resort.
 
-## Notes for the app payload (v2)
+## Payload contract (exact — app and script dialects both accepted)
 
-- Submit: `v: 2`, items may carry `code`. `devices: [{code, model,
-  qty, sellingPrice}]`. `handovers: {cash, mfs}` (amounts, either
-  may be omitted = leave Sheet row unchanged; never send handover
-  as an expense).
-- Quantities hash: v1 lines unchanged. New lines, only when present:
-  `d|model|qty|price`, `ho|cash|amount`, `ho|mfs|amount`,
-  placed after handset lines and before expense lines.
-- Stock In: `mode: "stockIn"`, `stockInId: "stock_YYYY-MM-DD_N_xxxxxxxx"`,
-  `role: "admin" | "manager" | "owner" | "center_manager"`,
-  `items: [{code, name, qty, unitPrice, invoice, supplier}]`,
-  optional `hash` over `stock|dateKey` + `si|code-or-name|qty|unitPrice|invoice` lines.
-- Stock In reversal: `mode: "stockInReversal"` with the same
-  `stockInId` and role. It blanks only rows still carrying that ID.
+The app (perfect-system) and script v2 shapes are both accepted;
+the read-back proof is returned in the caller's dialect. Every
+request also carries `secret`. Dates are `date: "DD/MM/YYYY"` +
+`dateKey: "YYYY-MM-DD"` and must agree.
+
+### Final Submit — app dialect (what the app sends)
+
+```json
+{ "v": 1, "mode": "submit", "submitId": "submit_YYYY-MM-DD_N_xxxxxxxx",
+  "date": "30/12/2026", "dateKey": "2026-12-30", "tab": "30",
+  "version": 1, "quantitiesHash": "<16 hex>", "by": "Rafi",
+  "products": [{ "name": "No. 1 Plan", "qty": 3, "source": "Report" }],
+  "services": [{ "name": "Itemized Bill (230/Month)", "qty": 5, "source": "Report" }],
+  "ersAmount": 2029,
+  "devices": [{ "item": "GDL G2", "qty": 2, "price": 1200, "source": "App" }],
+  "handovers": [{ "name": "Cash Handover", "amount": 250, "source": "App" },
+                { "name": "MFS Handover", "amount": 700, "source": "App" }],
+  "mysimQty": 0, "deactivationQty": 10, "totals": { } }
+```
+
+- No `handsets`, no `expenses` field: existing expense rows
+  (A57:D63) are **not touched**. Handover types not sent keep
+  their Sheet row. Handover names are exact, amounts > 0, no
+  duplicate type. `source`, `mysimQty`, `deactivationQty`,
+  `totals` are accepted and ignored by the script.
+- App quantities hash lines, in order: `YYYY-MM-DD|tab`,
+  `p|name|qty` per product, `s|name|qty` per service,
+  `ers||amount`, `d|item|qty|price` per device,
+  `h|Cash Handover|amount` / `h|MFS Handover|amount` per handover
+  in payload order.
+- Proof: `{ok, duplicate, submitId, tab, cells, ersAmount,
+  expenses, handovers: [{name, amount}], quantitiesHash, backup,
+  repairs}` — `quantitiesHash` recomputed from the Sheet in the
+  app scheme, `handovers` in app shape (`[]` stays `[]`), device
+  cells carry `name` = item and `price`. This is exactly what the
+  app's `verifyProof` checks.
+
+### Final Submit — script v2 / legacy dialect
+
+- `v: 2` (or 1), items may carry `code`.
+  `devices: [{code, model, qty, sellingPrice}]` (aliases `item` /
+  `price` also read), legacy `handsets: [{name, qty, price}]`,
+  `expenses: [{description, amount}]` (array replaces the
+  non-handover rows 57–63; omitted = rows untouched),
+  `handovers: {cash, mfs}` or `[{type: "cash"|"mfs", amount}]`
+  (either may be omitted = leave Sheet row unchanged; explicit
+  `0` zeroes it; never send handover as an expense).
+- Script quantities hash lines: `YYYY-MM-DD|tab`, `p|…`, `s|…`,
+  `ers||…`, `h|name|qty|price` per handset, `d|model|qty|price`
+  per device, `ho|cash|amount`, `ho|mfs|amount`,
+  `e|description|amount` per expense (absent sections omitted,
+  so legacy hashes stay valid).
+- Proof `handovers` is `{cash, mfs}` (only sent types), or `null`
+  when no handovers were sent.
+- Reversal (both dialects): `{v: 1|2, mode: "reversal", submitId,
+  date, dateKey, tab, reason, expectWritten, by}` restores the
+  recorded prior cells; idempotent.
+
+### Stock In — app dialect (what the app sends)
+
+```json
+{ "v": 1, "type": "stock-in",
+  "stockInId": "stockin_YYYY-MM-DD_xxxxxxxxxxxx", "hash": "<16 hex>",
+  "date": "30/12/2026", "dateKey": "2026-12-30",
+  "item": "ERS", "qty": 1, "liftingPrice": 50000,
+  "invoice": "INV-1", "total": 50000, "by": "Rafi",
+  "actor": { "uid": "…", "name": "Rafi", "role": "admin" } }
+```
+
+- `hash` = hash of `dateKey|item|qty|liftingPrice|invoice|actorUid`;
+  `stockInId` suffix is the first 12 hash chars. Role
+  (`actor.role`) must be admin/manager/center_manager/owner;
+  invoice required; date must be in the workbook's month.
+- Proof: `{ok, duplicate, stockInId, hash, row, rows, backup,
+  repairs}` — `stockInId` + `hash` echo exactly what the app's
+  `postStockIn` checks.
+
+### Stock In — script v2 dialect
+
+- `{v: 1|2, mode: "stockIn", stockInId: "stock_YYYY-MM-DD_N_xxxxxxxx",
+  role: "admin"|"manager"|"owner"|"center_manager", by,
+  items: [{code, name, qty, unitPrice, invoice, supplier}],
+  hash?}` — `liftingPrice`/`price` read as `unitPrice` aliases;
+  optional `hash` over `stock|dateKey` +
+  `si|code-or-name|qty|unitPrice|invoice` lines.
+  `mode`/`type` spellings `stockIn` / `stock-in` are interchangeable.
+- Reversal: `mode: "stockInReversal"` (alias
+  `type: "stock-in-reversal"`), same `stockInId` (either id
+  format), role as `role` or `actor.role`. It blanks A–I only on
+  rows still carrying that id in column I (legacy app rows with
+  no marker must still match their recorded invoice + item).
+  Idempotent; unknown id is a safe no-op.
+
+### Stock In sheet columns (both dialects)
+
+`A Date · B Invoice No · C Item (sheet name) · D Qty ·
+E Unit Lifting · F Total =ROUND(D*E,2) ·
+G Commission =ROUND(D*E*0.0275,2) for ERS only, else blank ·
+H Supplier · I StockInId`
+
+The app's own append was A–F only; G/H/I are added by this script
+so ERS commission lands in the column Master `G2` sums, and every
+row stays traceable. Formula repair never hole-fills column G
+(blank G between ERS rows is a non-ERS row).
+
 - Every month workbook needs this setup again: both script files,
   secret, deploy, URL in app Settings. Finish the old month first.

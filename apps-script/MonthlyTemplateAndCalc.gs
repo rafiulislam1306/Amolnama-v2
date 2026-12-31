@@ -437,6 +437,9 @@ function mtGasCopy_(file, ss) {
       }
       var rows = opening.filter(function (row) { return mtNum_(row.qty) !== 0; })
         .map(function (row) {
+          // A-I: Date, Invoice, Item, Qty, Unit Lifting, Total,
+          // Commission (G, blank: opening earns no ERS commission),
+          // Supplier (H), StockInId (I).
           return [
             new Date(year, month - 1, 1), 'Opening', row.item,
             mtNum_(row.qty), mtNum_(row.price),

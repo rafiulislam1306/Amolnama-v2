@@ -23,10 +23,19 @@
  * - Cash Handover / MFS Handover: written to labelled rows
  *   (A64/D64 Cash, A65/D65 MFS, or the existing labelled row).
  *   Handover rows are NEVER wiped by an expense write.
- * - Stock In endpoint (mode "stockIn", Admin/Manager/Owner only):
- *   appends Stock In rows, ERS lifting commission 2.75% auto in
- *   column H, idempotent by stockInId, read-back proof, reversal
- *   (mode "stockInReversal") blanks the appended rows.
+ * - Stock In endpoint (Admin/Manager/Owner only): appends Stock In
+ *   rows A-I (Date, Invoice, Item, Qty, Unit Lifting, Total,
+ *   Commission, Supplier, StockInId); ERS lifting commission 2.75%
+ *   auto in column G (Master G2 sums column G), idempotent by
+ *   stockInId, read-back proof, reversal blanks the appended rows.
+ * - App payload accepted exactly, aliases included (see README):
+ *   submit v1 devices [{item,qty,price}] + handovers
+ *   [{name,amount}] with the app quantities hash, and Stock In
+ *   type "stock-in" single item {item,qty,liftingPrice,invoice,
+ *   actor} with stockin_ id + app hash. Script v2 shapes
+ *   (devices [{code,model,qty,sellingPrice}], handovers {cash,mfs},
+ *   mode "stockIn" items [...]) keep working. The read-back proof
+ *   is returned in the caller's dialect (hash + handover shape).
  * - Kept from v1: secret check, validation before any write,
  *   quantities-hash check, workbook backup before first write,
  *   pre-submit cell record + append-only "EOD Log", idempotent
@@ -78,15 +87,56 @@ function eodHash_(text) {
   return hex(h1) + hex(h2);
 }
 
-// Normalize handovers from {cash, mfs} or [{type, amount}] to
-// {cash: number|null, mfs: number|null}; null = not provided (never wipe).
+// Handover entry type from either alias: {type:'cash'|'mfs'} (script)
+// or {name:'Cash Handover'|'MFS Handover'} (app). '' if neither.
+function eodHandoverEntryType_(h) {
+  var type = eodClean_(h && h.type).toLowerCase();
+  if (type === 'cash' || type === 'mfs') return type;
+  var name = eodClean_(h && h.name);
+  if (name === 'Cash Handover') return 'cash';
+  if (name === 'MFS Handover') return 'mfs';
+  return '';
+}
+// Ordered [{type, name, amount}] from either alias. Array order is
+// preserved (the app hash covers handovers in payload order);
+// object form is Cash then MFS.
+function eodHandoverList_(handovers) {
+  var list = [];
+  if (!handovers) return list;
+  if (Array.isArray(handovers)) {
+    handovers.forEach(function (h) {
+      var type = eodHandoverEntryType_(h);
+      if (type) {
+        list.push({
+          type: type,
+          name: type === 'cash' ? 'Cash Handover' : 'MFS Handover',
+          amount: eodRound2_(h.amount)
+        });
+      }
+    });
+    return list;
+  }
+  ['cash', 'mfs'].forEach(function (type) {
+    if (handovers[type] !== undefined && handovers[type] !== null) {
+      list.push({
+        type: type,
+        name: type === 'cash' ? 'Cash Handover' : 'MFS Handover',
+        amount: eodRound2_(handovers[type])
+      });
+    }
+  });
+  return list;
+}
+// Normalize handovers from {cash, mfs}, [{type, amount}] or the app
+// [{name, amount}] to {cash: number|null, mfs: number|null};
+// null = not provided (never wipe).
 function eodNormalizeHandovers_(handovers) {
   var out = { cash: null, mfs: null };
   if (!handovers) return out;
   if (Array.isArray(handovers)) {
     handovers.forEach(function (h) {
-      var type = eodClean_(h && h.type).toLowerCase();
-      if (type === 'cash' || type === 'mfs') out[type] = eodRound2_(h.amount);
+      var type = eodHandoverEntryType_(h);
+      if (type) out[type] = eodRound2_(h.amount);
     });
     return out;
   }
@@ -99,14 +149,24 @@ function eodNormalizeHandovers_(handovers) {
   return out;
 }
 function eodDeviceModel_(d) {
-  return eodClean_((d && (d.model || d.name)) || '');
+  // Script v2 {model}, app {item}, legacy handset {name}.
+  return eodClean_((d && (d.model || d.item || d.name)) || '');
 }
 function eodDevicePrice_(d) {
   if (!d) return 0;
   return eodRound2_(d.sellingPrice !== undefined ? d.sellingPrice : d.price);
 }
 
-function eodCanonicalLines_(data) {
+// Two quantities-hash schemes, both accepted; the proof hash is
+// computed in the scheme the caller used:
+//  'v2'  (script + legacy): p, s, ers, handset h, device d,
+//        ho|cash / ho|mfs, expense e lines (absent sections omitted).
+//  'app' (app submit v1): p, s, ers, device d|item|qty|price,
+//        h|Cash Handover|amount / h|MFS Handover|amount in payload
+//        order. App payloads carry no handsets/expenses, so 'app'
+//        is only a candidate when both are absent (nothing the
+//        hash does not cover may be written under it).
+function eodCanonicalLines_(data, scheme) {
   var lines = [data.dateKey + '|' + data.tab];
   (data.products || []).forEach(function (p) {
     lines.push('p|' + p.name + '|' + eodFmtNum_(p.qty));
@@ -115,6 +175,16 @@ function eodCanonicalLines_(data) {
     lines.push('s|' + s.name + '|' + eodFmtNum_(s.qty));
   });
   lines.push('ers||' + eodFmtNum_(data.ersAmount));
+  if (scheme === 'app') {
+    (data.devices || []).forEach(function (d) {
+      lines.push('d|' + eodDeviceModel_(d) + '|' + eodFmtNum_(d.qty)
+        + '|' + eodFmtNum_(eodDevicePrice_(d)));
+    });
+    eodHandoverList_(data.handovers).forEach(function (h) {
+      lines.push('h|' + h.name + '|' + eodFmtNum_(h.amount));
+    });
+    return lines.join('\n');
+  }
   (data.handsets || []).forEach(function (h) {
     lines.push('h|' + h.name + '|' + eodFmtNum_(h.qty) + '|' + eodFmtNum_(h.price));
   });
@@ -131,8 +201,25 @@ function eodCanonicalLines_(data) {
   });
   return lines.join('\n');
 }
-function eodQuantitiesHash_(data) {
-  return eodHash_(eodCanonicalLines_(data));
+function eodQuantitiesHash_(data, scheme) {
+  return eodHash_(eodCanonicalLines_(data, scheme));
+}
+// Which scheme the payload's quantitiesHash was computed with, or ''.
+function eodSubmitHashScheme_(p) {
+  if (!p || !p.quantitiesHash) return '';
+  var appCandidate = !(p.handsets || []).length
+    && !(p.expenses || []).length;
+  // App-shaped handovers can only carry the app hash; prefer it so
+  // the proof comes back in the app dialect.
+  var appShaped = Array.isArray(p.handovers)
+    && p.handovers.some(function (h) { return h && h.name; });
+  if (appCandidate && appShaped
+      && p.quantitiesHash === eodQuantitiesHash_(p, 'app')) return 'app';
+  if (p.quantitiesHash === eodQuantitiesHash_(p, 'v2')) return 'v2';
+  if (appCandidate && p.quantitiesHash === eodQuantitiesHash_(p, 'app')) {
+    return 'app';
+  }
+  return '';
 }
 
 // Item-name lookup key: punctuation/case-insensitive, known aliases folded.
@@ -282,7 +369,12 @@ function eodValidateSubmit_(p) {
   if ((p.handsets || []).length + (p.devices || []).length > 15) {
     errors.push('Too many device rows.');
   }
+  if (p.expenses !== undefined && p.expenses !== null
+      && !Array.isArray(p.expenses)) errors.push('Invalid expenses.');
   if ((p.expenses || []).length > 7) errors.push('Too many expense rows.');
+  if (Array.isArray(p.handovers) && p.handovers.length > 2) {
+    errors.push('Too many handover rows.');
+  }
   function checkItems(list, isDevice) {
     (list || []).forEach(function (item) {
       var name = isDevice ? eodDeviceModel_(item) : eodClean_(item && item.name);
@@ -304,8 +396,11 @@ function eodValidateSubmit_(p) {
     }
   });
   (p.devices || []).forEach(function (d) {
+    // sellingPrice (script) or price (app) must be present; the app
+    // may send 0 for a report-only device row, so 0 is accepted.
+    var hasPrice = d && (d.sellingPrice !== undefined || d.price !== undefined);
     var price = eodDevicePrice_(d);
-    if (!(price >= 0) || price > 10000000 || (d.qty > 0 && price <= 0)) {
+    if (!hasPrice || !(price >= 0) || price > 10000000) {
       errors.push('Selling price required for ' + eodDeviceModel_(d) + '.');
     }
   });
@@ -316,6 +411,26 @@ function eodValidateSubmit_(p) {
       errors.push('Handover is not an expense. Send it as handovers.');
     }
   });
+  if (Array.isArray(p.handovers)) {
+    var seenHandover = {};
+    p.handovers.forEach(function (h) {
+      var type = eodHandoverEntryType_(h);
+      // App form is exact: name Cash/MFS Handover, amount > 0.
+      // Script form: type cash/mfs, amount >= 0 (explicit zero).
+      var appForm = h && h.name !== undefined;
+      if (!type || (appForm && eodClean_(h.name) !== 'Cash Handover'
+          && eodClean_(h.name) !== 'MFS Handover')) {
+        errors.push('Invalid handover row.');
+        return;
+      }
+      if (seenHandover[type]) errors.push('Duplicate ' + type + ' handover.');
+      seenHandover[type] = true;
+      if (!(eodNum_(h.amount) >= 0) || eodNum_(h.amount) > 10000000
+          || (appForm && !(eodNum_(h.amount) > 0))) {
+        errors.push('Invalid ' + type + ' handover amount.');
+      }
+    });
+  }
   var handovers = eodNormalizeHandovers_(p.handovers);
   ['cash', 'mfs'].forEach(function (type) {
     if (handovers[type] !== null
@@ -326,7 +441,7 @@ function eodValidateSubmit_(p) {
   if (!(eodNum_(p.ersAmount) >= 0) || eodNum_(p.ersAmount) > 10000000) {
     errors.push('Invalid ERS amount.');
   }
-  if (p.quantitiesHash !== eodQuantitiesHash_(p)) errors.push('Quantities hash mismatch.');
+  if (!eodSubmitHashScheme_(p)) errors.push('Quantities hash mismatch.');
   return errors;
 }
 
@@ -342,10 +457,43 @@ function eodValidateReversal_(p) {
 }
 
 var EOD_STOCK_ROLES = { admin: 1, manager: 1, owner: 1, center_manager: 1 };
+// Stock In aliases: script {mode:'stockIn', role, items:[{code,name,
+// qty,unitPrice,invoice,supplier}], stock_... id, optional hash} and
+// app {type:'stock-in', actor:{uid,name,role}, item, qty,
+// liftingPrice, invoice, total, stockin_... id, app hash}. Either
+// mode/type spelling is accepted in either field.
+function eodStockMode_(p) {
+  var mode = eodClean_(p && (p.mode || p.type));
+  if (mode === 'stockIn' || mode === 'stock-in') return 'stockIn';
+  if (mode === 'stockInReversal' || mode === 'stock-in-reversal') {
+    return 'stockInReversal';
+  }
+  return '';
+}
+function eodStockItems_(p) {
+  if (p && Array.isArray(p.items)) return p.items;
+  if (p && p.item !== undefined) {
+    return [{
+      name: p.item, qty: p.qty, liftingPrice: p.liftingPrice,
+      invoice: p.invoice, supplier: p.supplier
+    }];
+  }
+  return [];
+}
+function eodStockRole_(p) {
+  return eodClean_((p && p.role) || (p && p.actor && p.actor.role))
+    .toLowerCase();
+}
+function eodStockBy_(p) {
+  return eodClean_((p && p.by) || (p && p.actor && p.actor.name));
+}
+function eodStockItemName_(item) {
+  return eodClean_(item && (item.name || item.item || item.model));
+}
 function eodStockCanonical_(p) {
   var lines = ['stock|' + p.dateKey];
-  (p.items || []).forEach(function (item) {
-    lines.push('si|' + (eodClean_(item.code) || eodClean_(item.name)) + '|'
+  eodStockItems_(p).forEach(function (item) {
+    lines.push('si|' + (eodClean_(item.code) || eodStockItemName_(item)) + '|'
       + eodFmtNum_(item.qty) + '|' + eodFmtNum_(eodStockUnitPrice_(item)) + '|'
       + eodClean_(item.invoice));
   });
@@ -356,31 +504,74 @@ function eodStockUnitPrice_(item) {
   return eodRound2_(item.unitPrice !== undefined ? item.unitPrice
     : (item.liftingPrice !== undefined ? item.liftingPrice : item.price));
 }
+// App Stock In hash: dateKey|item|qty|liftingPrice|invoice|actorUid.
+function eodAppStockHash_(p) {
+  return eodHash_([
+    p.dateKey, eodClean_(p.item), String(eodNum_(p.qty)),
+    eodFmtNum_(p.liftingPrice), eodClean_(p.invoice),
+    eodClean_(p.actor && p.actor.uid)
+  ].join('|'));
+}
+function eodStockHash_(p) {
+  // The hash stored in EOD Log / returned in the proof: the caller's
+  // hash when sent (validated), else the script canonical hash.
+  return eodClean_(p && p.hash) || eodHash_(eodStockCanonical_(p));
+}
 function eodValidateStockIn_(p) {
   var errors = [];
-  if (!p || (p.v !== 1 && p.v !== 2) || p.mode !== 'stockIn') errors.push('Invalid payload.');
+  if (!p || (p.v !== 1 && p.v !== 2) || eodStockMode_(p) !== 'stockIn') {
+    errors.push('Invalid payload.');
+  }
   eodCheckDate_(p || {}, errors);
-  if (!/^stock_\d{4}-\d{2}-\d{2}_\d+_[0-9a-f]{8}$/.test(p.stockInId || '')
-      || String(p.stockInId).indexOf('stock_' + p.dateKey + '_') !== 0) {
+  var appId = /^stockin_\d{4}-\d{2}-\d{2}_[0-9a-f]{12}$/.test(p.stockInId || '');
+  var scriptId = /^stock_\d{4}-\d{2}-\d{2}_\d+_[0-9a-f]{8}$/.test(p.stockInId || '');
+  if ((!appId && !scriptId)
+      || String(p.stockInId).indexOf((appId ? 'stockin_' : 'stock_')
+        + p.dateKey + '_') !== 0) {
     errors.push('Invalid stockInId.');
   }
-  if (!EOD_STOCK_ROLES[eodClean_(p.role).toLowerCase()]) {
+  if (!EOD_STOCK_ROLES[eodStockRole_(p)]) {
     errors.push('Stock In is Admin, Manager or Owner only.');
   }
-  if (!Array.isArray(p.items) || !p.items.length || p.items.length > 50) {
+  var items = eodStockItems_(p);
+  if (!items.length || items.length > 50) {
     errors.push('Stock In needs 1 to 50 item rows.');
   }
-  (p.items || []).forEach(function (item) {
-    var name = eodClean_(item && item.name);
-    if (!name && !eodClean_(item && item.code)) errors.push('Invalid stock item.');
-    if (!(eodNum_(item.qty) > 0) || eodNum_(item.qty) > 1000000) {
+  items.forEach(function (item) {
+    var name = eodStockItemName_(item);
+    if ((!name && !eodClean_(item && item.code))
+        || name.length > 80 || /^[=]/.test(name)) {
+      errors.push('Invalid stock item.');
+    }
+    if (!(eodNum_(item.qty) > 0) || eodNum_(item.qty) > 1000000
+        || (appId && !Number.isInteger(item.qty))) {
       errors.push('Invalid stock quantity for ' + (name || 'item') + '.');
     }
     if (!(eodStockUnitPrice_(item) > 0) || eodStockUnitPrice_(item) > 10000000) {
       errors.push('Lifting price required for ' + (name || 'item') + '.');
     }
+    if (appId && !eodClean_(item.invoice)) {
+      errors.push('Invoice number is required.');
+    }
   });
-  if (p.hash !== undefined && p.hash !== eodHash_(eodStockCanonical_(p))) {
+  if (appId) {
+    // App dialect: single item, actor uid, exact hash + id + total.
+    if (items.length !== 1 || p.item === undefined) {
+      errors.push('Invalid Stock In payload.');
+    }
+    if (!eodClean_(p.actor && p.actor.uid)) errors.push('Actor is required.');
+    var appHash = eodAppStockHash_(p);
+    if (p.hash !== appHash) errors.push('Stock In hash mismatch.');
+    if (p.stockInId !== 'stockin_' + p.dateKey + '_' + appHash.slice(0, 12)) {
+      errors.push('Invalid Stock In ID.');
+    }
+    if (p.total !== undefined
+        && eodRound2_(p.total) !== eodRound2_(eodNum_(p.qty)
+          * eodNum_(p.liftingPrice))) {
+      errors.push('Stock In total mismatch.');
+    }
+  } else if (p.hash !== undefined
+      && p.hash !== eodHash_(eodStockCanonical_(p))) {
     errors.push('Stock In hash mismatch.');
   }
   return errors;
@@ -424,6 +615,17 @@ function eodResolvePayload_(payload, registry) {
       var hit = eodResolveItem_(registry, item);
       var label = eodDeviceModel_(item) || eodClean_(item && item.name);
       if (!hit) {
+        // Device models are free-form rows (A39:C53): a name-only
+        // device with no registry row writes under its own model
+        // name (the app sends catalog models, not codes). A device
+        // WITH a code, and every product/service, must resolve in
+        // the registry or the submit blocks with nothing written.
+        if (section === 'devices' && !eodClean_(item && item.code)) {
+          resolved[section].push({
+            item: item, sheetName: label, code: '', freeform: true
+          });
+          return;
+        }
         if (item.qty > 0) {
           errors.push('Item not in Items registry: ' + label
             + '. Add it to Items first. Nothing was written.');
@@ -559,12 +761,16 @@ function eodPlanWrites_(payload, sheet, resolved) {
   for (var er = 57; er <= 63; er++) {
     if (!preservedRows[er]) expenseRows.push(er);
   }
-  var expenses = payload.expenses || [];
-  if (expenses.length > expenseRows.length) {
+  // Expenses omitted (app payload: handovers only, no expenses
+  // field) = expense rows are not touched. An expenses array,
+  // including an empty one, replaces the non-handover rows.
+  var expenses = (payload.expenses === undefined || payload.expenses === null)
+    ? null : payload.expenses;
+  if (expenses && expenses.length > expenseRows.length) {
     errors.push('Not enough expense rows in Sheet tab ' + payload.tab
       + ' (handover rows are never wiped). Nothing was written.');
   }
-  expenseRows.forEach(function (rowNum, i) {
+  (expenses ? expenseRows : []).forEach(function (rowNum, i) {
     var expense = expenses[i];
     writes.push({
       cell: 'A' + rowNum,
@@ -583,7 +789,10 @@ function eodPlanWrites_(payload, sheet, resolved) {
   return { writes: writes, cells: cells, errors: errors };
 }
 
-// Read the daily tab back and shape the proof the app verifies.
+// Read the daily tab back and shape the proof the caller verifies.
+// Proof handovers keep the caller's shape: app [{name, amount}]
+// (empty array stays []), script {cash, mfs}, omitted stays null.
+// Proof quantitiesHash uses the caller's hash scheme.
 function eodReadBack_(payload, sheet, resolved) {
   if (!resolved) resolved = eodResolvePayload_(payload, null).resolved;
   var cells = [];
@@ -592,10 +801,7 @@ function eodReadBack_(payload, sheet, resolved) {
     products: [], services: [], handsets: [], devices: [], expenses: [],
     ersAmount: eodRound2_(sheet.getValue('C24'))
   };
-  var handovers = eodNormalizeHandovers_(payload.handovers);
-  if (handovers.cash !== null || handovers.mfs !== null) {
-    readData.handovers = {};
-  }
+  var wantedHandovers = eodHandoverList_(payload.handovers);
   function readSection(section, entries, target) {
     var def = EOD_SECTIONS[section];
     var values = sheet.getValues(def.range);
@@ -623,11 +829,14 @@ function eodReadBack_(payload, sheet, resolved) {
       if (!row) {
         cells.push({
           section: section, name: label, code: entry.code, cell: '',
-          value: 0, skipped: true
+          value: 0, skipped: true,
+          price: isDevice ? eodDevicePrice_(item) : undefined
         });
         target.push(isDevice
           ? (section === 'devices'
-            ? { model: label, qty: 0, sellingPrice: 0 }
+            ? { model: label, item: label, qty: 0,
+                sellingPrice: eodDevicePrice_(item),
+                price: eodDevicePrice_(item) }
             : { name: label, qty: 0, price: 0 })
           : { name: label, qty: 0 });
         return;
@@ -641,7 +850,8 @@ function eodReadBack_(payload, sheet, resolved) {
       if (isDevice) {
         proof.price = eodRound2_(eodCellValue_(values, def.firstRow, row, 2));
         target.push(section === 'devices'
-          ? { model: label, qty: qty, sellingPrice: proof.price }
+          ? { model: label, item: label, qty: qty,
+              sellingPrice: proof.price, price: proof.price }
           : { name: label, qty: qty, price: proof.price });
       } else {
         target.push({ name: label, qty: qty });
@@ -654,17 +864,19 @@ function eodReadBack_(payload, sheet, resolved) {
   readSection('handsets', resolved.handsets, readData.handsets);
   readSection('devices', resolved.devices, readData.devices);
   var expenseValues = sheet.getValues('A57:D66');
+  var foundHandovers = {};
   expenseValues.forEach(function (rowValues, i) {
     var description = eodUnsafeText_(rowValues[0]);
     var amount = eodRound2_(rowValues[3]);
     var type = eodHandoverTypeOfLabel_(description);
     if (type) {
-      if (readData.handovers && handovers[type] !== null
-          && readData.handovers[type] === undefined) {
-        readData.handovers[type] = amount;
-        cells.push({
-          section: 'handovers', name: type, cell: 'D' + (57 + i), value: amount
-        });
+      if (foundHandovers[type] === undefined) {
+        foundHandovers[type] = amount;
+        if (wantedHandovers.some(function (h) { return h.type === type; })) {
+          cells.push({
+            section: 'handovers', name: type, cell: 'D' + (57 + i), value: amount
+          });
+        }
       }
       return; // handover is never an expense
     }
@@ -672,19 +884,38 @@ function eodReadBack_(payload, sheet, resolved) {
       readData.expenses.push({ description: description, amount: amount });
     }
   });
-  if (readData.handovers) {
-    ['cash', 'mfs'].forEach(function (type) {
-      if (handovers[type] !== null && readData.handovers[type] === undefined) {
-        readData.handovers[type] = 0;
-      }
+  // Read-back handovers in payload order (missing row reads as 0,
+  // so the proof hash visibly mismatches instead of hiding it).
+  readData.handovers = wantedHandovers.map(function (h) {
+    return {
+      name: h.name,
+      amount: foundHandovers[h.type] === undefined ? 0 : foundHandovers[h.type]
+    };
+  });
+  var readExpenses = readData.expenses;
+  if (payload.expenses === undefined || payload.expenses === null) {
+    readData.expenses = []; // not part of this submit; not hashed
+  }
+  var scheme = eodSubmitHashScheme_(payload) || 'v2';
+  var proofHandovers;
+  if (Array.isArray(payload.handovers)
+      && (payload.handovers.length === 0
+        || payload.handovers.some(function (h) { return h && h.name; }))) {
+    proofHandovers = readData.handovers; // app [{name, amount}]
+  } else if (wantedHandovers.length) {
+    proofHandovers = {};
+    wantedHandovers.forEach(function (h, i) {
+      proofHandovers[h.type] = readData.handovers[i].amount;
     });
+  } else {
+    proofHandovers = null;
   }
   return {
     cells: cells,
     ersAmount: readData.ersAmount,
-    expenses: readData.expenses,
-    handovers: readData.handovers || null,
-    quantitiesHash: eodQuantitiesHash_(readData)
+    expenses: readExpenses,
+    handovers: proofHandovers,
+    quantitiesHash: eodQuantitiesHash_(readData, scheme)
   };
 }
 
@@ -813,6 +1044,9 @@ function eodRepairFormulas_(env) {
     var values = grid.values;
     var rowCount = Math.max(formulas.length, values.length);
     for (var col = 0; col < 30; col++) {
+      // Stock In column G is ERS commission only: a blank G between
+      // two ERS rows is a non-ERS row, never a hole to repair.
+      if (name === 'Stock In' && col === 6) continue;
       for (var row = 1; row < rowCount - 1; row++) {
         var here = (formulas[row] || [])[col] || '';
         var hereValue = (values[row] || [])[col];
@@ -855,7 +1089,7 @@ function eodLogRepair_(logSheet, env, id, date, tab, by, repair) {
 
 function eodLogRows_(logSheet) {
   if (!logSheet) return [];
-  var values = logSheet.getAllValues();
+  var values = logSheet.getAllValues(10000);
   return values.slice(1).filter(function (row) { return eodClean_(row[2]); });
 }
 function eodFindLog_(rows, mode, submitId, result) {
@@ -875,8 +1109,10 @@ function eodExecute_(payload, env) {
   }
   if (payload.mode === 'submit') return eodSubmit_(payload, env);
   if (payload.mode === 'reversal') return eodReversal_(payload, env);
-  if (payload.mode === 'stockIn') return eodStockIn_(payload, env);
-  if (payload.mode === 'stockInReversal') return eodStockInReversal_(payload, env);
+  if (eodStockMode_(payload) === 'stockIn') return eodStockIn_(payload, env);
+  if (eodStockMode_(payload) === 'stockInReversal') {
+    return eodStockInReversal_(payload, env);
+  }
   return { ok: false, error: 'Unknown mode.' };
 }
 
@@ -1037,34 +1273,96 @@ function eodReversal_(payload, env) {
 }
 
 // ---- Stock In endpoint ---------------------------------------------------------------
-// Stock In columns (existing sheet): A Date · B Invoice No · C Item ·
-// D Qty · E Unit Lifting · F Total (formula) · G Supplier ·
-// H Commission (ERS 2.75% of lifting, formula) · I StockInId (trace)
+// Stock In columns (TEST sheet): A Date · B Invoice No · C Item ·
+// D Qty · E Unit Lifting · F Total (formula) · G Commission
+// (ERS 2.75% of lifting, formula; Master G2 sums column G) ·
+// H Supplier · I StockInId (trace). The app's own append was A-F
+// only; G/H/I are added here so commission lands where Master
+// reads it and every row stays traceable/reversible by stockInId.
 function eodIsErsItem_(hit, item) {
   var code = eodClean_((hit && hit.code) || (item && item.code)).toUpperCase();
-  var nameKey = eodNameKey_((hit && hit.sheetName) || (item && item.name));
+  var nameKey = eodNameKey_((hit && hit.sheetName) || eodStockItemName_(item));
   return code === 'ERS' || code.indexOf('ERS-') === 0
     || nameKey === 'ers' || nameKey.indexOf('ers') === 0;
+}
+function eodStockSheet_(env) {
+  if (env && typeof env.getSheet === 'function') {
+    var sheet = env.getSheet('Stock In');
+    if (sheet) return sheet;
+  }
+  if (env && typeof env.getStockInSheet === 'function') {
+    return env.getStockInSheet();
+  }
+  return null;
+}
+// Written-rows record from EOD Log, either dialect: v2 array of row
+// objects, or the app script's single {row, item, qty, ...} object.
+function eodStockWrittenRows_(logRow) {
+  var parsed;
+  try { parsed = JSON.parse((logRow && logRow[7]) || '[]'); }
+  catch (ignored) { return null; }
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && parsed.row) {
+    return [{
+      row: parsed.row, code: '', name: parsed.item || '',
+      qty: parsed.qty, unitPrice: parsed.liftingPrice,
+      invoice: parsed.invoice, legacy: true
+    }];
+  }
+  return [];
+}
+function eodFindStockLog_(rows, modes, stockInId, result) {
+  for (var i = 0; i < modes.length; i++) {
+    var found = eodFindLog_(rows, modes[i], stockInId, result);
+    if (found) return found;
+  }
+  return null;
 }
 
 function eodStockIn_(payload, env) {
   var errors = eodValidateStockIn_(payload);
   if (errors.length) return { ok: false, error: errors[0] };
-  if (typeof env.getSheet !== 'function' || !env.getSheet('Stock In')) {
-    return { ok: false, error: 'Stock In tab not found.' };
-  }
-  var stockSheet = env.getSheet('Stock In');
-  var registry = eodLoadRegistry_(env);
-  var planned = [];
-  for (var i = 0; i < payload.items.length; i++) {
-    var item = payload.items[i];
-    var hit = eodResolveItem_(registry, item);
-    if (!hit) {
+  var stockSheet = eodStockSheet_(env);
+  if (!stockSheet) return { ok: false, error: 'Stock In tab not found.' };
+  // Wrong-month workbook guard (app dialect carried it; v2 did not).
+  if (typeof env.getWorkbookMonthKey === 'function') {
+    var monthKey = env.getWorkbookMonthKey();
+    if (monthKey && payload.dateKey.slice(0, 7) !== monthKey) {
       return {
         ok: false,
-        error: 'Item not in Items registry: '
-          + (eodClean_(item.name) || eodClean_(item.code))
-          + '. Add it to Items first. Nothing was written.'
+        error: 'Wrong month workbook for ' + payload.dateKey
+          + '. Open the correct month Sheet.'
+      };
+    }
+  } else {
+    var firstDay = (typeof env.getSheet === 'function' && env.getSheet('1'))
+      || (typeof env.getDaySheet === 'function' && env.getDaySheet('1'));
+    if (firstDay) {
+      var monthError = eodMonthCheck_(payload, firstDay);
+      if (monthError) return { ok: false, error: monthError };
+    }
+  }
+  var registry = eodLoadRegistry_(env);
+  var planned = [];
+  var items = eodStockItems_(payload);
+  for (var i = 0; i < items.length; i++) {
+    var item = items[i];
+    var hit = eodResolveItem_(registry, {
+      code: item.code, name: eodStockItemName_(item)
+    });
+    if (!hit) {
+      if (eodClean_(item.code)) {
+        return {
+          ok: false,
+          error: 'Item not in Items registry: ' + eodClean_(item.code)
+            + '. Add it to Items first. Nothing was written.'
+        };
+      }
+      // Name-only item (app Stock In list / device model) with no
+      // registry row writes under its own name, as the app did.
+      hit = {
+        code: '', sheetName: eodStockItemName_(item),
+        appName: eodStockItemName_(item), category: ''
       };
     }
     planned.push({ item: item, hit: hit });
@@ -1072,16 +1370,17 @@ function eodStockIn_(payload, env) {
 
   var logSheet = env.getLogSheet(true);
   var rows = eodLogRows_(logSheet);
-  var hash = eodHash_(eodStockCanonical_(payload));
-  var existing = eodFindLog_(rows, 'stockIn', payload.stockInId, 'written');
+  var hash = eodStockHash_(payload);
+  var existing = eodFindStockLog_(rows, ['stockIn', 'stock-in'],
+    payload.stockInId, 'written');
   if (existing) {
     if (existing[5] !== hash) {
       return { ok: false, error: 'Stock In ID already used with different rows.' };
     }
-    var dupRows = [];
-    try { dupRows = JSON.parse(existing[7] || '[]'); } catch (ignored) { dupRows = []; }
+    var dupRows = eodStockWrittenRows_(existing) || [];
     return {
       ok: true, duplicate: true, stockInId: payload.stockInId,
+      row: dupRows.length ? dupRows[0].row : 0,
       rows: dupRows, hash: hash, backup: '', repairs: 0
     };
   }
@@ -1101,42 +1400,65 @@ function eodStockIn_(payload, env) {
       error: 'Formula repair failed. Stock In was not written. Check the Sheet.'
     };
   }
-  eodLogRepair_(logSheet, env, payload.stockInId, payload.date, '',
-    payload.by, repair);
+  eodLogRepair_(logSheet, env, payload.stockInId, payload.date, 'Stock In',
+    eodStockBy_(payload), repair);
 
   var parts = payload.dateKey.split('-');
   var dateValue = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
   var writtenRows = [];
   planned.forEach(function (entry) {
-    var item = entry.item;
-    var qty = eodNum_(item.qty);
-    var unitPrice = eodStockUnitPrice_(item);
-    var isErs = eodIsErsItem_(entry.hit, item);
-    var rowNum = stockSheet.appendRow([
-      dateValue, eodSafeText_(item.invoice || ''), entry.hit.sheetName,
-      qty, unitPrice, '', eodSafeText_(item.supplier || ''), '',
+    var stockItem = entry.item;
+    var qty = eodNum_(stockItem.qty);
+    var unitPrice = eodStockUnitPrice_(stockItem);
+    var isErs = eodIsErsItem_(entry.hit, stockItem);
+    // Next row first so the F/G formulas can ride in the append
+    // itself (one write per row; no setFormula needed).
+    var valuesBefore = stockSheet.getAllValues(10000);
+    var nextRow = 1;
+    valuesBefore.forEach(function (rowValues, index) {
+      var hasValue = (rowValues || []).some(function (cell) {
+        return eodClean_(cell) !== '';
+      });
+      if (hasValue) nextRow = Math.max(nextRow, index + 2);
+    });
+    var commission = isErs
+      ? eodRound2_(qty * unitPrice * EOD_ERS_COMMISSION_RATE) : 0;
+    var appended = stockSheet.appendRow([
+      dateValue, eodSafeText_(stockItem.invoice || ''), entry.hit.sheetName,
+      qty, unitPrice,
+      '=ROUND(D' + nextRow + '*E' + nextRow + ',2)',
+      isErs
+        ? '=ROUND(D' + nextRow + '*E' + nextRow + '*'
+          + EOD_ERS_COMMISSION_RATE + ',2)'
+        : '',
+      eodSafeText_(stockItem.supplier || ''),
       payload.stockInId
     ]);
-    if (!rowNum || typeof rowNum !== 'number') {
-      rowNum = stockSheet.getAllValues().length;
-    }
-    stockSheet.setFormula('F' + rowNum, '=ROUND(D' + rowNum + '*E' + rowNum + ',2)');
-    var commission = 0;
-    if (isErs) {
-      commission = eodRound2_(qty * unitPrice * EOD_ERS_COMMISSION_RATE);
-      stockSheet.setFormula('H' + rowNum,
-        '=ROUND(D' + rowNum + '*E' + rowNum + '*' + EOD_ERS_COMMISSION_RATE + ',2)');
+    var rowNum = (appended && typeof appended === 'number')
+      ? appended : nextRow;
+    if (rowNum !== nextRow && typeof stockSheet.setFormula === 'function') {
+      stockSheet.setFormula('F' + rowNum,
+        '=ROUND(D' + rowNum + '*E' + rowNum + ',2)');
+      if (isErs) {
+        stockSheet.setFormula('G' + rowNum,
+          '=ROUND(D' + rowNum + '*E' + rowNum + '*'
+          + EOD_ERS_COMMISSION_RATE + ',2)');
+      }
     }
     writtenRows.push({
       row: rowNum, code: entry.hit.code, name: entry.hit.sheetName,
       qty: qty, unitPrice: unitPrice,
-      total: eodRound2_(qty * unitPrice), commission: commission
+      total: eodRound2_(qty * unitPrice), commission: commission,
+      invoice: eodClean_(stockItem.invoice),
+      supplier: eodClean_(stockItem.supplier),
+      totalCell: 'F' + rowNum,
+      commissionCell: isErs ? 'G' + rowNum : ''
     });
   });
 
   logSheet.appendRow([
-    env.nowIso(), 'stockIn', payload.stockInId, payload.date, '',
-    hash, eodClean_(payload.by).slice(0, 80),
+    env.nowIso(), 'stockIn', payload.stockInId, payload.date, 'Stock In',
+    hash, eodStockBy_(payload).slice(0, 80),
     JSON.stringify(writtenRows), 'written',
     (backup ? 'Backup: ' + backup + ' ' : '')
       + writtenRows.length + ' Stock In row(s).'
@@ -1144,19 +1466,26 @@ function eodStockIn_(payload, env) {
         ? ' Repaired ' + repair.repairs.length + ' formula(s).' : '')
   ]);
 
-  // Read-back proof.
-  var values = stockSheet.getAllValues();
+  // Read-back proof (total/commission are formula cells; the proof
+  // carries their computed values, name/qty/price/invoice/id are
+  // read back from the sheet).
+  var values = stockSheet.getAllValues(10000);
   var proofRows = writtenRows.map(function (written) {
     var rowValues = values[written.row - 1] || [];
     return {
       row: written.row, code: written.code,
       name: eodClean_(rowValues[2]), qty: eodNum_(rowValues[3]),
       unitPrice: eodRound2_(rowValues[4]),
-      total: written.total, commission: written.commission
+      total: written.total, commission: written.commission,
+      invoice: eodUnsafeText_(rowValues[1]),
+      supplier: eodUnsafeText_(rowValues[7]),
+      stockInId: eodClean_(rowValues[8]),
+      totalCell: written.totalCell, commissionCell: written.commissionCell
     };
   });
   return {
     ok: true, duplicate: false, stockInId: payload.stockInId,
+    row: proofRows.length ? proofRows[0].row : 0,
     rows: proofRows, hash: hash, backup: backup,
     repairs: repair.repairs.length
   };
@@ -1164,45 +1493,54 @@ function eodStockIn_(payload, env) {
 
 function eodStockInReversal_(payload, env) {
   if (!payload || (payload.v !== 1 && payload.v !== 2)
-      || payload.mode !== 'stockInReversal'
-      || !/^stock_\d{4}-\d{2}-\d{2}_\d+_[0-9a-f]{8}$/.test(payload.stockInId || '')) {
+      || eodStockMode_(payload) !== 'stockInReversal'
+      || !(/^(stock_\d{4}-\d{2}-\d{2}_\d+_[0-9a-f]{8}|stockin_\d{4}-\d{2}-\d{2}_[0-9a-f]{12})$/
+        .test(payload.stockInId || ''))) {
     return { ok: false, error: 'Invalid payload.' };
   }
-  if (!EOD_STOCK_ROLES[eodClean_(payload.role).toLowerCase()]) {
+  if (!EOD_STOCK_ROLES[eodStockRole_(payload)]) {
     return { ok: false, error: 'Stock In is Admin, Manager or Owner only.' };
   }
   var logSheet = env.getLogSheet(false);
   var rows = eodLogRows_(logSheet);
-  if (eodFindLog_(rows, 'stockInReversal', payload.stockInId, 'reversed')) {
+  if (eodFindStockLog_(rows, ['stockInReversal', 'stock-in-reversal'],
+      payload.stockInId, 'reversed')) {
     return { ok: true, duplicate: true, stockInId: payload.stockInId, blanked: 0 };
   }
-  var submitted = eodFindLog_(rows, 'stockIn', payload.stockInId, 'written');
+  var submitted = eodFindStockLog_(rows, ['stockIn', 'stock-in'],
+    payload.stockInId, 'written');
   if (!submitted) {
     return { ok: true, notFound: true, stockInId: payload.stockInId, blanked: 0 };
   }
-  var stockSheet = typeof env.getSheet === 'function'
-    ? env.getSheet('Stock In') : null;
+  var stockSheet = eodStockSheet_(env);
   if (!stockSheet) return { ok: false, error: 'Stock In tab not found.' };
-  var writtenRows;
-  try {
-    writtenRows = JSON.parse(submitted[7] || '[]');
-  } catch (err) {
+  var writtenRows = eodStockWrittenRows_(submitted);
+  if (!writtenRows) {
     return { ok: false, error: 'Stock In record in EOD Log is unreadable. Nothing was changed.' };
   }
-  var values = stockSheet.getAllValues();
+  if (typeof stockSheet.setValue !== 'function') {
+    return { ok: false, error: 'Stock In tab cannot be edited by this endpoint.' };
+  }
+  var values = stockSheet.getAllValues(10000);
   var blanked = 0;
-  (writtenRows || []).forEach(function (written) {
+  writtenRows.forEach(function (written) {
     var rowValues = values[written.row - 1] || [];
-    // Only blank rows still carrying this stockInId marker.
-    if (eodClean_(rowValues[8]) !== payload.stockInId) return;
+    // Only blank rows still carrying this stockInId marker (column
+    // I); legacy app rows have no marker, so their recorded
+    // invoice + item must still match instead.
+    var marked = eodClean_(rowValues[8]) === payload.stockInId;
+    var legacyMatch = written.legacy
+      && eodUnsafeText_(rowValues[1]) === eodClean_(written.invoice)
+      && eodClean_(rowValues[2]) === eodClean_(written.name);
+    if (!marked && !legacyMatch) return;
     ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'].forEach(function (col) {
       stockSheet.setValue(col + written.row, '');
     });
     blanked++;
   });
   logSheet.appendRow([
-    env.nowIso(), 'stockInReversal', payload.stockInId, payload.date || '', '',
-    submitted[5] || '', eodClean_(payload.by).slice(0, 80),
+    env.nowIso(), 'stockInReversal', payload.stockInId, payload.date || '',
+    'Stock In', submitted[5] || '', eodStockBy_(payload).slice(0, 80),
     JSON.stringify(writtenRows), 'reversed',
     eodClean_(payload.reason).slice(0, 120)
   ]);
@@ -1247,6 +1585,19 @@ function eodGasEnv_() {
     getSheet: function (name) {
       var sheet = ss.getSheetByName(String(name));
       return sheet ? eodGasSheet_(sheet) : null;
+    },
+    getStockInSheet: function () {
+      var sheet = ss.getSheetByName('Stock In');
+      return sheet ? eodGasSheet_(sheet) : null;
+    },
+    getWorkbookMonthKey: function () {
+      var sheet = ss.getSheetByName('1');
+      if (!sheet) return '';
+      var value = sheet.getRange('G70').getValue();
+      if (!value || typeof value.getTime !== 'function'
+          || isNaN(value.getTime())) return '';
+      var month = value.getMonth() + 1;
+      return value.getFullYear() + '-' + (month < 10 ? '0' : '') + month;
     },
     getAllSheets: function () {
       return ss.getSheets().map(function (sheet) {
