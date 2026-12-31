@@ -308,7 +308,10 @@ test('user management admin-only; admin may mint/change owner (old rule)', async
 });
 
 test('self-update limited to profile fields', async () => {
-    await assertSucceeds(updateDoc(doc(db('agent'), 'users', 'agent'), { nickname: 'Rafi' }));
+    // Nickname is Admin-managed identity (perfect user management): self
+    // cannot change it; other profile fields still work.
+    await assertFails(updateDoc(doc(db('agent'), 'users', 'agent'), { nickname: 'Rafi' }));
+    await assertSucceeds(updateDoc(doc(db('agent'), 'users', 'agent'), { displayName: 'Agent Name' }));
     await assertFails(updateDoc(doc(db('agent'), 'users', 'agent'), { canPerformCashActions: true }));
     await assertFails(updateDoc(doc(db('agent'), 'users', 'cashAgent'), { nickname: 'Hacked' }));
 });
