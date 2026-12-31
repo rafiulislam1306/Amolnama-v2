@@ -164,9 +164,12 @@ export function findDuplicateGroups(users) {
     const groups = [];
     const seen = new Set();
     const keysOf = (u) => [
-        ['name', normalizeIdentity(u.nickname || u.displayName)],
+        // Both names: nickname "Sumon" vs displayName "Sumon" on another
+        // account is the same duplicate (root of double Sumon/Shovon).
+        ['name', normalizeIdentity(u.nickname)],
+        ['name', normalizeIdentity(u.displayName)],
         ['email', String(u.email || '').trim().toLowerCase()],
-        ['phone', String(u.linkedPhone || '').replace(/\D/g, '')]
+        ['phone', normalizePhone(u.linkedPhone)]
     ].filter(([, v]) => v && v.length >= 3);
     for (const [kind] of [['name'], ['email'], ['phone']]) {
         const byKey = new Map();
@@ -188,4 +191,33 @@ export function duplicateUids(users) {
     const set = new Set();
     findDuplicateGroups(users).forEach(g => g.users.forEach(u => set.add(u.id)));
     return set;
+}
+
+/** BD phone identity: +8801..., 8801... and 01... are one person. */
+export function normalizePhone(value) {
+    let d = String(value || '').replace(/\D/g, '');
+    if (d.startsWith('880')) d = d.slice(3);
+    if (d.length === 10 && d.startsWith('1')) d = '0' + d;
+    return d;
+}
+
+/**
+ * Approval identity guard: never approve an account whose nickname or
+ * displayName already belongs to an approved staff member — that is how
+ * double Sumon/Shovon split sales and handover. Admin sets a unique
+ * nickname first, then approves. Disabled duplicates do not block.
+ */
+export function validateApprovalIdentity(user, users = []) {
+    if (!user || !user.id) return { ok: false, reason: 'User not found.' };
+    // Nickname is the working identity once set; displayName only counts
+    // when no nickname exists (admin cannot edit displayName).
+    const names = [user.nickname || user.displayName].map(normalizeIdentity).filter(Boolean);
+    if (!names.length) return { ok: true, reason: '' };
+    const clash = (Array.isArray(users) ? users : []).find(u => u && u.id !== user.id
+        && userStatus(u) === 'approved'
+        && [u.nickname, u.displayName].some(v => names.includes(normalizeIdentity(v))));
+    if (clash) {
+        return { ok: false, reason: `"${userDisplayTitle(user)}" already exists as approved staff. Set a unique nickname first, then approve. If this is the same person, Disable or Delete this duplicate account instead.` };
+    }
+    return { ok: true, reason: '' };
 }

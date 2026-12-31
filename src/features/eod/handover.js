@@ -24,7 +24,7 @@ function amountCheck(value, label, errors) {
 // known, else uid. Display/expected merge by identity; underlying
 // records stay per-uid and untouched.
 export const identityKey = (name, uid) => {
-    const n = clean(name).toLowerCase();
+    const n = clean(name).toLowerCase().replace(/[^a-z0-9\u0980-\u09FF]+/g, ' ').trim();
     return n && n !== 'agent' && n !== clean(uid).toLowerCase()
         ? `name:${n}` : `uid:${clean(uid)}`;
 };
