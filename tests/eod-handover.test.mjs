@@ -258,3 +258,21 @@ test('super_admin actor: roster loads, Sumon shows once (role variants)', async 
     assert.equal(s.rows.filter(r => r.name === 'Sumon').length, 1);
     assert.match(s.detail, /Sumon/);
 });
+
+
+test('handover diagnostic + every manager UI role alias loads roster', async () => {
+    const { canApproveHandover } = await import('../src/features/eod/handover.js');
+    for (const role of ['admin', 'super_admin', 'superadmin', 'Super Admin',
+        'center_admin', 'manager', 'floor_manager', 'shop_manager',
+        'owner', 'system_owner', 'center_owner', 'center_manager']) {
+        assert.equal(canApproveHandover(role), true, role);
+    }
+    const store = fs.readFileSync('src/features/eod/handover-store.js', 'utf8');
+    assert.match(store, /rosterLoadedCount: rosterUsers\.length/);
+    assert.match(store, /actorRole: a\.role/);
+    assert.match(store, /rosterErrorCode = String\(err\?\.code/);
+    const ui = fs.readFileSync('src/features/eod/handover-ui.js', 'utf8');
+    assert.match(ui, /data-ho-diagnostic/);
+    assert.match(ui, /Diag · Roster:/);
+    assert.match(ui, /diagnostic\.rosterErrorCode \|\| 'none'/);
+});

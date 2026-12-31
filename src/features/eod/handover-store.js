@@ -59,11 +59,13 @@ async function loadRosterUsers() {
 export async function loadHandovers(dateStr) {
     const a = actor();
     let rosterError = '';
+    let rosterErrorCode = '';
     const [finalSnap, agentsSnap, rosterUsers] = canApproveHandover(a.role)
         ? await Promise.all([
             getDoc(finalRef(dateStr)),
             getDocs(collection(db, 'cash_handovers', dateKeyOf(dateStr), 'agents')),
             loadRosterUsers().catch((err) => {
+                rosterErrorCode = String(err?.code || err?.name || 'unknown');
                 rosterError = 'Staff list could not load, so an agent '
                     + 'with no sale today may be missing. Reopen Center to retry.'
                     + (err?.code ? ` (${err.code})` : '');
@@ -75,14 +77,26 @@ export async function loadHandovers(dateStr) {
         const own = await getDoc(agentRef(dateStr, a.uid));
         return {
             records: own.exists() ? [{ ...own.data(), uid: a.uid }] : [],
-            finalCount: null
+            finalCount: null,
+            rosterUsers: [],
+            rosterError: '',
+            diagnostic: {
+                actorRole: a.role,
+                rosterLoadedCount: 0,
+                rosterErrorCode: ''
+            }
         };
     }
     return {
         records: agentsSnap.docs.map(d => ({ ...d.data(), uid: d.id })),
         finalCount: finalSnap.exists() ? finalSnap.data() : null,
         rosterUsers,
-        rosterError
+        rosterError,
+        diagnostic: {
+            actorRole: a.role,
+            rosterLoadedCount: rosterUsers.length,
+            rosterErrorCode
+        }
     };
 }
 
