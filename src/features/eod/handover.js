@@ -19,6 +19,16 @@ function amountCheck(value, label, errors) {
     return round2(n);
 }
 
+// One person can appear under two agentIds in a day (own sales vs
+// transfer/desk-stamped rows). Identity = normalized nickname when
+// known, else uid. Display/expected merge by identity; underlying
+// records stay per-uid and untouched.
+export const identityKey = (name, uid) => {
+    const n = clean(name).toLowerCase();
+    return n && n !== 'agent' && n !== clean(uid).toLowerCase()
+        ? `name:${n}` : `uid:${clean(uid)}`;
+};
+
 // App cash/MFS per agent from day transactions. Handover adjustments
 // are excluded so declaring never changes the expected figure.
 export function expectedByAgent(transactions, dateStr) {
@@ -31,16 +41,21 @@ export function expectedByAgent(transactions, dateStr) {
         const name = clean(tx.name).toLowerCase();
         if (['cash handover', 'mfs handover', 'manager drop', 'closing',
             'system auto-handover'].includes(name)) continue;
-        const row = map.get(uid) || {
-            uid, name: clean(tx.agentName) || 'Agent', expectedCash: 0, expectedMfs: 0
+        const agentName = clean(tx.agentName);
+        const key = identityKey(agentName, uid);
+        const row = map.get(key) || {
+            uid, uids: [], name: agentName || 'Agent',
+            expectedCash: 0, expectedMfs: 0
         };
+        if (!row.uids.includes(uid)) row.uids.push(uid);
+        if (row.name === 'Agent' && agentName) row.name = agentName;
         row.expectedCash = round2(row.expectedCash + num(
             tx.cashAmt !== null && tx.cashAmt !== undefined ? tx.cashAmt
                 : clean(tx.payment) === 'Cash' ? tx.amount : 0));
         row.expectedMfs = round2(row.expectedMfs + num(
             tx.mfsAmt !== null && tx.mfsAmt !== undefined ? tx.mfsAmt
                 : clean(tx.payment) === 'MFS' ? tx.amount : 0));
-        map.set(uid, row);
+        map.set(key, row);
     }
     return map;
 }
@@ -95,33 +110,76 @@ export function validateFinalCount(summary, input = {}) {
 // day (from transactions + existing records). Ready only when all
 // expected agents are approved/corrected and final count exists.
 export function handoverSummary(records = [], agentUids = [], finalCount = null) {
-    const byUid = new Map((records || []).map(r => [clean(r.uid), r]));
-    // agentUids may be uid strings or expected rows {uid,name,...};
-    // names come from records/expected, never the raw UID.
-    const expectedNames = new Map();
-    const uidList = (agentUids || []).map(a => {
-        if (a && typeof a === 'object') {
-            if (clean(a.name) && clean(a.name) !== clean(a.uid)) {
-                expectedNames.set(clean(a.uid), clean(a.name));
+    // Merge duplicate identities (same nickname, two uids) into one
+    // row: expected/declared/received sum across underlying records.
+    const groups = new Map();
+    const group = (name, uid) => {
+        // Same uid already grouped (e.g. uid-only expected + named
+        // record) joins that group instead of splitting the person.
+        const existing = [...groups.values()]
+            .find(g => g.uids.includes(clean(uid)));
+        if (existing) {
+            const n = clean(name);
+            if (n && n !== clean(uid) && n.toLowerCase() !== 'agent') {
+                existing.name = n;
             }
-            return clean(a.uid);
+            return existing;
         }
-        return clean(a);
-    });
-    const expected = [...new Set([...uidList, ...byUid.keys()].filter(Boolean))];
-    const rows = expected.map(uid => {
-        const r = byUid.get(uid) || null;
-        const recName = clean(r?.name) !== uid ? clean(r?.name) : '';
+        const key = identityKey(name, uid);
+        if (!groups.has(key)) {
+            groups.set(key, {
+                uid: clean(uid), uids: [], name: 'Agent', records: [],
+                expectedCash: 0, expectedMfs: 0, hasExpected: false
+            });
+        }
+        const g = groups.get(key);
+        if (clean(uid) && !g.uids.includes(clean(uid))) g.uids.push(clean(uid));
+        const n = clean(name);
+        if (n && n !== clean(uid) && n.toLowerCase() !== 'agent') g.name = n;
+        return g;
+    };
+    for (const a of agentUids || []) {
+        if (a && typeof a === 'object') {
+            for (const uid of (a.uids?.length ? a.uids : [a.uid])) {
+                const g = group(a.name, uid);
+                if (!g.hasExpected) {
+                    g.expectedCash = round2(a.expectedCash);
+                    g.expectedMfs = round2(a.expectedMfs);
+                    g.hasExpected = true;
+                }
+            }
+        } else if (clean(a)) group('', a);
+    }
+    for (const r of records || []) {
+        if (!clean(r?.uid)) continue;
+        group(r.name, r.uid).records.push(r);
+    }
+    const expected = [...groups.values()];
+    const rows = expected.map(g => {
+        const recs = g.records;
+        const sum = (f) => round2(recs.reduce((s, r) => s + num(r[f]), 0));
+        const allDone = g.uids.every(uid => recs.some(r =>
+            clean(r.uid) === uid && ['approved', 'corrected'].includes(r.status)));
+        const status = allDone
+            ? (recs.some(r => r.status === 'corrected') ? 'corrected' : 'approved')
+            : recs.some(r => r.status === 'declared') ? 'declared' : 'pending';
+        const expectedCash = g.hasExpected ? g.expectedCash : sum('expectedCash');
+        const expectedMfs = g.hasExpected ? g.expectedMfs : sum('expectedMfs');
+        const declaredCash = recs.length ? sum('declaredCash') : null;
+        const declaredMfs = recs.length ? sum('declaredMfs') : null;
         return {
-            uid, name: recName || expectedNames.get(uid) || 'Agent',
-            status: r?.status || 'pending',
-            expectedCash: round2(r?.expectedCash), expectedMfs: round2(r?.expectedMfs),
-            declaredCash: r ? round2(r.declaredCash) : null,
-            declaredMfs: r ? round2(r.declaredMfs) : null,
-            receivedCash: r && r.receivedCash != null ? round2(r.receivedCash) : null,
-            receivedMfs: r && r.receivedMfs != null ? round2(r.receivedMfs) : null,
-            varianceCash: r ? round2(r.declaredCash - num(r.expectedCash)) : null,
-            varianceMfs: r ? round2(r.declaredMfs - num(r.expectedMfs)) : null
+            uid: g.uids[0], uids: g.uids, name: g.name, status,
+            pendingUids: g.uids.filter(uid => !recs.some(r =>
+                clean(r.uid) === uid && r.status !== 'pending')),
+            expectedCash, expectedMfs, declaredCash, declaredMfs,
+            receivedCash: recs.some(r => r.receivedCash != null)
+                ? sum('receivedCash') : null,
+            receivedMfs: recs.some(r => r.receivedMfs != null)
+                ? sum('receivedMfs') : null,
+            varianceCash: declaredCash === null ? null
+                : round2(declaredCash - expectedCash),
+            varianceMfs: declaredMfs === null ? null
+                : round2(declaredMfs - expectedMfs)
         };
     }).sort((a, b) => a.name.localeCompare(b.name));
     const approved = rows.filter(r => ['approved', 'corrected'].includes(r.status));

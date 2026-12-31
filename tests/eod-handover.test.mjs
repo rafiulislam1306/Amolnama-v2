@@ -15,7 +15,7 @@ const txs = [
 
 test('expected excludes handover entries; declare may differ from app cash', () => {
     const exp = expectedByAgent(txs, '31/12/2026');
-    assert.equal(exp.get('a1').expectedCash, 400);
+    assert.equal([...exp.values()].find(r => r.uid === 'a1').expectedCash, 400);
     assert.equal(validateDeclare({ declaredCash: 350, declaredMfs: 0 }).ok, true);
     assert.equal(validateDeclare({ declaredCash: 450, declaredMfs: 0 }).ok, true);
     assert.equal(validateDeclare({ declaredCash: -1 }).ok, false);
@@ -90,4 +90,38 @@ test('names never raw UID; expected rows carry nickname', () => {
     assert.ok(!s.detail.includes('3IfRz'));
     const ui = fs.readFileSync(new URL('../src/features/eod/handover-ui.js', import.meta.url), 'utf8');
     assert.ok(!ui.includes("dataset.hoInit"));
+});
+
+test('double Sumon: two agentIds, one merged row, approve covers both', () => {
+    const exp = expectedByAgent([
+        { agentId: 'sumon-uid', agentName: 'Sumon', dateStr: '31/12/2026', name: 'Prime', cashAmt: 400, mfsAmt: 0 },
+        { agentId: 'desk-stamp', agentName: ' sumon ', dateStr: '31/12/2026', name: 'ERS', cashAmt: 100, mfsAmt: 50 },
+        { agentId: 'a2', agentName: 'Wahid', dateStr: '31/12/2026', name: 'ERS', cashAmt: 0, mfsAmt: 500 }
+    ], '31/12/2026');
+    assert.equal(exp.size, 2);
+    const sumon = [...exp.values()].find(r => r.name === 'Sumon');
+    assert.deepEqual(sumon.uids.sort(), ['desk-stamp', 'sumon-uid']);
+    assert.equal(sumon.expectedCash, 500);
+    assert.equal(sumon.expectedMfs, 50);
+    // Record on one uid only: still one Sumon row, waiting, no raw UID.
+    let s = handoverSummary([
+        { uid: 'sumon-uid', name: 'Sumon', status: 'declared', expectedCash: 500, expectedMfs: 50, declaredCash: 480, declaredMfs: 50 }
+    ], [...exp.values()], null);
+    assert.equal(s.rows.filter(r => r.name === 'Sumon').length, 1);
+    const row = s.rows.find(r => r.name === 'Sumon');
+    assert.equal(row.status, 'declared');
+    assert.deepEqual(row.pendingUids, ['desk-stamp']);
+    assert.equal(row.varianceCash, -20);
+    assert.ok(!s.detail.includes('desk-stamp'));
+    // Both underlying records approved (primary total, duplicate 0): ready.
+    s = handoverSummary([
+        { uid: 'sumon-uid', name: 'Sumon', status: 'corrected', expectedCash: 500, expectedMfs: 50, declaredCash: 480, declaredMfs: 50, receivedCash: 480, receivedMfs: 50 },
+        { uid: 'desk-stamp', name: 'Sumon', status: 'approved', expectedCash: 0, expectedMfs: 0, declaredCash: 0, declaredMfs: 0, receivedCash: 0, receivedMfs: 0 },
+        { uid: 'a2', name: 'Wahid', status: 'approved', expectedCash: 0, expectedMfs: 500, declaredCash: 0, declaredMfs: 500, receivedCash: 0, receivedMfs: 500 }
+    ], [...exp.values()], { finalCashCount: 480, finalMfsCount: 550 });
+    assert.equal(s.ready, true);
+    assert.equal(s.approvedCash, 480);
+    assert.equal(s.rows.find(r => r.name === 'Sumon').status, 'corrected');
+    const ui = fs.readFileSync(new URL('../src/features/eod/handover-ui.js', import.meta.url), 'utf8');
+    assert.match(ui, /pendingUids/);
 });

@@ -28,10 +28,11 @@ export function initHandoverCard() {
     // Manager list = staff with day transactions (+ existing records
     // via summary). Zero-activity self is not a pending row.
     const expected = expectedByAgent(AppState.transactions || [], dateStr);
-    const mineExpected = expected.get(me.uid)
-        || { uid: me.uid, name: me.name, expectedCash: 0, expectedMfs: 0 };
+    const mineExpected = [...expected.values()]
+        .find(r => (r.uids || [r.uid]).includes(me.uid))
+        || { uid: me.uid, uids: [me.uid], name: me.name, expectedCash: 0, expectedMfs: 0 };
     const summary = () => handoverSummary(records, [...expected.values()], finalCount);
-    const rowFor = (uid) => summary().rows.find(r => r.uid === uid);
+    const rowFor = (uid) => summary().rows.find(r => (r.uids || [r.uid]).includes(uid));
 
     function render() {
         const s = summary();
@@ -47,7 +48,7 @@ export function initHandoverCard() {
                     <span style="margin-left:auto;font-weight:800">Cash ৳${fmt(r.receivedCash ?? r.declaredCash ?? 0)} · MFS ৳${fmt(r.receivedMfs ?? r.declaredMfs ?? 0)}</span>
                 </div>
                 <div style="color:var(--text-secondary);font-size:.85rem">
-                    App cash ৳${fmt((expected.get(r.uid)?.expectedCash) ?? r.expectedCash)}
+                    App cash ৳${fmt(r.expectedCash)}
                     ${r.varianceCash !== null ? ` · Variance ৳${signed(r.varianceCash)}` : ''}
                 </div>
                 ${r.status === 'declared' ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
@@ -117,13 +118,25 @@ export function initHandoverCard() {
     function bind(s) {
         root.querySelector('#ho-declare')?.addEventListener('click', () =>
             act(store => store.declareHandover(dateStr,
-                { uid: me.uid, name: me.name, ...mineExpected },
+                { ...mineExpected, uid: me.uid, name: me.name },
                 { declaredCash: val('#ho-cash'), declaredMfs: val('#ho-mfs') }),
             'Declaration saved'));
         root.querySelectorAll('[data-ho-approve]').forEach(btn =>
-            btn.addEventListener('click', () =>
-                act(store => store.approveHandover(dateStr, btn.dataset.hoApprove, {}),
-                    'Approved')));
+            btn.addEventListener('click', () => {
+                const r = s.rows.find(x => x.uid === btn.dataset.hoApprove);
+                act(async (store) => {
+                    // Duplicate identity: approve every underlying record;
+                    // a uid with no declaration is entered as 0 first.
+                    for (const uid of r.uids || [r.uid]) {
+                        if ((r.pendingUids || []).includes(uid)) {
+                            await store.declareHandover(dateStr,
+                                { uid, name: r.name, expectedCash: 0, expectedMfs: 0 },
+                                { declaredCash: 0, declaredMfs: 0 });
+                        }
+                        await store.approveHandover(dateStr, uid, {});
+                    }
+                }, 'Approved');
+            }));
         root.querySelectorAll('[data-ho-correct],[data-ho-enter]').forEach(btn =>
             btn.addEventListener('click', async () => {
                 const uid = btn.dataset.hoCorrect || btn.dataset.hoEnter;
@@ -136,13 +149,22 @@ export function initHandoverCard() {
                 if (mfs === null) return;
                 const reason = window.prompt('Reason (required if different)', '') || '';
                 await act(async (store) => {
-                    if (r.status === 'pending') {
-                        await store.declareHandover(dateStr,
-                            { uid, name: r.name, ...expected.get(uid) },
-                            { declaredCash: cash, declaredMfs: mfs });
+                    // Total goes on the primary record, 0 on duplicate
+                    // identity records — totals stay exact, audit per uid.
+                    for (const u of r.uids || [r.uid]) {
+                        const primary = u === r.uid;
+                        if ((r.pendingUids || []).includes(u)) {
+                            await store.declareHandover(dateStr,
+                                { uid: u, name: r.name,
+                                  expectedCash: primary ? r.expectedCash : 0,
+                                  expectedMfs: primary ? r.expectedMfs : 0 },
+                                { declaredCash: primary ? cash : 0,
+                                  declaredMfs: primary ? mfs : 0 });
+                        }
+                        await store.approveHandover(dateStr, u, {
+                            receivedCash: primary ? cash : 0,
+                            receivedMfs: primary ? mfs : 0, reason });
                     }
-                    await store.approveHandover(dateStr, uid,
-                        { receivedCash: cash, receivedMfs: mfs, reason });
                 }, 'Saved');
             }));
         root.querySelector('#ho-final')?.addEventListener('click', () =>
