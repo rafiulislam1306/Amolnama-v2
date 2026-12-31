@@ -156,6 +156,15 @@ service cloud.firestore {
             || (d.type == 'transfer_in' && d.agentId == uid()
                 && d.payment == 'Received from Main Stock')
             || (role == 'admin' && d.get('actedByAdminUid', '') == uid())
+            // EOD correction Add (Eric 2026-12-31): Manager/Owner/
+            // Center Manager may add a missing entry for an agent only
+            // as a stamped EOD correction; Admin path above unchanged.
+            || (manager && d.get('eodCorrection', false) == true
+                && d.get('actedByAdminUid', '') == uid()
+                && d.type in ['Item', 'ERS', 'sale']
+                && isStr(d.get('eodKey', ''), 80) && d.get('eodKey', '').size() > 0
+                && isStr(d.get('eodReason', ''), 120)
+                && d.get('eodReason', '').size() >= 3)
             || (d.type == 'transfer_in' && d.get('sentByUid', '') == uid())
             || (manager && d.type in ['transfer_in', 'transfer_out'])
             || (d.agentId == 'system' && d.name == 'System Auto-Handover'
@@ -368,6 +377,60 @@ service cloud.firestore {
         && optStr(request.resource.data, 'permanentlyDeletedBy', 120)
         && optStr(request.resource.data, 'name', 120)
         && optNum(request.resource.data, 'amount', 0, 999999);
+      allow update, delete: if false;
+    }
+
+    // EOD reconciliation (Eric 2026-12-31): Admin Rafi, Manager Razu,
+    // Owner Rana (+ center_manager, existing EOD role list) only.
+    // Snapshot: create once ('pre'), then only the lazy 'touched' map
+    // may grow. Audit: append-only. No deletes anywhere here — Admin
+    // Reopen (Phase 3/4, not built yet) will add its own narrow path;
+    // until then snapshot/audit are permanent records.
+    function eodActorOk(d) {
+      let u = me();
+      return approvedOf(u)
+        && u.get('role', 'user') in ['admin', 'manager', 'center_manager', 'owner']
+        && d.get('v', 0) == 1
+        && isDateStr(d.get('date', ''))
+        && d.get('by', {}).get('uid', '') == uid()
+        && d.get('by', {}).get('role', '') == u.get('role', 'user')
+        && isStr(d.get('by', {}).get('name', ''), 120)
+        && isStr(d.get('at', ''), 40);
+    }
+    function eodDateKeyOk(dateKey) {
+      return dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+    match /reconciliations/{dateKey}/snapshots/{snapshotId} {
+      allow read: if isManagerOrHigher() && eodDateKeyOk(dateKey);
+      allow create: if snapshotId == 'pre' && eodDateKeyOk(dateKey)
+        && eodActorOk(request.resource.data)
+        && request.resource.data.get('agg', null) is list
+        && request.resource.data.agg.size() <= 500
+        && request.resource.data.get('touched', null) is map;
+      // Lazy touched-entry before-state merge only; aggregates, actor
+      // and date can never be rewritten after the snapshot exists.
+      allow update: if isManagerOrHigher() && eodDateKeyOk(dateKey)
+        && changedOnly(['touched'])
+        && request.resource.data.touched is map
+        && request.resource.data.touched.size() <= 1000
+        && request.resource.data.touched.keys()
+             .hasAll(resource.data.get('touched', {}).keys());
+      allow delete: if false;
+    }
+    match /reconciliations/{dateKey}/audit/{auditId} {
+      allow read: if isManagerOrHigher() && eodDateKeyOk(dateKey);
+      allow create: if eodDateKeyOk(dateKey)
+        && eodActorOk(request.resource.data)
+        && request.resource.data.get('act', '') in ['add', 'modify', 'delete', 'undo']
+        && isStr(request.resource.data.get('agent', ''), 120)
+        && isStr(request.resource.data.get('item', ''), 120)
+        && optStr(request.resource.data, 'tx', 120)
+        && request.resource.data.get('before', null) is map
+        && request.resource.data.get('after', null) is map
+        && isStr(request.resource.data.get('reason', ''), 120)
+        && request.resource.data.get('reason', '').size() >= 3
+        && request.resource.data.get('key', '') == auditId
+        && optStr(request.resource.data, 'undoOf', 120);
       allow update, delete: if false;
     }
 

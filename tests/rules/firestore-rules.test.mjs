@@ -504,3 +504,92 @@ test('user delete denied for self, owner, manager and agent', async () => {
     await assertFails(deleteDoc(doc(db('manager'), 'users', 'agent')));
     await assertFails(deleteDoc(doc(db('agent'), 'users', 'pending')));
 });
+
+// ---------- EOD reconciliation (2026-12-31) ----------
+
+const eodBy = (uid, role, name) => ({ uid, role, name });
+const eodSnapshot = (uid, role, name, overrides = {}) => ({
+    v: 1, date: '30/12/2026', at: '2026-12-31T04:00:00.000Z',
+    by: eodBy(uid, role, name),
+    agg: [{ agent: 'Shovon', item: 'Normal Kit', st: 'matched', rq: 53, ra: 15900, aq: 53, aa: 15900 }],
+    touched: {},
+    ...overrides
+});
+const eodAudit = (uid, role, name, key, overrides = {}) => ({
+    v: 1, date: '30/12/2026', act: 'modify', agent: 'Shovon',
+    item: 'Normal Kit', tx: 'tx_existing',
+    before: { q: 1, a: 300 }, after: { q: 2, a: 600 },
+    reason: 'Report qty', by: eodBy(uid, role, name),
+    at: '2026-12-31T04:00:00.000Z', key,
+    ...overrides
+});
+
+test('EOD snapshot: admin/manager/owner/center_manager create, agent/pending denied', async () => {
+    const path = ['reconciliations', '2026-12-30', 'snapshots', 'pre'];
+    await assertFails(setDoc(doc(db('agent'), ...path),
+        eodSnapshot('agent', 'user', 'Agent')));
+    await assertFails(setDoc(doc(db('pending'), ...path),
+        eodSnapshot('pending', 'user', 'New')));
+    // Actor stamp must be the real uid + real role.
+    await assertFails(setDoc(doc(db('manager'), ...path),
+        eodSnapshot('admin', 'admin', 'Admin')));
+    await assertSucceeds(setDoc(doc(db('manager'), ...path),
+        eodSnapshot('manager', 'manager', 'Manager')));
+    await assertSucceeds(getDoc(doc(db('owner'), ...path)));
+    await assertFails(getDoc(doc(db('agent'), ...path)));
+});
+
+test('EOD snapshot update: touched map only, never delete', async () => {
+    const path = ['reconciliations', '2026-12-30', 'snapshots', 'pre'];
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), ...path),
+            eodSnapshot('admin', 'admin', 'Admin'));
+    });
+    await assertSucceeds(updateDoc(doc(db('owner'), ...path), {
+        touched: { tx_existing: { q: 1, a: 50, del: false } }
+    }));
+    await assertFails(updateDoc(doc(db('admin'), ...path), { agg: [] }));
+    await assertFails(updateDoc(doc(db('agent'), ...path), {
+        touched: { tx_x: { q: 1, a: 1 } }
+    }));
+    await assertFails(deleteDoc(doc(db('admin'), ...path)));
+});
+
+test('EOD audit: append-only for EOD roles, actor-bound, key = doc id', async () => {
+    const base = ['reconciliations', '2026-12-30', 'audit'];
+    await assertSucceeds(setDoc(doc(db('owner'), ...base, 'eod_a1'),
+        eodAudit('owner', 'owner', 'Owner', 'eod_a1')));
+    await assertSucceeds(setDoc(doc(db('centerManager'), ...base, 'eod_a2'),
+        eodAudit('centerManager', 'center_manager', 'CM', 'eod_a2', { act: 'undo', undoOf: 'eod_a1' })));
+    await assertFails(setDoc(doc(db('agent'), ...base, 'eod_a3'),
+        eodAudit('agent', 'user', 'Agent', 'eod_a3')));
+    await assertFails(setDoc(doc(db('admin'), ...base, 'eod_a4'),
+        eodAudit('admin', 'admin', 'Admin', 'different_key')));
+    await assertFails(setDoc(doc(db('admin'), ...base, 'eod_a5'),
+        eodAudit('admin', 'admin', 'Admin', 'eod_a5', { reason: 'x' })));
+    await assertFails(updateDoc(doc(db('admin'), ...base, 'eod_a1'), { reason: 'changed reason' }));
+    await assertFails(deleteDoc(doc(db('admin'), ...base, 'eod_a1')));
+    await assertSucceeds(getDocs(collection(db('manager'), ...base)));
+    await assertFails(getDocs(collection(db('agent'), ...base)));
+});
+
+test('EOD correction Add: manager/owner stamped correction allowed, plain forge denied', async () => {
+    const correction = (uid, overrides = {}) => validTx({
+        clientTxId: `eod_${uid}`, docId: `tx_eod_${uid}`,
+        agentId: 'agent', agentName: 'Agent', deskId: null, sessionId: null,
+        actedByAdminUid: uid, eodCorrection: true,
+        eodKey: `eod_${uid}`, eodReason: 'Missing in app',
+        ...overrides
+    });
+    await assertSucceeds(setDoc(doc(db('manager'), 'transactions', 'tx_eod_manager'),
+        correction('manager')));
+    await assertSucceeds(setDoc(doc(db('owner'), 'transactions', 'tx_eod_owner'),
+        correction('owner')));
+    // Without the EOD stamp/reason, manager/owner still cannot forge.
+    await assertFails(setDoc(doc(db('manager'), 'transactions', 'tx_forge1'),
+        correction('manager', { eodCorrection: false })));
+    await assertFails(setDoc(doc(db('owner'), 'transactions', 'tx_forge2'),
+        correction('owner', { eodReason: '' })));
+    await assertFails(setDoc(doc(db('agent'), 'transactions', 'tx_forge3'),
+        correction('agent', { agentId: 'cashAgent' })));
+});
