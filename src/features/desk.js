@@ -493,7 +493,7 @@ export async function loadFloorMap(_hasRetried = false) {
                         </div>
                     </div>
                 `;
-            } else if (!desk.isPersonal) {
+            } else if (!desk.isPersonal && !isPersonalDrawerId(docSnap.id)) {
                 sharedDesksHTML += `
                     <div class="admin-form-card floor-desk-select-card" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" style="padding: 16px; margin-bottom: 12px; cursor: pointer; transition: transform 0.1s; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.02);" onclick="handleDeskSelect('${escapeJsSingleQuote(docSnap.id)}', '${escapeJsSingleQuote(desk.name)}', '${escapeJsSingleQuote(desk.status)}', '${escapeJsSingleQuote(desk.currentSessionId)}')">
                         <div style="display: flex; align-items: center; gap: 16px; min-width: 0; flex: 1;">
@@ -1268,7 +1268,7 @@ export async function initiateCloseDesk() {
                     <label for="close-retained-float" style="display:block; font-size:0.8rem; font-weight:800; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px; margin:14px 0 6px;">Retained Float Left in Drawer (Tk)</label>
                     <input type="number" id="close-retained-float" min="0" step="0.01" inputmode="decimal" placeholder="0" value="0" style="width:100%; box-sizing:border-box; padding:12px; border:1px solid var(--border-color); border-radius:10px; font-weight:800;">
                     <div style="font-size:0.8rem; color: var(--text-secondary); margin-top:8px;">Manager drop = counted cash − retained float.</div>
-                    <div id="close-live-variance" class="close-live-variance" role="status" aria-live="polite">Counted cash likhle variance ekhane dekhabe.</div>
+                    <div id="close-live-variance" class="close-live-variance" role="status" aria-live="polite">Enter counted cash to see variance.</div>
                 </div>
 
                 <div style="font-size: 0.8rem; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 12px;">Count Physical Stock</div>

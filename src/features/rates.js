@@ -1355,8 +1355,8 @@ export async function savePackageData() {
         const slot = row.querySelector('.edit-rate-timeslot').value.trim();
         const note = row.querySelector('.edit-rate-note').value.trim();
 
-        const baseOk = Number.isFinite(baseRaw) && baseRaw >= 0 && baseRaw <= MAX_RATE_VALUE;
-        const taxOk = Number.isFinite(taxRaw) && taxRaw >= 0 && taxRaw <= MAX_RATE_VALUE;
+        const baseOk = baseEl.value.trim() !== '' && Number.isFinite(baseRaw) && baseRaw >= 0 && baseRaw <= MAX_RATE_VALUE;
+        const taxOk = taxEl.value.trim() !== '' && Number.isFinite(taxRaw) && taxRaw >= 0 && taxRaw <= MAX_RATE_VALUE;
         const fnfOk = Number.isFinite(fnf) && fnf >= 0 && fnf <= MAX_FNF_COUNT;
         const textOk = callType.length > 0 && callType.length <= MAX_CALL_TYPE_LENGTH
             && pulse.length <= MAX_RATE_TEXT_LENGTH && slot.length <= MAX_RATE_TEXT_LENGTH

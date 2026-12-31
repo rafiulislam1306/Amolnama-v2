@@ -116,11 +116,13 @@ export function initHandoverCard() {
     const val = (id) => root.querySelector(id)?.value;
 
     function bind(s) {
-        root.querySelector('#ho-declare')?.addEventListener('click', () =>
+        root.querySelector('#ho-declare')?.addEventListener('click', () => {
+            const declaredCash = val('#ho-cash'), declaredMfs = val('#ho-mfs');
             act(store => store.declareHandover(dateStr,
                 { ...mineExpected, uid: me.uid, name: me.name },
-                { declaredCash: val('#ho-cash'), declaredMfs: val('#ho-mfs') }),
-            'Declaration saved'));
+                { declaredCash, declaredMfs }),
+            'Declaration saved');
+        });
         root.querySelectorAll('[data-ho-approve]').forEach(btn =>
             btn.addEventListener('click', () => {
                 const r = s.rows.find(x => x.uid === btn.dataset.hoApprove);
@@ -167,12 +169,12 @@ export function initHandoverCard() {
                     }
                 }, 'Saved');
             }));
-        root.querySelector('#ho-final')?.addEventListener('click', () =>
-            act(store => store.saveFinalCount(dateStr, summary(), {
-                finalCashCount: val('#ho-final-cash'),
-                finalMfsCount: val('#ho-final-mfs'),
-                reason: val('#ho-final-reason')
-            }), 'Final count saved'));
+        root.querySelector('#ho-final')?.addEventListener('click', () => {
+            const input = { finalCashCount: val('#ho-final-cash'),
+                finalMfsCount: val('#ho-final-mfs'), reason: val('#ho-final-reason') };
+            const s = summary();
+            act(store => store.saveFinalCount(dateStr, s, input), 'Final count saved');
+        });
     }
 
     render();

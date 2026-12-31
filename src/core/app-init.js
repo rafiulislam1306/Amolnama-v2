@@ -73,7 +73,9 @@ export async function initUserData(onComplete) {
     try {
         const realUser = AppState.realUser || AppState.currentUser;
         AppState.realUser = realUser;
-        const realDisplayName = realUser.displayName || AppState.realUserDisplayName || 'User';
+        // Never persist generic 'User': nickname-less phone accounts would
+        // all merge into one identity in handover/reports.
+        const realDisplayName = realUser.displayName || AppState.realUserDisplayName || '';
         const realUserDocRef = doc(db, 'users', realUser.uid);
         const todayStr = getStrictDate();
         // Perf: global catalog fetch is independent of the user doc — start
@@ -99,7 +101,7 @@ export async function initUserData(onComplete) {
                 // existing staff and stay approved. We never write
                 // approved:false onto an existing doc here.
                 if (isApprovedUser(realUserData) && !AppState.impersonatingUid && !readStoredImpersonation()
-                    && (realUserData.email !== (realUser.email || null) || realUserData.displayName !== realDisplayName)) {
+                    && realDisplayName && (realUserData.email !== (realUser.email || null) || realUserData.displayName !== realDisplayName)) {
                     // Perf: profile sync only when changed, never awaited —
                     // a write round-trip must not hold the splash screen.
                     setDoc(realUserDocRef, { email: realUser.email || null, displayName: realDisplayName }, { merge: true }).catch(() => {});

@@ -130,13 +130,15 @@ export function validateUserConfigChange({ actorUid, actorRole, targetUid, targe
         return fail('You cannot disable or unapprove your own account.');
     }
     const list = Array.isArray(users) ? users : [];
-    const countsAsAdmin = (role, approved, disabled) => ['admin', 'owner'].includes(role) && approved !== false && disabled !== true;
+    // Owner is observer and cannot manage users — only admin counts,
+    // else demoting the sole admin to owner locks user management.
+    const countsAsAdmin = (role, approved, disabled) => role === 'admin' && approved !== false && disabled !== true;
     if (countsAsAdmin(targetCurrentRole, targetCurrentlyApproved, false)
         && !countsAsAdmin(newRole, newApproved, newDisabled)
         && list.length > 0) {
         const remaining = list.filter(u => u && u.id !== targetUid
             && countsAsAdmin(u.role || 'user', u.approved, u.disabled === true)).length;
-        if (remaining === 0) return fail('This is the last approved admin/owner. Promote someone else first.');
+        if (remaining === 0) return fail('This is the last approved Center Admin. Promote someone else first.');
     }
     return { ok: true, reason: '' };
 }
@@ -623,6 +625,12 @@ export async function saveSettings() {
     }
 
     syncCatalogDraftFromDom();
+    const catalogNames = Object.values(AppState.globalCatalog || {})
+        .filter(c => c && c.isActive !== false).map(c => String(c.name || '').trim().toLowerCase());
+    if (catalogNames.some(n => !n) || new Set(catalogNames).size !== catalogNames.length) {
+        showAppAlert("Duplicate Item", "Item names must be filled and unique. Fix duplicates, then publish.");
+        return;
+    }
     const saveBtn = document.getElementById('admin-save-settings-btn');
     setButtonLoading(saveBtn, true, 'Publishing...');
     try {

@@ -142,6 +142,10 @@ service cloud.firestore {
       let path = /databases/$(database)/documents/reconciliations/$(p[2] + '-' + p[1] + '-' + p[0]);
       return exists(path) && get(path).data.get('state', '') in ['submitted', 'locked'];
     }
+    function dayLockedKey(dateKey) {
+      let path = /databases/$(database)/documents/reconciliations/$(dateKey);
+      return exists(path) && get(path).data.get('state', '') in ['submitted', 'locked'];
+    }
     function rolloverClaimedByMe() {
       return get(/databases/$(database)/documents/global/system_status)
         .data.get('rolloverClaimBy', '') == uid();
@@ -549,7 +553,7 @@ service cloud.firestore {
     // Admin approve/correct + final count. No auto amount.
     match /cash_handovers/{dateKey} {
       allow read: if isManagerOrHigher() && eodDateKeyOk(dateKey);
-      allow create, update: if isManagerOrHigher() && eodDateKeyOk(dateKey)
+      allow create, update: if isManagerOrHigher() && eodDateKeyOk(dateKey) && !dayLockedKey(dateKey)
         && isNum(request.resource.data.get('finalCashCount', -1), 0, 10000000)
         && optNum(request.resource.data, 'finalMfsCount', 0, 10000000)
         && request.resource.data.get('byUid', '') == uid();
@@ -557,7 +561,7 @@ service cloud.firestore {
       match /agents/{agentUid} {
         allow read: if eodDateKeyOk(dateKey)
           && (uid() == agentUid && isApproved() || isManagerOrHigher());
-        allow create, update: if eodDateKeyOk(dateKey)
+        allow create, update: if eodDateKeyOk(dateKey) && !dayLockedKey(dateKey)
           && request.resource.data.get('uid', '') == agentUid
           && isNum(request.resource.data.get('declaredCash', -1), 0, 10000000)
           && isNum(request.resource.data.get('declaredMfs', -1), 0, 10000000)
@@ -569,6 +573,7 @@ service cloud.firestore {
               || (uid() == agentUid && isApproved()
                   && request.resource.data.get('status', '') == 'declared'
                   && request.resource.data.get('receivedCash', null) == null
+                  && request.resource.data.get('receivedMfs', null) == null
                   && request.resource.data.get('declaredByUid', '') == uid()));
         allow delete: if false;
       }

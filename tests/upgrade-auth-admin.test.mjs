@@ -238,7 +238,7 @@ test('hierarchy (old rule): Center Admin manages all roles incl. owner; owner ca
 
     // Last approved admin/owner cannot be demoted (kept safety)
     const solo = [{ id: 'adm1', role: 'admin' }, { id: 'usr1', role: 'user' }];
-    assert.equal(validateUserConfigChange({ ...base, users: solo, actorUid: 'adm1', actorRole: 'admin', targetUid: 'adm1', targetCurrentRole: 'admin', newRole: 'owner' }).ok, true); // still privileged
+    assert.equal(validateUserConfigChange({ ...base, users: solo, actorUid: 'adm1', actorRole: 'admin', targetUid: 'adm1', targetCurrentRole: 'admin', newRole: 'owner' }).ok, false); // sole admin -> owner locks user management (owner observer)
     const solo2 = [{ id: 'adm1', role: 'admin' }, { id: 'adm2', role: 'admin' }];
     assert.equal(validateUserConfigChange({ ...base, users: solo2, actorUid: 'adm1', actorRole: 'admin', targetUid: 'adm2', targetCurrentRole: 'admin', newRole: 'user' }).ok, true); // adm1 remains
     const soloAdmin = [{ id: 'adm1', role: 'admin' }, { id: 'adm2', role: 'admin', approved: false }];

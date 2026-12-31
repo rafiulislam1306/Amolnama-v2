@@ -77,8 +77,9 @@ function pickLatestSession(sessions = [], deskId) {
 function txIdentityKeys(tx) {
     if (!tx || typeof tx !== 'object') return [];
     const keys = [];
-    if (tx.clientTxId) keys.push(`doc:${tx.clientTxId}`);
-    if (tx.docId) keys.push(`doc:${tx.docId}`);
+    const norm = (v) => String(v).replace(/^tx_/, '');
+    if (tx.clientTxId) keys.push(`doc:${norm(tx.clientTxId)}`);
+    if (tx.docId) keys.push(`doc:${norm(tx.docId)}`);
     if (tx.agentId && tx.id !== undefined && tx.id !== null && tx.receiptNo) {
         keys.push(`composite:${tx.agentId}|${tx.id}|${tx.receiptNo}`);
     }

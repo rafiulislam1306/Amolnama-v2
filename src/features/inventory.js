@@ -71,7 +71,7 @@ export function getAvailableStock(itemName) {
             sessionId: AppState.currentSessionId,
             dateStr: todayStr
         })) {
-            let txNorm = getNormalizedTrackAs(tx.trackAs);
+            let txNorm = getNormalizedTrackAs(tx.trackAs || tx.name);
             if (txNorm === trackAs) {
                 stock += getInventoryChange(tx); 
             }
@@ -113,10 +113,8 @@ export function buildAvailableStockMap() {
         if (!txBelongsToDeskOnDate(tx, { deskId, sessionId, dateStr: todayStr })) continue;
         if (tx.name === 'Physical Cash' || tx.name === 'ERS Flexiload') continue;
 
-        const txTrackNorm = resolveNorm(tx.trackAs);
         const txInvNorm = resolveNorm(tx.trackAs || tx.name);
         if (!txInvNorm || !groupsSet.has(txInvNorm)) continue;
-        if (txTrackNorm !== txInvNorm) continue;
 
         let delta = 0;
         const q = Math.abs(Math.trunc(num(tx.qty)));

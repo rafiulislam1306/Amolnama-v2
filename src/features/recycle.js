@@ -675,6 +675,12 @@ export async function submitRecycleApplication() {
         return;
     }
 
+    if (activeRecycleSimsList.some(s => s.recycledNumber === number
+        && !['completed', 'cancelled'].includes(s.status))) {
+        markInputError(numberEl);
+        showAppAlert("Duplicate Number", "This number already has an active recycle entry.");
+        return;
+    }
     const docData = {
         recycledNumber: number,
         alternativeNumber: alt,

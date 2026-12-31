@@ -164,13 +164,15 @@ export async function finalSubmit(ctx) {
     const version = submitVersion(ctx.dayState);
     const { payload, errors: payloadBuildErrors, sheetUnmapped } = buildSubmitPayload({
         dateStr: ctx.dateStr, match: ctx.match,
-        transactions: ctx.transactions || [], version
+        transactions: ctx.transactions || [], version,
+        handoverSummary: ctx.handoverSummary || null
     });
     const payloadErrors = [...payloadBuildErrors, ...validatePayload(payload)];
     const checklist = submitChecklist({
         match: ctx.match, proof: ctx.proof,
         unmappedItems: ctx.unmappedItems || [], variances: ctx.variances || [],
-        dayState: ctx.dayState, config, payload, payloadErrors, sheetUnmapped
+        dayState: ctx.dayState, config, payload, payloadErrors, sheetUnmapped,
+        handoverSummary: ctx.handoverSummary || null
     });
     if (checklist.alreadySubmitted) {
         return { alreadySubmitted: true, dayState: ctx.dayState, payload };

@@ -56,14 +56,14 @@ export function validateStockIn(input = {}, { todayStr = '' } = {}) {
             errors.push('Date cannot be in the future.');
         }
     }
-    if (!item || item.length > 80 || item.startsWith('=')) errors.push('Select an item or model.');
+    if (!item || item.length > 80 || /^[=+\-@\t]/.test(item)) errors.push('Select an item or model.');
     if (!Number.isInteger(qty) || qty < 1 || qty > 100000) {
         errors.push('Quantity must be a whole number from 1 to 100,000.');
     }
     if (!(liftingPrice > 0) || liftingPrice > 10000000) {
         errors.push('Enter a valid lifting price.');
     }
-    if (!invoice) errors.push('Enter the invoice number.');
+    if (!invoice || /^[=+\-@\t]/.test(invoice)) errors.push('Enter the invoice number.');
     return {
         ok: errors.length === 0,
         errors,

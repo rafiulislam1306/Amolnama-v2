@@ -54,9 +54,9 @@ export function computeLiveCashVariance(expectedCash, countedRaw) {
 }
 
 export function formatLiveVarianceLabel(result) {
-    if (!result) return 'Counted cash likhle variance ekhane dekhabe.';
+    if (!result) return 'Enter counted cash to see variance.';
     const abs = Math.abs(result.variance).toLocaleString('en-IN');
-    if (result.state === 'exact') return 'Variance: 0 Tk — drawer milche ✓';
-    if (result.state === 'over') return `Variance: +${abs} Tk beshi`;
-    return `Variance: −${abs} Tk kom (shortage)`;
+    if (result.state === 'exact') return 'Variance: 0 Tk — Exact ✓';
+    if (result.state === 'over') return `Variance: +${abs} Tk over`;
+    return `Variance: −${abs} Tk short`;
 }

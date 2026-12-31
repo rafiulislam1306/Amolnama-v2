@@ -175,7 +175,8 @@ export function findDuplicateGroups(users) {
         const byKey = new Map();
         list.forEach(u => keysOf(u).filter(([k]) => k === kind)
             .forEach(([, v]) => byKey.set(v, [...(byKey.get(v) || []), u])));
-        byKey.forEach((members, key) => {
+        byKey.forEach((raw, key) => {
+            const members = [...new Map(raw.map(m => [m.id, m])).values()];
             if (members.length < 2) return;
             const sig = members.map(m => m.id).sort().join('|');
             if (seen.has(sig)) return;

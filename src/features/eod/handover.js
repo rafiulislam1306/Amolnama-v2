@@ -11,7 +11,7 @@ const num = (v, f = 0) => { const n = Number(v); return Number.isFinite(n) ? n :
 export const round2 = (v) => Math.round(num(v) * 100) / 100;
 
 function amountCheck(value, label, errors) {
-    const n = num(value, NaN);
+    const n = value === '' || value == null ? NaN : num(value, NaN);
     if (!Number.isFinite(n) || n < 0 || n > 10000000) {
         errors.push(`${label} must be 0 or more.`);
         return 0;
@@ -25,7 +25,7 @@ function amountCheck(value, label, errors) {
 // records stay per-uid and untouched.
 export const identityKey = (name, uid) => {
     const n = clean(name).toLowerCase().replace(/[^a-z0-9\u0980-\u09FF]+/g, ' ').trim();
-    return n && n !== 'agent' && n !== clean(uid).toLowerCase()
+    return n && !['agent','user','unknown','staff'].includes(n) && n !== clean(uid).toLowerCase()
         ? `name:${n}` : `uid:${clean(uid)}`;
 };
 

@@ -45,8 +45,8 @@ test('live cash variance: pending until counted, then exact/over/short', () => {
     assert.equal(computeLiveCashVariance(1000, '1050').state, 'over');
     assert.equal(computeLiveCashVariance(1000, '900').variance, -100);
     assert.match(formatLiveVarianceLabel(null), /variance/);
-    assert.match(formatLiveVarianceLabel(computeLiveCashVariance(1000, 1000)), /milche/);
-    assert.match(formatLiveVarianceLabel(computeLiveCashVariance(1000, 900)), /shortage/);
+    assert.match(formatLiveVarianceLabel(computeLiveCashVariance(1000, 1000)), /Exact/);
+    assert.match(formatLiveVarianceLabel(computeLiveCashVariance(1000, 900)), /short/);
 });
 
 test('redesign keeps familiar structure: 5 tabs same order, CASH/MFS, categories', () => {
