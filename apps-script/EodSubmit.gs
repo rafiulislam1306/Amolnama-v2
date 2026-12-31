@@ -1194,6 +1194,12 @@ function eodSubmit_(payload, env) {
   eodLogRepair_(logSheet, env, payload.submitId, payload.date,
     payload.tab, payload.by, repair);
 
+  // Device dropdown validation may list handsets only; clear it on
+  // the device input block BEFORE writing (clear+retry per cell is
+  // not enough in GAS without a flush). Payload is already validated.
+  if (typeof sheet.clearValidations === 'function') {
+    sheet.clearValidations('A39:C53');
+  }
   plan.writes.forEach(function (w) { sheet.setValue(w.cell, w.value); });
 
   var notes = [];
@@ -1570,6 +1576,7 @@ function eodGasSheet_(sheet) {
       apply(range);
     } catch (err) {
       range.clearDataValidations();
+      SpreadsheetApp.flush();
       apply(range);
     }
   }
@@ -1591,6 +1598,10 @@ function eodGasSheet_(sheet) {
       var rows = Math.min(sheet.getMaxRows(), maxRows || 1200);
       var cols = Math.min(sheet.getMaxColumns(), 30);
       return sheet.getRange(1, 1, rows, cols).getFormulas();
+    },
+    clearValidations: function (a1) {
+      sheet.getRange(a1).clearDataValidations();
+      SpreadsheetApp.flush();
     },
     appendRow: function (row) {
       sheet.appendRow(row);

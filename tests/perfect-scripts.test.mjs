@@ -639,6 +639,8 @@ test('EOD endpoint: strict validation retry, specific error, header row not repa
   // GAS adapter clears validation on the one cell and retries.
   const src = fs.readFileSync('apps-script/EodSubmit.gs', 'utf8');
   assert.match(src, /clearDataValidations\(\)/);
+  assert.match(src, /clearValidations\('A39:C53'\)/);
+  assert.match(src, /SpreadsheetApp\.flush\(\)/);
   assert.doesNotMatch(src, /Endpoint error\. Nothing was confirmed/);
   // Section-header row (Master Handset: label in A, blank B/C) is
   // intentional blank, not a formula hole.
