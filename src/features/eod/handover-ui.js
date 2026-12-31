@@ -1,3 +1,4 @@
+import { normalizeRole } from '../../utils/roles.js';
 // Cash Handover card — Center tab, all approved staff.
 // Agent: declare actual Cash+MFS. Manager/Owner/Admin: approve or
 // correct each agent, enter final count. Minimal English, numbers first.
@@ -21,7 +22,7 @@ export function initHandoverCard() {
     const me = {
         uid: AppState.realUser?.uid || AppState.currentUser.uid,
         name: AppState.userNickname || AppState.userDisplayName || 'Me',
-        role: String(AppState.currentUserRole || '').toLowerCase()
+        role: normalizeRole(AppState.currentUserRole)
     };
     const manager = canApproveHandover(me.role);
     let records = [], finalCount = null, rosterUsers = [], rosterError = '', busy = false, error = '', notice = '';

@@ -1,3 +1,4 @@
+import { normalizeRole } from '../../utils/roles.js';
 // src/features/eod/lock-store.js
 //
 // Phase 3 execution: day-state read, accept variance, Lock Day, Reopen.
@@ -42,7 +43,7 @@ export function currentActor() {
     return {
         uid: AppState.currentUser?.uid || null,
         name: AppState.userNickname || AppState.userDisplayName || 'Unknown',
-        role: String(AppState.currentUserRole || '').toLowerCase()
+        role: normalizeRole(AppState.currentUserRole)
     };
 }
 

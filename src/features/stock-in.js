@@ -16,10 +16,9 @@ import {
 import { endpointConfig, hashString } from '../utils/sheet-endpoint.js';
 import { offlineBlock } from '../utils/online-guard.js';
 
-export const STOCK_IN_ROLES = ['admin', 'manager', 'center_manager', 'owner'];
-export function canStockIn(role) {
-    return STOCK_IN_ROLES.includes(String(role || '').toLowerCase());
-}
+import { MANAGER_ROLES, isManagerRole } from '../utils/roles.js';
+export const STOCK_IN_ROLES = MANAGER_ROLES;
+export const canStockIn = isManagerRole;
 
 function clean(value) {
     return String(value === null || value === undefined ? '' : value)

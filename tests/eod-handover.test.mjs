@@ -229,3 +229,32 @@ test('Sumon exact live shape: one Approved Floor Agent shows once', () => {
         assert.equal(r.length, 1, role);
     }
 });
+
+test('super_admin actor: roster loads, Sumon shows once (role variants)', async () => {
+    const { canApproveHandover } = await import('../src/features/eod/handover.js');
+    const { canUseEod } = await import('../src/features/eod/eod-ui.js');
+    const { canLockDay, canReopenDay } = await import('../src/features/eod/lock.js');
+    for (const role of ['super_admin', 'Super Admin', 'super-admin', ' SUPER_ADMIN ']) {
+        assert.equal(canApproveHandover(role), true, role);
+        assert.equal(canUseEod(role), true, role);
+        assert.equal(canLockDay(role), true, role);
+        assert.equal(canReopenDay(role), true, role);
+    }
+    assert.equal(canApproveHandover('user'), false);
+    assert.equal(canReopenDay('manager'), false);
+    // loadHandovers gate: super_admin actor must take the manager
+    // branch (roster load), not the own-doc-only branch.
+    const store = fs.readFileSync('src/features/eod/handover-store.js', 'utf8');
+    assert.match(store, /canApproveHandover\(a\.role\)/);
+    assert.match(store, /normalizeRole\(AppState\.currentUserRole\)/);
+    assert.match(fs.readFileSync('src/features/stock-in.js', 'utf8'),
+        /export const canStockIn = isManagerRole;/);
+    const users = [
+        { uid: 'rafi', nickname: 'Rafi', role: 'super_admin', approved: true },
+        { uid: 'sumon', nickname: 'Sumon', role: 'user', approved: true },
+        { uid: 'wahid', nickname: 'Wahid', role: 'user', approved: true }
+    ];
+    const s = handoverSummary([], handoverRoster(users, []), null);
+    assert.equal(s.rows.filter(r => r.name === 'Sumon').length, 1);
+    assert.match(s.detail, /Sumon/);
+});

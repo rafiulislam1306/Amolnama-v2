@@ -2,9 +2,9 @@
 // No auto amount: agent declares actual Cash+MFS given; manager
 // approves or enters received amount with reason; final physical
 // count gates the Sheet rows. See Perfect-Sheet-Script-Design.md.
-export const HANDOVER_MANAGER_ROLES = ['admin', 'manager', 'owner', 'center_manager'];
-export const canApproveHandover = (role) =>
-    HANDOVER_MANAGER_ROLES.includes(String(role || '').toLowerCase());
+import { MANAGER_ROLES, isManagerRole, normalizeRole } from '../../utils/roles.js';
+export const HANDOVER_MANAGER_ROLES = MANAGER_ROLES;
+export const canApproveHandover = isManagerRole;
 
 const clean = (v) => String(v ?? '').trim().replace(/\s+/g, ' ');
 const num = (v, f = 0) => { const n = Number(v); return Number.isFinite(n) ? n : f; };
@@ -66,7 +66,7 @@ export function expectedByAgent(transactions, dateStr) {
 // approvers, not roster rows, unless they had day activity (then
 // they are already in expected). Expected rows win (app cash);
 // roster-only rows start at 0. Duplicate accounts merge by identity.
-const normRole = (v) => clean(v).toLowerCase().replace(/[\s-]+/g, '_');
+const normRole = normalizeRole;
 const APPROVER_ONLY_ROLES = ['manager', 'owner', 'center_manager',
     'floor_manager', 'system_owner'];
 const isApprovedUser = (u) =>

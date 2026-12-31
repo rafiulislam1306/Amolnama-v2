@@ -27,7 +27,8 @@ import {
 } from './lock.js';
 import { escapeHtml, formatToGBDate, getBusinessISODate, num } from '../../utils/helpers.js';
 
-export const EOD_ROLES = ['admin', 'manager', 'owner', 'center_manager'];
+import { MANAGER_ROLES, isManagerRole } from '../../utils/roles.js';
+export const EOD_ROLES = MANAGER_ROLES;
 
 export function isEodEnabled(state = AppState, loc = (typeof window !== 'undefined' ? window.location : null),
     storage = (typeof window !== 'undefined' ? window.localStorage : null)) {
@@ -39,9 +40,7 @@ export function isEodEnabled(state = AppState, loc = (typeof window !== 'undefin
     return false;
 }
 
-export function canUseEod(role) {
-    return EOD_ROLES.includes(String(role || '').toLowerCase());
-}
+export const canUseEod = isManagerRole;
 
 const fmt = (n) => num(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const signed = (n) => `${num(n) > 0 ? '+' : ''}${fmt(n)}`;

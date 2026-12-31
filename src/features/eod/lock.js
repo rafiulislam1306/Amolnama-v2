@@ -18,6 +18,7 @@
 
 // Local copies of tiny helpers (not imported from modify.js: that would
 // pull modify+matching into the main bundle; they stay lazy chunks).
+import { MANAGER_ROLES, isAdminRole, isManagerRole } from '../../utils/roles.js';
 export function dateKeyOf(dateStr) {
     const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(dateStr || '').trim());
     return m ? `${m[3]}-${m[2]}-${m[1]}` : String(dateStr || '').replace(/\//g, '-');
@@ -37,15 +38,10 @@ export function validateReason(reason) {
 
 export const LOCKED_STATES = ['submitted', 'locked'];
 export const isLockedState = (state) => LOCKED_STATES.includes(state);
-export const EOD_LOCK_ROLES = ['admin', 'manager', 'owner', 'center_manager'];
-
-export function canLockDay(role) {
-    return EOD_LOCK_ROLES.includes(String(role || '').toLowerCase());
-}
+export const EOD_LOCK_ROLES = MANAGER_ROLES;
+export const canLockDay = isManagerRole;
 // Reopen is Admin (Rafi) only — Eric's decision, also enforced in rules.
-export function canReopenDay(role) {
-    return String(role || '').toLowerCase() === 'admin';
-}
+export const canReopenDay = isAdminRole;
 
 function num(value, fallback = 0) {
     const n = Number(value);

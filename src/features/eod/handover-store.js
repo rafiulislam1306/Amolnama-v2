@@ -1,3 +1,4 @@
+import { normalizeRole } from '../../utils/roles.js';
 // Cash handover Firestore store. Spark: 1 doc/agent/day + 1 final
 // doc/day, no listeners. Reads: manager = agents collection + final
 // (<= ~10), agent = own doc only. Each action = 1 write, audit
@@ -25,7 +26,7 @@ function actor() {
     return {
         uid: AppState.realUser?.uid || AppState.currentUser.uid,
         name: AppState.userNickname || AppState.userDisplayName || 'Unknown',
-        role: String(AppState.currentUserRole || '').toLowerCase()
+        role: normalizeRole(AppState.currentUserRole)
     };
 }
 // Eric decision 2026-12-31: offline cash is blocked, never queued.

@@ -1,3 +1,4 @@
+import { normalizeRole } from '../../utils/roles.js';
 // src/features/eod/submit-store.js
 //
 // Phase 4 execution: Final Submit + submitted-day Reopen.
@@ -58,7 +59,7 @@ export function currentActor() {
     return {
         uid: AppState.currentUser?.uid || null,
         name: AppState.userNickname || AppState.userDisplayName || 'Unknown',
-        role: String(AppState.currentUserRole || '').toLowerCase()
+        role: normalizeRole(AppState.currentUserRole)
     };
 }
 
