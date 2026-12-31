@@ -39,7 +39,7 @@ test('proof balanced math', () => {
   assert.ok(!proofState({ sourceRows: 319, countedRows: 317, duplicateRows: 1, skippedRows: 0 }).balanced);
 });
 
-test('UI contract: 44px targets, sticky summary, stepper, no inline grid rows', () => {
+test('UI contract: 48px targets, sticky summary, stepper, no inline grid rows', () => {
   const ui = fs.readFileSync('src/features/eod/eod-ui.js', 'utf8');
   assert.match(ui, /min-height:48px/);
   assert.match(ui, /position:sticky/);
@@ -47,4 +47,17 @@ test('UI contract: 44px targets, sticky summary, stepper, no inline grid rows', 
   assert.match(ui, /aria-pressed/);
   assert.match(ui, /focus-visible/);
   assert.ok(!ui.includes('grid-template-columns:1.2fr'), 'old cramped 5-col row removed');
+});
+
+test('UI copy: professional English only, no Banglish, short labels', () => {
+  const ui = fs.readFileSync('src/features/eod/eod-ui.js', 'utf8');
+  const banglish = ['File dao', 'Sob matched', 'Quantity mile na', 'Taka mile na',
+    'App-e entry nai', 'Report-e nai', 'Mileche', 'Bad deya', 'khujo', 'porchi',
+    'korchi', 'milacchi', 'hobe na', 'paoya', 'paoni', 'theke sheet', 'Sudhu',
+    'chena jayni', 'Difference nai', 'sob matched', 'Ei item', 'check koro'];
+  for (const word of banglish) assert.ok(!ui.includes(word), `Banglish remains: ${word}`);
+  for (const label of ['Day Close', 'Upload report', 'All matched', 'Differences',
+    'File check', 'No report loaded', 'Reading report']) {
+    assert.ok(ui.includes(label), `missing English label: ${label}`);
+  }
 });
