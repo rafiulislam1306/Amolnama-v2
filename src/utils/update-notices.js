@@ -22,6 +22,14 @@ export const UPDATE_NOTICES = [
     }
     ,
     {
+        id: '2026-12-31-standard-management',
+        date: '2026-12-31',
+        lines: [
+            'Cash Handover: enter the actual Cash and MFS amount. Blank is not accepted.',
+            'Close Desk variance is now shown in English.'
+        ]
+    },
+    {
         id: '2026-12-31-cash-handover',
         date: '2026-12-31',
         lines: [
