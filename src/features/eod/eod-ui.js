@@ -1,9 +1,13 @@
 // src/features/eod/eod-ui.js
-// Phase 1 (read-only) EOD Reconciliation card in the Center tab.
+// EOD Reconciliation card in the Center tab (Phase 1 read-only match +
+// Phase 2 modify/re-check).
 // Hard rules (Eric, 2026-12-31):
 // - Feature flag OFF = app exactly as today (renders nothing, no styles,
-//   no listeners).
-// - Read-only: no modify, no Final Submit, no Sheet write in Phase 1.
+//   no listeners; modify modules are lazy-loaded only on action tap).
+// - Modify: Admin/Manager/Owner only, reason required, snapshot before
+//   first change, audit + undo per change, local re-check after each
+//   change (Spark: no day refetch, no listeners).
+// - Final Submit stays disabled (Phase 4). No Sheet write.
 // - Raw AgentWise file is parsed on-device and never stored/uploaded.
 // Flag: global/settings.eodReconciliation, or preview override (?eod=1 /
 // localStorage amolnama_eod_preview=1).
@@ -143,6 +147,34 @@ const EOD_CSS = `
 .eod-excluded{padding:0 14px 12px;font-size:.85rem;color:var(--text-secondary)}
 .eod-actions{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
 .eod-actions button{min-height:48px;padding:10px 16px;border-radius:12px;border:1px solid var(--border-color);background:var(--surface-color);color:var(--text-secondary);font-weight:700;opacity:.6;flex:1;min-width:150px}
+.eod-row-actions{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+.eod-act{min-height:48px;padding:8px 16px;border-radius:12px;border:1px solid #15803d;background:var(--surface-color);color:#15803d;font-weight:800;cursor:pointer}
+.eod-act.danger{border-color:#b91c1c;color:#b91c1c}
+.eod-act:disabled{opacity:.5;cursor:default}
+.eod-notice{margin-top:14px;border:1px solid #15803d;border-radius:12px;padding:12px;color:#15803d;font-weight:700}
+.eod-sheet-back{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:60;display:flex;align-items:flex-end;justify-content:center}
+.eod-sheet{background:var(--surface-color);color:var(--text-primary);width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:18px;max-height:92vh;overflow:auto}
+@media (min-width:640px){.eod-sheet-back{align-items:center}.eod-sheet{border-radius:18px}}
+.eod-sheet h4{margin:0 0 4px;font-size:1.05rem;font-weight:800}
+.eod-sheet .sub{color:var(--text-secondary);font-size:.88rem;margin-bottom:12px}
+.eod-field{display:block;margin-bottom:12px;font-size:.8rem;font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:var(--text-secondary)}
+.eod-field input,.eod-field select{display:block;width:100%;min-height:48px;font-size:16px;margin-top:6px;padding:8px 12px;border-radius:12px;border:1px solid var(--border-color);background:var(--surface-color);color:var(--text-primary);box-sizing:border-box}
+.eod-pay{display:flex;gap:8px;margin:6px 0 12px}
+.eod-pay button{flex:1;min-height:48px;border-radius:12px;border:1px solid var(--border-color);background:var(--surface-color);color:var(--text-primary);font-weight:800;cursor:pointer}
+.eod-pay button[aria-pressed="true"]{background:#15803d;color:#fff;border-color:#15803d}
+.eod-entry{display:flex;gap:8px;align-items:center;min-height:48px;padding:8px 12px;border:1px solid var(--border-color);border-radius:12px;margin-bottom:8px;cursor:pointer;font-size:.92rem}
+.eod-entry input{width:20px;height:20px;flex:none}
+.eod-sheet-actions{display:flex;gap:8px;margin-top:4px}
+.eod-sheet-actions button{flex:1;min-height:52px;border-radius:12px;font-weight:800;cursor:pointer;border:1px solid var(--border-color);background:var(--surface-color);color:var(--text-primary)}
+.eod-sheet-actions .confirm{background:#15803d;border-color:#15803d;color:#fff}
+.eod-sheet-actions .confirm.danger{background:#b91c1c;border-color:#b91c1c}
+.eod-sheet-actions button:disabled{opacity:.55;cursor:default}
+.eod-sheet-error{border:1px solid #b91c1c;border-radius:12px;padding:10px 12px;color:#b91c1c;font-weight:700;margin-bottom:12px}
+.eod-hist{padding:0 14px 12px}
+.eod-hist-row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:10px 0;border-top:1px solid var(--border-color);font-size:.88rem}
+.eod-hist-row .meta{color:var(--text-secondary);font-size:.8rem}
+.eod-undo{min-height:48px;padding:8px 14px;border-radius:12px;border:1px solid var(--border-color);background:var(--surface-color);color:var(--text-primary);font-weight:800;cursor:pointer}
+.eod-undo:disabled{opacity:.5}
 @media (prefers-reduced-motion:reduce){.eod-progress .bar i{transition:none}}
 `;
 function ensureStyles() {
@@ -161,38 +193,88 @@ function statusBadge(status) {
     return `<span class="eod-badge" style="color:${SEV_COLOR[meta.severity]}">${mark}${escapeHtml(meta.label)}</span>`;
 }
 
-function rowHtml(r) {
+const ACTION_LABEL = { add: 'Add entry', modify: 'Modify', delete: 'Delete entry' };
+
+function rowHtml(r, rowIndex, actions, busy) {
     const sev = severityOf(r.status);
     const delta = isDifference(r)
         ? `<span class="eod-delta" style="color:${SEV_COLOR[sev]}">${signed(r.qtyDelta)} · ৳${signed(r.amountDelta)}</span>`
         : '<span></span>';
+    const buttons = (actions || []).length ? `<span class="eod-row-actions">${actions.map(a =>
+        `<button type="button" class="eod-act${a === 'delete' ? ' danger' : ''}" data-eod-action="${a}" data-eod-row="${rowIndex}" ${busy ? 'disabled' : ''}>${ACTION_LABEL[a]}</button>`).join('')}</span>` : '';
     return `<div class="eod-row sev-${sev}">
         <span class="item">${escapeHtml(r.item)}</span>${statusBadge(r.status)}
         <span class="eod-nums">Report <b>${fmt(r.reportQty)}</b> · ৳${fmt(r.reportAmount)} &nbsp;|&nbsp; App <b>${fmt(r.appQty)}</b> · ৳${fmt(r.appAmount)}</span>${delta}
         ${r.note ? `<details class="eod-note"><summary>Details</summary>${escapeHtml(r.note)}</details>` : ''}
+        ${buttons}
     </div>`;
 }
 
-function listHtml(rows, { filter, query }) {
+function listHtml(rows, { filter, query }, actionsFor, busy) {
     const visible = filterRows(rows, { filter, query });
     if (!visible.length) {
         return `<div class="eod-empty">${filter === 'diff' && !query ? '✓ All matched' : 'No results'}</div>`;
     }
+    const indexOf = new Map(rows.map((r, i) => [r, i]));
     return groupRowsByAgent(visible).map(g => `
         <details class="eod-group" ${g.diffCount ? 'open' : ''}>
             <summary>${escapeHtml(g.agent)}
                 <span class="count ${g.diffCount ? 'eod-bad' : 'eod-ok'}">${g.diffCount ? `⚠ ${g.diffCount}` : '✓'} · ${g.rows.length}</span>
             </summary>
-            ${g.rows.map(rowHtml).join('')}
+            ${g.rows.map(r => rowHtml(r, indexOf.get(r), actionsFor(r), busy)).join('')}
         </details>`).join('');
 }
 
-export function renderEodResult(container, { dateStr, aggregate, match }) {
+// deps (modify logic + matchDay) are injected by initEodCard from lazy
+// chunks; without them the result is read-only (no action buttons).
+export function renderEodResult(container, { dateStr, aggregate, match, transactions = [], deps = null }) {
     const proof = proofState(aggregate.recon || {});
-    const diffs = match.differences || [];
-    const rows = match.rows || [];
-    const state = { filter: diffs.length ? 'diff' : 'all', query: '' };
-    container.innerHTML = `
+    const canModify = Boolean(deps && deps.modify && deps.matchDay)
+        && canUseEod(AppState.currentUserRole);
+    const state = {
+        filter: (match.differences || []).length ? 'diff' : 'all', query: '',
+        match, transactions: [...transactions],
+        busy: false, notice: '', error: '',
+        history: null, historyOpen: false, historyError: '',
+        snapshotState: { checked: false, exists: false, touched: new Set() }
+    };
+    const actionsFor = (r) => canModify ? deps.modify.actionsForRow(r) : [];
+    let storePromise = null;
+    const loadStore = () => storePromise || (storePromise = import('./modify-store.js'));
+
+    function historyHtml() {
+        if (!canModify) return '';
+        let body = '';
+        if (state.historyError) {
+            body = `<div class="eod-sheet-error" role="alert">⚠ ${escapeHtml(state.historyError)}</div>
+                <button type="button" class="eod-undo" data-eod-history-retry>Retry</button>`;
+        } else if (state.history === null) {
+            body = '<div class="eod-excluded">Tap to load</div>';
+        } else if (!state.history.length) {
+            body = '<div class="eod-excluded">No changes yet</div>';
+        } else {
+            const undone = new Set(state.history.filter(h => h.act === 'undo').map(h => h.undoOf));
+            const label = { add: 'Added', modify: 'Modified', delete: 'Deleted', undo: 'Undone' };
+            body = state.history.map(h => {
+                const canUndo = h.act !== 'undo' && !undone.has(h.key);
+                return `<div class="eod-hist-row">
+                    <span><b>${escapeHtml(label[h.act] || h.act)}</b> · ${escapeHtml(h.agent)} · ${escapeHtml(h.item)}<br>
+                    <span class="meta">${fmt(h.before?.q)} · ৳${fmt(h.before?.a)} → ${h.after?.del ? 'Trash' : `${fmt(h.after?.q)} · ৳${fmt(h.after?.a)}`} · ${escapeHtml(h.reason || '')}<br>
+                    ${escapeHtml(h.by?.name || '')} · ${escapeHtml(String(h.at || '').slice(0, 16).replace('T', ' '))}</span></span>
+                    ${canUndo ? `<button type="button" class="eod-undo" data-eod-undo="${escapeHtml(h.key)}" ${state.busy ? 'disabled' : ''}>Undo</button>` : '<span></span>'}
+                </div>`;
+            }).join('');
+        }
+        return `<details class="eod-fold" data-eod-history ${state.historyOpen ? 'open' : ''}>
+            <summary>History${state.history ? ` · ${state.history.length}` : ''}<span class="chev">▾</span></summary>
+            <div class="eod-hist">${body}</div>
+        </details>`;
+    }
+
+    function render() {
+        const diffs = state.match.differences || [];
+        const rows = state.match.rows || [];
+        container.innerHTML = `
         <div class="eod-summary" role="status">
             <span class="big ${diffs.length ? 'eod-bad' : 'eod-ok'}">${diffs.length
                 ? `⚠ ${diffs.length} difference${diffs.length === 1 ? '' : 's'}` : '✓ All matched'}</span>
@@ -200,9 +282,11 @@ export function renderEodResult(container, { dateStr, aggregate, match }) {
         </div>
         <div class="eod-tiles">
             <div class="eod-tile"><strong class="${diffs.length ? 'eod-bad' : 'eod-ok'}">${diffs.length}</strong><span>Differences</span></div>
-            <div class="eod-tile"><strong>${fmt(match.totals?.matchedCount)}</strong><span>Matched</span></div>
+            <div class="eod-tile"><strong>${fmt(state.match.totals?.matchedCount)}</strong><span>Matched</span></div>
             <div class="eod-tile"><strong>৳${fmt(aggregate.recon?.reportGross)}</strong><span>Report gross</span></div>
         </div>
+        ${state.notice ? `<div class="eod-notice" role="status">✓ ${escapeHtml(state.notice)}</div>` : ''}
+        ${state.error ? `<div class="eod-error" role="alert">⚠ ${escapeHtml(state.error)}</div>` : ''}
         ${(aggregate.unmappedItems || []).length
             ? `<div class="eod-error" role="alert">⚠ Unmapped: ${(aggregate.unmappedItems || []).map(escapeHtml).join(', ')}</div>` : ''}
         <details class="eod-fold">
@@ -213,39 +297,263 @@ export function renderEodResult(container, { dateStr, aggregate, match }) {
                 <div>Counted<strong>${fmt(proof.counted)}</strong></div>
                 <div>Duplicates<strong>${fmt(proof.dup)}</strong></div>
                 <div>Skipped<strong>${fmt(proof.skipped)}</strong></div>
-                <div>App sales<strong>৳${fmt(match.totals?.appSalesAmount)}</strong></div>
+                <div>App sales<strong>৳${fmt(state.match.totals?.appSalesAmount)}</strong></div>
             </div>
         </details>
         <div class="eod-tools">
             <button type="button" class="eod-chip" data-eod-filter="diff" aria-pressed="${state.filter === 'diff'}">Differences ${diffs.length}</button>
             <button type="button" class="eod-chip" data-eod-filter="all" aria-pressed="${state.filter === 'all'}">All ${rows.length}</button>
-            <button type="button" class="eod-chip" data-eod-filter="matched" aria-pressed="false">Matched ${fmt(match.totals?.matchedCount)}</button>
-            <input type="search" class="eod-search" data-eod-search placeholder="Search" aria-label="Search agent or item">
+            <button type="button" class="eod-chip" data-eod-filter="matched" aria-pressed="${state.filter === 'matched'}">Matched ${fmt(state.match.totals?.matchedCount)}</button>
+            <input type="search" class="eod-search" data-eod-search placeholder="Search" aria-label="Search agent or item" value="${escapeHtml(state.query)}">
         </div>
-        <div data-eod-list>${listHtml(rows, state)}</div>
-        ${(match.excluded || []).length ? `<details class="eod-fold">
+        <div data-eod-list>${listHtml(rows, state, actionsFor, state.busy)}</div>
+        ${(state.match.excluded || []).length ? `<details class="eod-fold">
             <summary>Excluded<span class="chev">▾</span></summary>
-            <div class="eod-excluded">${(match.excluded || []).map(e => `${escapeHtml(e.item)} × ${fmt(e.reportQty)}`).join(' · ')}</div>
+            <div class="eod-excluded">${(state.match.excluded || []).map(e => `${escapeHtml(e.item)} × ${fmt(e.reportQty)}`).join(' · ')}</div>
         </details>` : ''}
+        ${historyHtml()}
         <div class="eod-actions">
-            <button type="button" disabled title="Phase 2">Modify</button>
             <button type="button" disabled title="Phase 4">Final Submit</button>
         </div>`;
-    const list = container.querySelector('[data-eod-list]');
-    const rerender = () => { list.innerHTML = listHtml(rows, state); };
-    container.querySelectorAll('[data-eod-filter]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            state.filter = btn.dataset.eodFilter;
-            container.querySelectorAll('[data-eod-filter]').forEach(b =>
-                b.setAttribute('aria-pressed', String(b === btn)));
-            rerender();
+        bind();
+    }
+
+    function rerenderList() {
+        const list = container.querySelector('[data-eod-list]');
+        if (list) list.innerHTML = listHtml(state.match.rows || [], state, actionsFor, state.busy);
+        bindActions();
+    }
+
+    function bindActions() {
+        container.querySelectorAll('[data-eod-action]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                if (state.busy) return;
+                const row = (state.match.rows || [])[Number(btn.dataset.eodRow)];
+                if (row) openSheet(btn.dataset.eodAction, row);
+            });
         });
-    });
-    let searchTimer;
-    container.querySelector('[data-eod-search]').addEventListener('input', (e) => {
-        clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => { state.query = e.target.value; rerender(); }, 120);
-    });
+        container.querySelectorAll('[data-eod-history-retry]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.history = null;
+                state.historyError = '';
+                state.historyOpen = true;
+                render();
+                container.querySelector('[data-eod-history]')?.dispatchEvent(new Event('toggle'));
+            });
+        });
+        container.querySelectorAll('[data-eod-undo]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                if (state.busy) return;
+                const audit = (state.history || []).find(h => h.key === btn.dataset.eodUndo);
+                if (audit) openUndoSheet(audit);
+            });
+        });
+    }
+
+    function bind() {
+        container.querySelectorAll('[data-eod-filter]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.filter = btn.dataset.eodFilter;
+                container.querySelectorAll('[data-eod-filter]').forEach(b =>
+                    b.setAttribute('aria-pressed', String(b === btn)));
+                rerenderList();
+            });
+        });
+        let searchTimer;
+        container.querySelector('[data-eod-search]').addEventListener('input', (e) => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => { state.query = e.target.value; rerenderList(); }, 120);
+        });
+        const historyEl = container.querySelector('[data-eod-history]');
+        if (historyEl) {
+            historyEl.addEventListener('toggle', async () => {
+                state.historyOpen = historyEl.open;
+                if (!historyEl.open || state.history !== null || state.busy) return;
+                try {
+                    const store = await loadStore();
+                    state.history = await store.loadHistory(dateStr);
+                    state.historyError = '';
+                } catch (err) {
+                    state.history = [];
+                    state.historyError = String(err?.code || '').includes('permission-denied')
+                        ? 'History blocked by Firestore rules (reconciliations collection not allowed yet).'
+                        : 'History could not be loaded.';
+                }
+                render();
+            });
+        }
+        bindActions();
+    }
+
+    // After a change: apply locally and re-match locally. No refetch.
+    function afterChange(plan, result, notice) {
+        state.transactions = deps.modify.applyPlanToLocal(
+            state.transactions, result.plan || plan, result.createdTx || null);
+        state.match = deps.matchDay({
+            agentWiseSummary: aggregate.globalSummary,
+            transactions: state.transactions, dateStr
+        });
+        if (state.history !== null && result.audit) {
+            state.history = [result.audit, ...state.history.filter(h => h.key !== result.audit.key)];
+        }
+        state.notice = notice;
+        state.error = '';
+        render();
+    }
+
+    function sheetShell(title, sub, bodyHtml, confirmLabel, danger) {
+        const back = document.createElement('div');
+        back.className = 'eod-sheet-back';
+        back.innerHTML = `<div class="eod-sheet" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
+            <h4>${escapeHtml(title)}</h4><div class="sub">${escapeHtml(sub)}</div>
+            <div data-sheet-error></div>
+            ${bodyHtml}
+            <div class="eod-sheet-actions">
+                <button type="button" data-sheet-cancel>Cancel</button>
+                <button type="button" class="confirm${danger ? ' danger' : ''}" data-sheet-confirm>${escapeHtml(confirmLabel)}</button>
+            </div>
+        </div>`;
+        container.appendChild(back);
+        const close = () => back.remove();
+        back.querySelector('[data-sheet-cancel]').addEventListener('click', () => {
+            if (!state.busy) close();
+        });
+        back.addEventListener('click', (e) => { if (e.target === back && !state.busy) close(); });
+        const showError = (message) => {
+            back.querySelector('[data-sheet-error]').innerHTML =
+                `<div class="eod-sheet-error" role="alert">⚠ ${escapeHtml(message)}</div>`;
+        };
+        return { back, close, showError, confirmBtn: back.querySelector('[data-sheet-confirm]') };
+    }
+
+    function openSheet(action, row) {
+        const M = deps.modify;
+        const isErs = row.item === 'ERS';
+        const candidates = action === 'add' ? [] : M.candidateTxs(row, state.transactions, dateStr);
+        if (action !== 'add' && !candidates.length) {
+            state.error = 'No app entry found for this row. Re-upload the report to re-check.';
+            state.notice = '';
+            render();
+            return;
+        }
+        let selected = action === 'modify' ? M.defaultModifyTx(row, candidates)
+            : [...candidates].sort((a, b) => num(b.qty, 1) - num(a.qty, 1))[0] || null;
+        const prefill = action === 'add' ? M.addPrefill(row)
+            : action === 'modify' ? M.modifyPrefill(row, selected)
+            : { qty: selected?.qty, amount: selected?.amount };
+        let payment = 'Cash';
+        const title = `${ACTION_LABEL[action]} · ${row.agent}`;
+        const sub = `${row.item} · Report ${fmt(row.reportQty)} · ৳${fmt(row.reportAmount)} | App ${fmt(row.appQty)} · ৳${fmt(row.appAmount)}`;
+        const entryPicker = candidates.length > 1
+            ? `<div>${candidates.map(tx => `<label class="eod-entry">
+                <input type="radio" name="eod-entry" value="${escapeHtml(tx.docId)}" ${selected && tx.docId === selected.docId ? 'checked' : ''}>
+                <span>${escapeHtml(tx.time || '')} · ${fmt(tx.qty)} × ${escapeHtml(tx.name || row.item)} · ৳${fmt(tx.amount)} · ${escapeHtml(tx.payment || '')}</span>
+            </label>`).join('')}</div>`
+            : candidates.length === 1
+                ? `<div class="sub">Entry: ${escapeHtml(selected.time || '')} · ${fmt(selected.qty)} × ${escapeHtml(selected.name || row.item)} · ৳${fmt(selected.amount)} · ${escapeHtml(selected.payment || '')}</div>`
+                : '';
+        const qtyField = action === 'delete' || isErs ? '' : `<label class="eod-field">Quantity
+            <input type="number" data-sheet-qty inputmode="numeric" min="1" step="1" value="${escapeHtml(prefill.qty)}"></label>`;
+        const amountField = action === 'delete' ? '' : `<label class="eod-field">Amount (৳)
+            <input type="number" data-sheet-amount inputmode="decimal" min="0" step="0.01" value="${escapeHtml(prefill.amount)}"></label>`;
+        const payField = action === 'add' ? `<div class="eod-field">Payment
+            <div class="eod-pay">
+                <button type="button" data-sheet-pay="Cash" aria-pressed="true">Cash</button>
+                <button type="button" data-sheet-pay="MFS" aria-pressed="false">MFS</button>
+            </div></div>` : '';
+        const warn = action === 'delete'
+            ? '<div class="sub">Moves the entry to Trash. Undo stays available in History.</div>' : '';
+        const { back, close, showError, confirmBtn } = sheetShell(title, sub,
+            `${entryPicker}${warn}${qtyField}${amountField}${payField}
+            <label class="eod-field">Reason (required)
+                <input type="text" data-sheet-reason maxlength="120" placeholder="Short reason" autocomplete="off"></label>`,
+            ACTION_LABEL[action], action === 'delete');
+        back.querySelectorAll('[data-sheet-pay]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                payment = btn.dataset.sheetPay;
+                back.querySelectorAll('[data-sheet-pay]').forEach(b =>
+                    b.setAttribute('aria-pressed', String(b === btn)));
+            });
+        });
+        back.querySelectorAll('input[name="eod-entry"]').forEach(radio => {
+            radio.addEventListener('change', () => {
+                selected = candidates.find(tx => tx.docId === radio.value) || selected;
+                if (action === 'modify' && selected) {
+                    const p = M.modifyPrefill(row, selected);
+                    const qEl = back.querySelector('[data-sheet-qty]');
+                    const aEl = back.querySelector('[data-sheet-amount]');
+                    if (qEl) qEl.value = p.qty;
+                    if (aEl) aEl.value = p.amount;
+                }
+            });
+        });
+        confirmBtn.addEventListener('click', async () => {
+            if (state.busy) return;
+            const reason = back.querySelector('[data-sheet-reason]').value;
+            const reasonCheck = M.validateReason(reason);
+            if (!reasonCheck.ok) { showError(reasonCheck.error); return; }
+            const qty = Number(back.querySelector('[data-sheet-qty]')?.value);
+            const amount = Number(back.querySelector('[data-sheet-amount]')?.value);
+            const plan = action === 'add' ? M.planAdd({ row, qty, amount, payment })
+                : action === 'modify' ? M.planModify({ row, tx: selected, qty, amount })
+                : M.planDelete({ row, tx: selected });
+            if (!plan.ok) { showError(plan.error); return; }
+            state.busy = true;
+            confirmBtn.disabled = true;
+            confirmBtn.textContent = 'Saving…';
+            try {
+                const store = await loadStore();
+                const result = await store.executePlan({
+                    dateStr, row, match: state.match,
+                    transactions: state.transactions,
+                    snapshotState: state.snapshotState
+                }, plan, reason);
+                state.busy = false;
+                close();
+                afterChange(plan, result, result.duplicate
+                    ? 'Already saved · re-checked' : 'Saved · re-checked');
+            } catch (err) {
+                state.busy = false;
+                confirmBtn.disabled = false;
+                confirmBtn.textContent = ACTION_LABEL[action];
+                showError(err.message || String(err));
+            }
+        });
+    }
+
+    function openUndoSheet(audit) {
+        const { back, close, showError, confirmBtn } = sheetShell(
+            `Undo · ${audit.agent}`,
+            `${audit.item} · ${fmt(audit.before?.q)} · ৳${fmt(audit.before?.a)} → ${audit.after?.del ? 'Trash' : `${fmt(audit.after?.q)} · ৳${fmt(audit.after?.a)}`}`,
+            `<label class="eod-field">Reason (optional)
+                <input type="text" data-sheet-reason maxlength="120" placeholder="Undo" autocomplete="off"></label>`,
+            'Undo change', false);
+        confirmBtn.addEventListener('click', async () => {
+            if (state.busy) return;
+            const reason = back.querySelector('[data-sheet-reason]').value;
+            state.busy = true;
+            confirmBtn.disabled = true;
+            confirmBtn.textContent = 'Saving…';
+            try {
+                const store = await loadStore();
+                const result = await store.executeUndo({
+                    dateStr, match: state.match,
+                    transactions: state.transactions,
+                    snapshotState: state.snapshotState
+                }, audit, reason);
+                state.busy = false;
+                close();
+                afterChange(result.plan, result, 'Undone · re-checked');
+            } catch (err) {
+                state.busy = false;
+                confirmBtn.disabled = false;
+                confirmBtn.textContent = 'Undo change';
+                showError(err.message || String(err));
+            }
+        });
+    }
+
+    render();
 }
 
 async function readAgentWiseRows(file) {
@@ -296,7 +604,7 @@ export function initEodCard() {
     ensureStyles();
     root.innerHTML = `
         <div class="eod-card">
-            <div class="eod-head"><h3>Day Close</h3><span class="eod-tag">Read-only</span></div>
+            <div class="eod-head"><h3>Day Close</h3></div>
             <ol class="eod-steps" aria-label="Steps">
                 <li data-eod-step="1" aria-current="step">1 · Date</li>
                 <li data-eod-step="2">2 · Report</li>
@@ -334,9 +642,10 @@ export function initEodCard() {
             const isoDate = root.querySelector('#eod-date').value || getBusinessISODate();
             const dateStr = formatToGBDate(isoDate);
             progress(20, 'Reading report…');
-            const [{ findHeaderAndIndices, aggregateFiles }, { matchDay }, rows] = await Promise.all([
+            const [{ findHeaderAndIndices, aggregateFiles }, { matchDay }, modify, rows] = await Promise.all([
                 import('./sales-core.js'),
                 import('./matching.js'),
+                import('./modify.js'),
                 readAgentWiseRows(file)
             ]);
             progress(55, 'Calculating…');
@@ -354,7 +663,7 @@ export function initEodCard() {
             const transactions = await fetchDayTransactions(dateStr);
             const match = matchDay({ agentWiseSummary: aggregate.globalSummary, transactions, dateStr });
             setStep(3);
-            renderEodResult(result, { dateStr, aggregate, match });
+            renderEodResult(result, { dateStr, aggregate, match, transactions, deps: { modify, matchDay } });
         } catch (err) {
             setStep(2);
             result.innerHTML = `<div class="eod-error" role="alert">⚠ ${escapeHtml(err.message || String(err))}</div>`;
