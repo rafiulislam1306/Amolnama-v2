@@ -254,6 +254,7 @@ export async function initUserData(onComplete) {
                 AppState.globalInventoryGroups = gData.inventoryGroups || defaultInventoryGroups;
                 AppState.globalTransferAgentsCount = gData.transferAgentsCount || 6;
                 AppState.globalLowStockThreshold = normalizeThreshold(gData.lowStockThreshold, DEFAULT_LOW_STOCK_THRESHOLD);
+                AppState.eodReconciliation = gData.eodReconciliation === true;
                 safeStorageSet('amolnama_cache_global', {
                     catalog: AppState.globalCatalog,
                     inventoryGroups: AppState.globalInventoryGroups,

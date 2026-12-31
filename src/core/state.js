@@ -39,6 +39,9 @@ const INITIAL_STATE = {
 
     
     isMfs: false,
+    // EOD Reconciliation feature flag (Phase 1). Default OFF = app exactly
+    // as today; set from global/settings.eodReconciliation in app-init.
+    eodReconciliation: false,
     needsRender: { desk: true, report: true, floor: true },
     
     ui: {
