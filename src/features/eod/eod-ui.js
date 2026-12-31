@@ -152,7 +152,7 @@ const EOD_CSS = `
 .eod-act.danger{border-color:#b91c1c;color:#b91c1c}
 .eod-act:disabled{opacity:.5;cursor:default}
 .eod-notice{margin-top:14px;border:1px solid #15803d;border-radius:12px;padding:12px;color:#15803d;font-weight:700}
-.eod-sheet-back{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:60;display:flex;align-items:flex-end;justify-content:center}
+.eod-sheet-back{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9600;display:flex;align-items:flex-end;justify-content:center}
 .eod-sheet{background:var(--surface-color);color:var(--text-primary);width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:18px;max-height:92vh;overflow:auto}
 @media (min-width:640px){.eod-sheet-back{align-items:center}.eod-sheet{border-radius:18px}}
 .eod-sheet h4{margin:0 0 4px;font-size:1.05rem;font-weight:800}
@@ -328,8 +328,15 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         container.querySelectorAll('[data-eod-action]').forEach(btn => {
             btn.addEventListener('click', () => {
                 if (state.busy) return;
-                const row = (state.match.rows || [])[Number(btn.dataset.eodRow)];
-                if (row) openSheet(btn.dataset.eodAction, row);
+                try {
+                    const row = (state.match.rows || [])[Number(btn.dataset.eodRow)];
+                    if (!row) throw new Error('Row not found. Re-upload the report.');
+                    openSheet(btn.dataset.eodAction, row);
+                } catch (err) {
+                    state.error = err.message || 'Could not open. Try again.';
+                    state.notice = '';
+                    render();
+                }
             });
         });
         container.querySelectorAll('[data-eod-history-retry]').forEach(btn => {
@@ -344,8 +351,15 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         container.querySelectorAll('[data-eod-undo]').forEach(btn => {
             btn.addEventListener('click', () => {
                 if (state.busy) return;
-                const audit = (state.history || []).find(h => h.key === btn.dataset.eodUndo);
-                if (audit) openUndoSheet(audit);
+                try {
+                    const audit = (state.history || []).find(h => h.key === btn.dataset.eodUndo);
+                    if (!audit) throw new Error('History entry not found. Reload History.');
+                    openUndoSheet(audit);
+                } catch (err) {
+                    state.error = err.message || 'Could not open. Try again.';
+                    state.notice = '';
+                    render();
+                }
             });
         });
     }
@@ -413,7 +427,12 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                 <button type="button" class="confirm${danger ? ' danger' : ''}" data-sheet-confirm>${escapeHtml(confirmLabel)}</button>
             </div>
         </div>`;
-        container.appendChild(back);
+        // Append to <body>, not the tab: .tab-content has a transform
+        // animation (forwards), making it the containing block for fixed
+        // descendants — inside the tab the sheet renders at the bottom of
+        // the full scroll height, off-screen, backdrop swallowing taps.
+        document.querySelectorAll('.eod-sheet-back').forEach(el => el.remove());
+        document.body.appendChild(back);
         const close = () => back.remove();
         back.querySelector('[data-sheet-cancel]').addEventListener('click', () => {
             if (!state.busy) close();

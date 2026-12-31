@@ -61,3 +61,17 @@ test('UI copy: professional English only, no Banglish, short labels', () => {
     assert.ok(ui.includes(label), `missing English label: ${label}`);
   }
 });
+
+test('regression: modify sheet escapes transformed tab, above app chrome, no silent click', () => {
+  const ui = fs.readFileSync('src/features/eod/eod-ui.js', 'utf8');
+  const css = fs.readFileSync('src/style.css', 'utf8');
+  // .tab-content.active transform animation makes it the containing block
+  // for fixed descendants; sheet inside it renders off-screen.
+  assert.match(css, /\.tab-content\.active \{[^}]*animation: nativeFadeIn/);
+  assert.ok(ui.includes('document.body.appendChild(back)'), 'sheet must append to body');
+  assert.ok(!ui.includes('container.appendChild(back)'), 'sheet must not append inside tab');
+  const z = Number(ui.match(/\.eod-sheet-back\{[^}]*z-index:(\d+)/)[1]);
+  assert.ok(z > 8500, `sheet z-index ${z} must clear header/bottom-nav 8500`);
+  assert.match(ui, /Row not found\. Re-upload the report\./);
+  assert.match(ui, /catch \(err\) \{\s+state\.error = err\.message/);
+});
