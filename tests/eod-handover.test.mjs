@@ -79,3 +79,15 @@ test('Stock In + Cash Handover live in Center tab, notice added', () => {
     const rules = fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
     assert.match(rules, /match \/cash_handovers\/\{dateKey\}/);
 });
+
+test('names never raw UID; expected rows carry nickname', () => {
+    const exp = expectedByAgent([
+        { agentId: '3IfRzUsbKoMno8B7HancbD9tWvL2', agentName: 'Rafi', dateStr: '31/12/2026', name: 'Prime', cashAmt: 400, mfsAmt: 0 },
+        { agentId: 'x9', dateStr: '31/12/2026', name: 'ERS', cashAmt: 100, mfsAmt: 0 }
+    ], '31/12/2026');
+    const s = handoverSummary([], [...exp.values()], null);
+    assert.deepEqual(s.rows.map(r => r.name).sort(), ['Agent', 'Rafi']);
+    assert.ok(!s.detail.includes('3IfRz'));
+    const ui = fs.readFileSync(new URL('../src/features/eod/handover-ui.js', import.meta.url), 'utf8');
+    assert.ok(!ui.includes("dataset.hoInit"));
+});

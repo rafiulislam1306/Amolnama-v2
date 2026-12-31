@@ -15,8 +15,8 @@ const loadStore = () => storePromise || (storePromise = import('./handover-store
 export function initHandoverCard() {
     const root = document.getElementById('cash-handover-root');
     if (!root || !AppState.currentUser || AppState.isApproved === false) return;
-    if (root.dataset.hoInit === '1') return;
-    root.dataset.hoInit = '1';
+    // Re-init on every Center open so app cash/agent list refresh
+    // after transactions load (first init may run before they arrive).
     const dateStr = getStrictDate();
     const me = {
         uid: AppState.realUser?.uid || AppState.currentUser.uid,
@@ -25,11 +25,12 @@ export function initHandoverCard() {
     };
     const manager = canApproveHandover(me.role);
     let records = [], finalCount = null, busy = false, error = '', notice = '';
+    // Manager list = staff with day transactions (+ existing records
+    // via summary). Zero-activity self is not a pending row.
     const expected = expectedByAgent(AppState.transactions || [], dateStr);
-    if (!expected.has(me.uid)) {
-        expected.set(me.uid, { uid: me.uid, name: me.name, expectedCash: 0, expectedMfs: 0 });
-    }
-    const summary = () => handoverSummary(records, [...expected.keys()], finalCount);
+    const mineExpected = expected.get(me.uid)
+        || { uid: me.uid, name: me.name, expectedCash: 0, expectedMfs: 0 };
+    const summary = () => handoverSummary(records, [...expected.values()], finalCount);
     const rowFor = (uid) => summary().rows.find(r => r.uid === uid);
 
     function render() {
@@ -63,8 +64,8 @@ export function initHandoverCard() {
             ${error ? `<div class="eod-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
             ${notice ? `<div class="eod-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
             <div style="color:var(--text-secondary);font-size:.9rem;margin-bottom:10px">
-                App cash <b style="color:var(--text-primary)">৳${fmt(expected.get(me.uid)?.expectedCash)}</b>
-                · App MFS <b style="color:var(--text-primary)">৳${fmt(expected.get(me.uid)?.expectedMfs)}</b>
+                App cash <b style="color:var(--text-primary)">৳${fmt(mineExpected.expectedCash)}</b>
+                · App MFS <b style="color:var(--text-primary)">৳${fmt(mineExpected.expectedMfs)}</b>
                 ${mine && mine.status !== 'pending' ? ` · ${statusBadge(mine)}` : ''}
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -116,7 +117,7 @@ export function initHandoverCard() {
     function bind(s) {
         root.querySelector('#ho-declare')?.addEventListener('click', () =>
             act(store => store.declareHandover(dateStr,
-                { uid: me.uid, name: me.name, ...expected.get(me.uid) },
+                { uid: me.uid, name: me.name, ...mineExpected },
                 { declaredCash: val('#ho-cash'), declaredMfs: val('#ho-mfs') }),
             'Declaration saved'));
         root.querySelectorAll('[data-ho-approve]').forEach(btn =>

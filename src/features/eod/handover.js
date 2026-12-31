@@ -32,7 +32,7 @@ export function expectedByAgent(transactions, dateStr) {
         if (['cash handover', 'mfs handover', 'manager drop', 'closing',
             'system auto-handover'].includes(name)) continue;
         const row = map.get(uid) || {
-            uid, name: clean(tx.agentName) || uid, expectedCash: 0, expectedMfs: 0
+            uid, name: clean(tx.agentName) || 'Agent', expectedCash: 0, expectedMfs: 0
         };
         row.expectedCash = round2(row.expectedCash + num(
             tx.cashAmt !== null && tx.cashAmt !== undefined ? tx.cashAmt
@@ -96,11 +96,24 @@ export function validateFinalCount(summary, input = {}) {
 // expected agents are approved/corrected and final count exists.
 export function handoverSummary(records = [], agentUids = [], finalCount = null) {
     const byUid = new Map((records || []).map(r => [clean(r.uid), r]));
-    const expected = [...new Set([...(agentUids || []), ...byUid.keys()].map(clean).filter(Boolean))];
+    // agentUids may be uid strings or expected rows {uid,name,...};
+    // names come from records/expected, never the raw UID.
+    const expectedNames = new Map();
+    const uidList = (agentUids || []).map(a => {
+        if (a && typeof a === 'object') {
+            if (clean(a.name) && clean(a.name) !== clean(a.uid)) {
+                expectedNames.set(clean(a.uid), clean(a.name));
+            }
+            return clean(a.uid);
+        }
+        return clean(a);
+    });
+    const expected = [...new Set([...uidList, ...byUid.keys()].filter(Boolean))];
     const rows = expected.map(uid => {
         const r = byUid.get(uid) || null;
+        const recName = clean(r?.name) !== uid ? clean(r?.name) : '';
         return {
-            uid, name: clean(r?.name) || uid,
+            uid, name: recName || expectedNames.get(uid) || 'Agent',
             status: r?.status || 'pending',
             expectedCash: round2(r?.expectedCash), expectedMfs: round2(r?.expectedMfs),
             declaredCash: r ? round2(r.declaredCash) : null,
