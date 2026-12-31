@@ -5,6 +5,7 @@ import { priorityItemSortOrder } from '../core/constants.js';
 import { buildAvailableStockMap } from './inventory.js';
 import { escapeHtml, num, roundMoney, debounce } from '../utils/helpers.js';
 import { resolveItemLowStockThreshold, getItemStockStatus } from '../utils/stock-alerts.js';
+import { catalogUnitPrice } from '../utils/gp-shield.js';
 
 let storeInStockOnly = false;
 
@@ -167,7 +168,10 @@ export function renderAppUI() {
             
             // Coerce stored price to a finite, capped, paisa-rounded number
             // so type-confused catalog data cannot inject markup (P0-3).
-            let safePrice = roundMoney(Math.min(999999, Math.max(0, num(item.price))));
+            // GP Shield stored price is 0 in the live custom catalog; it
+            // displays and sells at the enforced 51 (utils/gp-shield.js).
+            let safePrice = catalogUnitPrice(item,
+                roundMoney(Math.min(999999, Math.max(0, num(item.price)))));
             let containerId = "";
             let iconSVG = "";
             

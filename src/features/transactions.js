@@ -11,6 +11,7 @@ import { ensureFreshTodaySession } from './desk.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 import { isErsSaveDisabled, computeErsTodayTotal } from '../utils/redesign-helpers.js';
 import { writeGuardedTransactions, runGuardedMutation, guardGroupForTx, guardEntryForTx, isStockGuardError, createGuardCheck } from './stock-guard-write.js';
+import { GP_SHIELD_PRICE, isGpShieldName } from '../utils/gp-shield.js';
 
 const fmt = (value) => num(value).toLocaleString('en-IN');
 let isSaving = false;
@@ -226,6 +227,7 @@ export function canSelectMultiQty(itemName) {
 }
 
 export function selectItem(itemName, price) {
+    if (isGpShieldName(itemName)) price = GP_SHIELD_PRICE;
     let catItem = Object.values(AppState.globalCatalog).find(c => c.name === itemName);
     if (catItem?.managerOnly && AppState.currentUserRole !== 'center_manager') {
         showAppAlert("Access Denied", "Center Manager clearance is required to process this service.");
@@ -336,6 +338,7 @@ export async function saveQuantity() {
 }
 
 export async function instantSaveItem(itemName, price) {
+  if (isGpShieldName(itemName)) price = GP_SHIELD_PRICE;
   if (isSaving) return { ok: false, reason: 'saving' };
   isSaving = true;
   try {
@@ -466,6 +469,28 @@ export async function addTransactionToCloud(type, name, amount, qty, payment, ca
                 }
             });
         });
+    }
+
+    // GP Shield: one entry auto-counts 51 taka ERS per qty (Eric,
+    // 2026-12-31). Enforced here so every entry path — tap, quantity
+    // sheet, any stale catalog price 0 — saves 51 x qty and drawer cash
+    // counts it. A split keeps its cash/MFS proportion.
+    if (type === 'Item' && isGpShieldName(name)) {
+        const qtyNum = Number(qty);
+        if (Number.isFinite(qtyNum) && qtyNum >= 1) {
+            const enforced = roundMoney(GP_SHIELD_PRICE * qtyNum);
+            if (payment === 'Split') {
+                const splitTotal = roundMoney(num(cashAmt) + num(mfsAmt));
+                if (splitTotal > 0) {
+                    cashAmt = roundMoney(enforced * num(cashAmt) / splitTotal);
+                    mfsAmt = roundMoney(enforced - cashAmt);
+                } else {
+                    payment = AppState.isMfs ? 'MFS' : 'Cash';
+                    cashAmt = 0; mfsAmt = 0;
+                }
+            }
+            amount = enforced;
+        }
     }
 
     const validated = validateSaleInputs(type, amount, qty, payment, cashAmt, mfsAmt);
@@ -1220,7 +1245,8 @@ export function autoCalcEditTotal() {
     if (tx.type === 'ERS') return;
          
     let catItem = Object.values(AppState.globalCatalog).find(c => c.name === tx.name);
-    let unitPrice = catItem ? num(catItem.price) : (num(tx.qty) > 0 ? (num(tx.amount) / num(tx.qty)) : 0);
+    let unitPrice = isGpShieldName(tx.name) ? GP_SHIELD_PRICE
+        : catItem ? num(catItem.price) : (num(tx.qty) > 0 ? (num(tx.amount) / num(tx.qty)) : 0);
     let newQty = Math.trunc(num(document.getElementById('edit-tx-qty')?.value));
 
     const amtEl = document.getElementById('edit-tx-amount');

@@ -8,7 +8,7 @@ export const priorityItemSortOrder = [
     // Cards
     'GP 10 Tk Card', 'GP 20 Tk Card', 'GP 50 Tk Card', 'GP 100 Tk Card',
     // Services
-    'Itemized Bill', 'MNP', 'Ownership Transfer', 'Recycle SIM Reissue', 
+    'Itemized Bill', 'MNP', 'Ownership Transfer', 'Recycle SIM Reissue', 'GP Shield',
     'Death TOF', 'FOC Regular', 'FOC Skitto', 'FOC eSIM', 'FOC Skitto eSIM', 
     'Govt. FOC', 'Corporate Replacement'
 ];
@@ -57,6 +57,8 @@ export const defaultCatalog = {
     "srv_itemized": { name: 'Itemized Bill', display: 'Itemized Bill', price: 230, cat: 'service', trackAs: '', isActive: true, order: 20 },
     "srv_owner": { name: 'Ownership Transfer', display: 'Ownership Transfer', price: 115, cat: 'service', trackAs: '', isActive: true, order: 21 },
     "srv_mnp": { name: 'MNP', display: 'MNP', price: 457.50, cat: 'service', trackAs: '', isActive: true, order: 22 },
+    // GP Shield auto-counts as 51 taka Powerload (ERS); see utils/gp-shield.js.
+    "srv_gp_shield": { name: 'GP Shield', display: 'GP Shield', price: 51, cat: 'service', trackAs: '', isActive: true, order: 29 },
 
     // Cards
     "card_10": { name: 'GP 10 Tk Card', display: 'GP 10 Tk Card', price: 10, cat: 'cards', trackAs: 'GP 10 Tk Card', isActive: true, order: 23 },

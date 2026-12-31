@@ -1,6 +1,7 @@
 // Pure helpers for the approved existing-app redesign (2026-12-16).
 // Display-only: no money logic, data shape, or sale-flow changes.
 import { num, roundMoney } from './helpers.js';
+import { GP_SHIELD_PRICE, isGpShieldName } from './gp-shield.js';
 
 /** ERS CASH/MFS save buttons are disabled until a positive amount is typed. */
 export function isErsSaveDisabled(amount) {
@@ -18,10 +19,14 @@ export function computeErsTodayTotal(transactions, { dateStr = '', agentId = nul
     let total = 0;
     for (const tx of transactions) {
         if (!tx || tx.isDeleted) continue;
-        if (tx.name !== 'ERS Flexiload' && tx.type !== 'ERS') continue;
+        const shield = isGpShieldName(tx.name);
+        if (!shield && tx.name !== 'ERS Flexiload' && tx.type !== 'ERS') continue;
         if (dateStr && tx.dateStr !== dateStr) continue;
         if (agentId && tx.agentId !== agentId) continue;
-        total += Math.max(0, num(tx.amount));
+        // GP Shield is 51 taka ERS money; legacy 0-amount rows count 51.
+        total += shield
+            ? Math.max(0, num(tx.amount)) || GP_SHIELD_PRICE * Math.max(1, num(tx.qty) || 1)
+            : Math.max(0, num(tx.amount));
     }
     return roundMoney(total);
 }

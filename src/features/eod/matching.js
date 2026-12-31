@@ -12,8 +12,10 @@
 // app entries). Pair SIM: one Pair SIM sale consumes 2x No. 1 Plan in
 // AgentWise, so app No. 1 Plan qty = plain No. 1 Plan qty + 2 * Pair SIM qty.
 //
-// GP Shield (Eric, 2026-12-31): app GP Shield entry = 51 taka Powerload
-// (ERS) row in AgentWise; qty x 51 joins the ERS amount, no separate row.
+// GP Shield (Eric, 2026-12-31): one GP Shield entry auto-counts as
+// 51 taka Powerload (ERS); no separate ERS entry. Legacy days where the
+// agent gave both (GP Shield 0 + separate 51 ERS) are pair-deduped in
+// matchDay so the sale counts once (Wahid 30/12: 398 = report 398).
 //
 // Matching is quantity-primary: qty must agree first; if qty agrees but the
 // amount differs by more than AMOUNT_TOLERANCE the row is 'amount-diff'
@@ -229,7 +231,7 @@ export function canonicalizeTransaction(tx) {
     const type = cleanName(t.type).toLowerCase();
     const agent = canonicalAgentName(t.agentName || t.agent || t.soldBy || t.nickname);
     const slug = slugForAgentName(agent) || slugify(agent);
-    const base = { agent, slug, rawName, pairSimQty: 0, gpShieldQty: 0 };
+    const base = { agent, slug, rawName, pairSimQty: 0, gpShieldQty: 0, ers51Qty: 0 };
 
     if (t.isDeleted === true || t.deleted === true) {
         return { ...base, kind: 'deleted', item: canonicalItemForTransaction(t), qty: 0, amount: 0 };
@@ -253,7 +255,10 @@ export function canonicalizeTransaction(tx) {
         // an ERS amount-diff); fill qty x 51 only when amount is blank/0.
         return { ...base, kind: 'sale', item: 'ERS', qty: rawQty, amount: amount || round2(rawQty * 51), gpShieldQty: rawQty };
     }
-    return { ...base, kind: 'sale', item, qty: rawQty, amount };
+    // Separate 51 taka ERS units: legacy GP Shield pair candidates.
+    const ers51Qty = item === 'ERS' && rawQty > 0
+        && Math.abs(amount - rawQty * 51) <= AMOUNT_TOLERANCE ? rawQty : 0;
+    return { ...base, kind: 'sale', item, qty: rawQty, amount, ers51Qty };
 }
 
 const DIFFERENCE_STATUSES = new Set([
@@ -270,6 +275,9 @@ function rowNote(row) {
     }
     if (row.gpShieldQty) {
         notes.push(`GP Shield x${row.gpShieldQty} counted as 51 taka Powerload (ERS).`);
+    }
+    if (row.gpShieldPairedQty) {
+        notes.push(`Legacy pair: ${row.gpShieldPairedQty} GP Shield + separate 51 taka ERS counted once.`);
     }
     if (row.item === 'ERS') {
         notes.push('ERS matches on amount; qty is entry count only.');
@@ -326,7 +334,8 @@ export function matchDay({ agentWiseSummary, transactions, dateStr } = {}) {
             row = {
                 agent, slug, item,
                 reportQty: 0, reportAmount: 0, appQty: 0, appAmount: 0,
-                pairSimQty: 0, gpShieldQty: 0, unmappedSlug: Boolean(unmappedSlug)
+                pairSimQty: 0, gpShieldQty: 0, ers51Qty: 0, gpShieldPairedQty: 0,
+                unmappedSlug: Boolean(unmappedSlug)
             };
             rowsByKey.set(key, row);
         }
@@ -370,6 +379,20 @@ export function matchDay({ agentWiseSummary, transactions, dateStr } = {}) {
         row.appAmount = round2(row.appAmount + c.amount);
         row.pairSimQty += c.pairSimQty;
         row.gpShieldQty += c.gpShieldQty || 0;
+        row.ers51Qty += c.ers51Qty || 0;
+    }
+
+    // Legacy GP Shield pair dedupe (per agent/day): min(GP Shield qty,
+    // separate 51 taka ERS units) is one sale entered twice — remove the
+    // duplicate 51 and entry count. Excess on either side counts normally.
+    for (const row of rowsByKey.values()) {
+        if (row.item !== 'ERS') continue;
+        const paired = Math.min(row.gpShieldQty || 0, row.ers51Qty || 0);
+        if (paired <= 0) continue;
+        row.gpShieldPairedQty = paired;
+        row.appAmount = round2(row.appAmount - paired * 51);
+        row.appQty -= paired;
+        appSalesAmount = round2(appSalesAmount - paired * 51);
     }
 
     const rows = [];

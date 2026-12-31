@@ -368,3 +368,9 @@ test('UI/store contracts: Final Submit enabled path, double-confirm, lazy module
   assert.match(state, /eodReconciliation: false/);
   assert.match(state, /eodSheetSecret: ''/);
 });
+
+test('payload: GP Shield ERS amount written once (app amount when report has none)', () => {
+  const match = { rows: [row('ERS', 0, 0, 2, 102, { gpShieldQty: 2 })], differences: [] };
+  const { payload } = buildSubmitPayload({ dateStr: '30/12/2026', match, transactions: [], version: 1 });
+  assert.equal(payload.ersAmount, 102);
+});

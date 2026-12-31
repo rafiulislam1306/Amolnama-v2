@@ -386,3 +386,54 @@ test('matching: GP Shield counts as 51 taka Powerload ERS, no double count', () 
     assert.equal(canonicalizeTransaction(tx('Sumon', 'GP Shield', 1, 60)).amount, 60);
     assert.equal(canonicalItemForTransaction({ name: 'GP Shield' }), 'ERS');
 });
+
+test('matching: Wahid 30/12 legacy GP Shield pairs dedupe to exact 398', () => {
+    // Screenshot evidence: ERS 51+228+34+34+51 = 398 = report 398, plus
+    // 2 x GP Shield 0. Pair dedupe must match exact, not +102.
+    const agentWiseSummary = { wahid: { ERS: bucket(5, 398) } };
+    const transactions = [
+        tx('Wahid', 'ERS Flexiload', 1, 51, { type: 'ERS' }),
+        tx('Wahid', 'ERS Flexiload', 1, 228, { type: 'ERS' }),
+        tx('Wahid', 'ERS Flexiload', 1, 34, { type: 'ERS' }),
+        tx('Wahid', 'GP Shield', 1, 0),
+        tx('Wahid', 'ERS Flexiload', 1, 34, { type: 'ERS' }),
+        tx('Wahid', 'ERS Flexiload', 1, 51, { type: 'ERS' }),
+        tx('Wahid', 'GP Shield', 1, 0)
+    ];
+    const result = matchDay({ agentWiseSummary, transactions, dateStr: DATE });
+    const row = findRow(result, 'Wahid', 'ERS');
+    assert.equal(row.status, 'matched');
+    assert.equal(row.appAmount, 398);
+    assert.equal(row.appQty, 5);
+    assert.equal(row.gpShieldQty, 2);
+    assert.equal(row.gpShieldPairedQty, 2);
+    assert.match(row.note, /Legacy pair: 2 GP Shield/);
+    assert.equal(result.totals.differenceCount, 0);
+    assert.equal(result.totals.appSalesAmount, 398);
+});
+
+test('matching: GP Shield pair excess counts normally on either side', () => {
+    // Excess shield (new flow, no separate ERS): counts 51.
+    const shieldOnly = matchDay({
+        agentWiseSummary: { wahid: { ERS: bucket(2, 102) } },
+        transactions: [tx('Wahid', 'GP Shield', 2, 102)],
+        dateStr: DATE
+    });
+    assert.equal(findRow(shieldOnly, 'Wahid', 'ERS').status, 'matched');
+    assert.equal(findRow(shieldOnly, 'Wahid', 'ERS').gpShieldPairedQty, 0);
+    // Excess separate 51 ERS beyond shields: counts normally.
+    const excessErs = matchDay({
+        agentWiseSummary: { wahid: { ERS: bucket(3, 153) } },
+        transactions: [
+            tx('Wahid', 'GP Shield', 1, 0),
+            tx('Wahid', 'ERS Flexiload', 1, 51, { type: 'ERS' }),
+            tx('Wahid', 'ERS Flexiload', 1, 51, { type: 'ERS' }),
+            tx('Wahid', 'ERS Flexiload', 1, 51, { type: 'ERS' })
+        ],
+        dateStr: DATE
+    });
+    const row = findRow(excessErs, 'Wahid', 'ERS');
+    assert.equal(row.appAmount, 153);
+    assert.equal(row.gpShieldPairedQty, 1);
+    assert.equal(row.status, 'matched');
+});
