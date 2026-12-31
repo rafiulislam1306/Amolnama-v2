@@ -787,6 +787,14 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
             payloadErrors: [...buildErrors, ...submitModule.validatePayload(payload)],
             sheetUnmapped
         });
+        const knownModels = [
+            ...Object.values(AppState.globalCatalog || {}).map(i => i && i.name),
+            ...(AppState.globalInventoryGroups || [])
+        ];
+        const unknownDevices = submitModule.unknownDeviceModels(payload, knownModels);
+        const unknownWarning = unknownDevices.length
+            ? `<div class="eod-warn" role="alert">⚠ Not in Master: ${unknownDevices.map(escapeHtml).join(', ')} — profit will be wrong until Stock In.</div>`
+            : '';
         const qtyRows = (items) => items.filter(i => i.qty > 0).map(i =>
             `<div>${escapeHtml(i.name)}<span class="src">${escapeHtml(i.source)}</span><span class="qty">${fmt(i.qty)}</span></div>`).join('')
             || '<div><span class="src">None</span></div>';
@@ -808,7 +816,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
             </div>`;
         const { back, close, showError, confirmBtn } = sheetShell(
             'Final Submit', `${dateStr} · Sheet tab ${payload.tab} values will be replaced.`,
-            `<div data-submit-body>${preview}</div>`, 'Continue', false);
+            `<div data-submit-body>${unknownWarning}${preview}</div>`, 'Continue', false);
         confirmBtn.disabled = !checklist.ok;
         let step = 1;
         confirmBtn.addEventListener('click', async () => {
@@ -825,7 +833,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                         <div>Devices<span class="src">App</span><span class="qty">${fmt(payload.totals.deviceQty)}</span></div>
                         <div>Handovers<span class="src">App</span><span class="qty">৳${fmt(payload.totals.handoverAmount)}</span></div>
                         <div>Accepted variances<span class="qty">${fmt(state.variances.length)}</span></div>
-                    </div>
+                    </div>${unknownWarning}
                     <div class="sub">Day locks, Sheet is written and read back for proof. Admin can reopen to reverse.</div>`;
                 confirmBtn.textContent = 'Final Submit';
                 return;

@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import {
   buildReversalPayload, buildSubmitPayload, canSubmitDay, collectHandovers,
   endpointConfig, quantitiesHashOf, submitChecklist, submitVersion,
-  validatePayload, verifyProof
+  unknownDeviceModels, validatePayload, verifyProof
 } from '../src/features/eod/submit.js';
 
 const row = (item, reportQty, reportAmount, appQty = reportQty, appAmount = reportAmount, extra = {}) => ({
@@ -393,4 +393,18 @@ test('payload: GP Shield ERS amount written once (app amount when report has non
   const match = { rows: [row('ERS', 0, 0, 2, 102, { gpShieldQty: 2 })], differences: [] };
   const { payload } = buildSubmitPayload({ dateStr: '30/12/2026', match, transactions: [], version: 1 });
   assert.equal(payload.ersAmount, 102);
+});
+
+test('unknown device model warns, never blocks submit', () => {
+  const payload = { devices: [
+    { item: 'Nokia 110', qty: 1, price: 3099 },
+    { item: 'Modem', qty: 1, price: 2499 },
+    { item: 'Nokia 110', qty: 1, price: 3099 },
+    { item: 'GDL G2', qty: 0, price: 0 }
+  ]};
+  assert.deepEqual(unknownDeviceModels(payload), ['Nokia 110']);
+  assert.deepEqual(unknownDeviceModels(payload, ['nokia 110']), []);
+  const ui = fs.readFileSync(new URL('../src/features/eod/eod-ui.js', import.meta.url), 'utf8');
+  assert.match(ui, /Not in Master:.*profit will be wrong until Stock In/);
+  assert.doesNotMatch(ui, /unknownDevices[^;]*disabled/);
 });

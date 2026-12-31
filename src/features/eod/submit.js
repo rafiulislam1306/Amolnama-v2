@@ -22,6 +22,7 @@
 
 import { dateKeyOf, isLockedState, round2, unresolvedDifferences } from './lock.js';
 import { endpointConfig, hashString } from '../../utils/sheet-endpoint.js';
+import { DEVICE_MODELS } from '../../core/constants.js';
 
 export { endpointConfig, hashString };
 
@@ -61,6 +62,20 @@ const FOLDED_ITEMS = new Set([
 ]);
 const DEVICE_RE = /^(gdl|benco|zte|alo|nokia|samsung|walton|symphony|itel|tecno|infinix|realme|xiaomi|oppo|vivo|redmi|handset|pocket router|modem)\b/i;
 export const isDeviceItem = (item) => DEVICE_RE.test(clean(item));
+
+// Eric decision: a device model not in Master still submits, with a
+// warning — profit is wrong (lifting price 0) until Stock In adds it.
+export function unknownDeviceModels(payload, knownModels = []) {
+    const known = new Set([...DEVICE_MODELS, ...knownModels]
+        .map(m => clean(m).toLowerCase()).filter(Boolean));
+    const unknown = [];
+    for (const d of (payload && payload.devices) || []) {
+        const item = clean(d.item);
+        if (item && num(d.qty) > 0 && !known.has(item.toLowerCase())
+            && !unknown.includes(item)) unknown.push(item);
+    }
+    return unknown.sort();
+}
 const CARD_RE = /\bcard$/i;
 
 export function isExcludedFromSheet(item) {
