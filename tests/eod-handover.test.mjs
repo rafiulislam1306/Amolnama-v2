@@ -125,3 +125,19 @@ test('double Sumon: two agentIds, one merged row, approve covers both', () => {
     const ui = fs.readFileSync(new URL('../src/features/eod/handover-ui.js', import.meta.url), 'utf8');
     assert.match(ui, /pendingUids/);
 });
+
+test('double Shovon: unnamed tx uid renamed by record merges into named row', () => {
+    const exp = expectedByAgent([
+        { agentId: 'shovon-uid', agentName: 'Shovon', dateStr: '31/12/2026', name: 'Prime', cashAmt: 4000, mfsAmt: 0 },
+        { agentId: 'desk-uid', dateStr: '31/12/2026', name: 'ERS', cashAmt: 189, mfsAmt: 0 },
+        { agentId: 'a2', agentName: 'Wahid', dateStr: '31/12/2026', name: 'ERS', cashAmt: 4518, mfsAmt: 0 }
+    ], '31/12/2026');
+    const s = handoverSummary([
+        { uid: 'desk-uid', name: 'Shovon', status: 'declared', expectedCash: 189, expectedMfs: 0, declaredCash: 4189, declaredMfs: 0 }
+    ], [...exp.values()], null);
+    assert.equal(s.rows.filter(r => r.name === 'Shovon').length, 1);
+    const row = s.rows.find(r => r.name === 'Shovon');
+    assert.deepEqual(row.uids.sort(), ['desk-uid', 'shovon-uid']);
+    assert.equal(row.expectedCash, 4189);
+    assert.equal(s.detail.match(/Shovon/g).length, 1);
+});

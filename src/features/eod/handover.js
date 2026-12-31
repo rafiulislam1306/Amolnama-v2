@@ -154,7 +154,24 @@ export function handoverSummary(records = [], agentUids = [], finalCount = null)
         if (!clean(r?.uid)) continue;
         group(r.name, r.uid).records.push(r);
     }
-    const expected = [...groups.values()];
+    // Post-merge: a uid-only group renamed by its record (e.g.
+    // unnamed transactions + record name "Shovon") can duplicate a
+    // named group for the same person. Merge same-name groups:
+    // uids/records combine, expected sums, one row per identity.
+    const merged = new Map();
+    for (const g of groups.values()) {
+        const key = identityKey(g.name, g.uids[0]);
+        const m = merged.get(key);
+        if (!m) { merged.set(key, g); continue; }
+        for (const uid of g.uids) if (!m.uids.includes(uid)) m.uids.push(uid);
+        m.records.push(...g.records);
+        if (g.hasExpected) {
+            m.expectedCash = round2(m.expectedCash + g.expectedCash);
+            m.expectedMfs = round2(m.expectedMfs + g.expectedMfs);
+            m.hasExpected = true;
+        }
+    }
+    const expected = [...merged.values()];
     const rows = expected.map(g => {
         const recs = g.records;
         const sum = (f) => round2(recs.reduce((s, r) => s + num(r[f]), 0));
@@ -203,7 +220,8 @@ export function handoverSummary(records = [], agentUids = [], finalCount = null)
         ] : [],
         detail: ready ? ''
             : expected.length === 0 ? 'No agent handover yet.'
-            : pending.length ? `Waiting: ${pending.map(r => r.name).join(', ')}`
+            : pending.length ? `Waiting: ${[...new Map(pending.map(r =>
+                [clean(r.name).toLowerCase(), r.name])).values()].join(', ')}`
             : 'Final cash count is missing.'
     };
 }
