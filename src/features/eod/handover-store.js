@@ -50,7 +50,7 @@ async function loadRosterUsers() {
         return rosterCache;
     }
     const snap = await getDocs(collection(db, 'users'));
-    rosterCache = snap.docs.map(d => ({ uid: d.id, ...(d.data() || {}) }));
+    rosterCache = snap.docs.map(d => ({ ...(d.data() || {}), uid: d.id }));
     rosterCacheAt = Date.now();
     return rosterCache;
 }

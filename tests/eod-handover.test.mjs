@@ -198,3 +198,34 @@ test('Sumon live shape: pending duplicate + manager-role copy still shows once',
     assert.match(store, /rosterError/);
     assert.doesNotMatch(store, /loadRosterUsers\(\)\.catch\(\(\) => \[\]\)/);
 });
+
+test('Sumon exact live shape: one Approved Floor Agent shows once', () => {
+    // Live inspection 31/12: exactly one Sumon account, Approved,
+    // not disabled, Role Floor Agent, Personal Drawer today; roster
+    // showed Asha,Rafi,Rakiba,Shovon,Wahid with no Sumon.
+    const users = [
+        { uid: 'asha', nickname: 'Asha', role: 'user', approved: true, disabled: false },
+        { uid: 'rafi', nickname: 'Rafi', role: 'admin', approved: true, disabled: false },
+        { uid: 'rakiba', nickname: 'Rakiba', role: 'agent', approved: true, disabled: false },
+        { uid: 'shovon', nickname: 'Shovon', role: 'Employee', approved: true, disabled: false },
+        { uid: 'sumon', nickname: 'Sumon', role: 'Floor Agent', approved: true, disabled: false },
+        { uid: 'wahid', nickname: 'Wahid', role: 'user', approved: true, disabled: false },
+        { uid: 'razu', nickname: 'Razu Vai', role: 'manager', approved: true, disabled: false },
+        { uid: 'rana', nickname: 'Rana Vai', role: 'owner', approved: true, disabled: false }
+    ];
+    const exp = expectedByAgent([
+        { agentId: 'shovon', agentName: 'Shovon', dateStr: '31/12/2026', name: 'ERS', cashAmt: 8451, mfsAmt: 0 },
+        { agentId: 'wahid', agentName: 'Wahid', dateStr: '31/12/2026', name: 'ERS', cashAmt: 4218, mfsAmt: 0 }
+    ], '31/12/2026');
+    const s = handoverSummary([], handoverRoster(users, [...exp.values()]), null);
+    assert.deepEqual(s.rows.map(r => r.name),
+        ['Asha', 'Rafi', 'Rakiba', 'Shovon', 'Sumon', 'Wahid']);
+    assert.equal(s.rows.filter(r => r.name === 'Sumon').length, 1);
+    assert.equal(s.detail.match(/Sumon/g).length, 1);
+    // Every agent-role label variant is roster-eligible.
+    for (const role of ['user', 'agent', 'employee', 'floor_agent', 'Floor Agent']) {
+        const r = handoverRoster(
+            [{ uid: 'x', nickname: 'Sumon', role, approved: true }], []);
+        assert.equal(r.length, 1, role);
+    }
+});
