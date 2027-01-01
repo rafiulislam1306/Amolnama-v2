@@ -272,9 +272,10 @@ test('handover diagnostic + every manager UI role alias loads roster', async () 
     assert.match(store, /actorRole: a\.role/);
     assert.match(store, /rosterErrorCode = String\(err\?\.code/);
     const ui = fs.readFileSync('src/features/eod/handover-ui.js', 'utf8');
-    assert.match(ui, /data-ho-diagnostic/);
-    assert.match(ui, /Diag · Roster:/);
-    assert.match(ui, /diagnostic\.rosterErrorCode \|\| 'none'/);
+    // Diagnostic line removed 2027-01-01 card perfect; roster
+    // load failure still surfaces as a visible error, never silent.
+    assert.doesNotMatch(ui, /data-ho-diagnostic|Diag · Roster:/);
+    assert.match(ui, /rosterError/);
 });
 
 test('live diag: Sumon uid in expected under Shovon name still shows once', () => {
@@ -318,4 +319,17 @@ test('live diag: Sumon uid in expected under Shovon name still shows once', () =
     assert.equal(s2.rows.find(r => r.name === 'Sumon').status, 'declared');
     assert.equal(s2.rows.find(r => r.name === 'Shovon').status, 'pending');
     assert.equal(s2.rows.find(r => r.name === 'Shovon').expectedCash, 8451);
+});
+
+test('handover card: always open, compact, no prompt, no diagnostic', () => {
+    const ui = fs.readFileSync(new URL('../src/features/eod/handover-ui.js', import.meta.url), 'utf8');
+    assert.match(ui, /data-ho-always-open/);
+    assert.match(ui, /approved<\/span>|approved`/);
+    assert.match(ui, /ho-bar/);
+    assert.match(ui, /data-ho-toggle/);
+    assert.match(ui, /data-ho-sheet-save/);
+    assert.match(ui, /ho-final\{position:sticky/);
+    assert.doesNotMatch(ui, /window\.prompt/);
+    assert.doesNotMatch(ui, /Diag · Roster|data-ho-diagnostic/);
+    assert.doesNotMatch(ui, /<details/);
 });
