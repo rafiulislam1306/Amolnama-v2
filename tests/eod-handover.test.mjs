@@ -321,9 +321,14 @@ test('live diag: Sumon uid in expected under Shovon name still shows once', () =
     assert.equal(s2.rows.find(r => r.name === 'Shovon').expectedCash, 8451);
 });
 
-test('handover card: always open, compact, no prompt, no diagnostic', () => {
+test('handover card: closed by default, header summary, tap toggles, no prompt/diag', () => {
     const ui = fs.readFileSync(new URL('../src/features/eod/handover-ui.js', import.meta.url), 'utf8');
-    assert.match(ui, /data-ho-always-open/);
+    assert.match(ui, /let cardOpen = false; \/\/ closed by default, every Center open/);
+    assert.match(ui, /data-ho-card-toggle/);
+    assert.match(ui, /aria-expanded="\$\{cardOpen\}"/);
+    assert.match(ui, /waitingShort/);
+    assert.match(ui, /cardOpen = !cardOpen/);
+    assert.doesNotMatch(ui, /data-ho-always-open|localStorage.*cardOpen|sessionStorage.*cardOpen/);
     assert.match(ui, /approved<\/span>|approved`/);
     assert.match(ui, /ho-bar/);
     assert.match(ui, /data-ho-toggle/);

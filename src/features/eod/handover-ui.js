@@ -1,5 +1,5 @@
 import { normalizeRole } from '../../utils/roles.js';
-// Cash Handover card — Center tab, always open, compact.
+// Cash Handover card — Center tab, closed by default, compact.
 // Agent: declare actual Cash+MFS. Manager/Owner/Admin: approve or
 // correct each agent, enter final count. Numbers first, detail on tap.
 // No prompt dialogs, no diagnostic line, no extra reads.
@@ -16,9 +16,11 @@ const loadStore = () => storePromise || (storePromise = import('./handover-store
 
 const STYLE = `<style>
 .ho-card{padding:14px}
-.ho-top{display:flex;align-items:center;gap:8px}
-.ho-top h3{margin:0;font-size:1.05rem}
-.ho-prog{margin-left:auto;font-weight:800;font-size:.85rem;color:var(--text-secondary)}
+.ho-head{width:100%;min-height:52px;display:flex;align-items:center;gap:8px;background:none;border:0;padding:2px;cursor:pointer;color:var(--text-primary);text-align:left;font:inherit}
+.ho-head h3{margin:0;font-size:1.05rem}
+.ho-prog{margin-left:auto;font-weight:800;font-size:.85rem;color:var(--text-secondary);white-space:nowrap}
+.ho-wait{color:#b45309;font-weight:700;font-size:.82rem;margin-top:2px}
+.ho-wait.ready{color:#15803d}
 .ho-bar{height:6px;border-radius:99px;background:var(--border-color);margin:10px 0;overflow:hidden}
 .ho-bar i{display:block;height:100%;background:#15803d;border-radius:99px;transition:width .25s}
 .ho-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
@@ -61,6 +63,7 @@ export function initHandoverCard() {
     const manager = canApproveHandover(me.role);
     let records = [], finalCount = null, rosterUsers = [], rosterError = '';
     let busy = false, error = '', notice = '', openRow = -1, sheetRow = -1;
+    let cardOpen = false; // closed by default, every Center open
     const draft = {}; // typed values survive re-render
     const expected = expectedByAgent(AppState.transactions || [], dateStr);
     const mineExpected = [...expected.values()]
@@ -125,19 +128,28 @@ export function initHandoverCard() {
             </div>`;
         }).join('') : '';
 
+        const waiting = s.rows.filter(r => !['approved', 'corrected'].includes(r.status)).map(r => r.name);
+        const waitingShort = waiting.length
+            ? `Waiting: ${waiting.slice(0, 3).join(', ')}${waiting.length > 3 ? ` +${waiting.length - 3}` : ''}`
+            : '✓ Ready for Final Submit';
         root.innerHTML = `${STYLE}
-        <div class="eod-card ho-card" data-ho-always-open style="margin-bottom:16px">
-            <div class="ho-top"><h3>Cash Handover</h3><span class="eod-tag">${escapeHtml(dateStr)}</span>
-                ${manager ? `<span class="ho-prog">${done}/${s.rows.length} approved</span>` : ''}</div>
+        <div class="eod-card ho-card" data-ho-card data-ho-open="${cardOpen}" style="margin-bottom:16px">
+            <button type="button" class="ho-head" data-ho-card-toggle aria-expanded="${cardOpen}">
+                <h3>Cash Handover</h3><span class="eod-tag">${escapeHtml(dateStr)}</span>
+                ${manager ? `<span class="ho-prog">${done}/${s.rows.length} approved</span>` : (mine ? badge(mine) : '')}
+                <span class="ho-chev">${cardOpen ? '⌃' : '⌄'}</span>
+            </button>
+            ${manager ? `<div class="ho-wait${waiting.length ? '' : ' ready'}">${escapeHtml(waitingShort)}</div>` : ''}
+            ${error ? `<div class="eod-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
+            ${notice ? `<div class="eod-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
+            ${rosterError ? `<div class="eod-error" role="alert">⚠ ${escapeHtml(rosterError)}</div>` : ''}
+            ${cardOpen ? `
             ${manager ? `<div class="ho-bar" aria-hidden="true"><i style="width:${s.rows.length ? Math.round(done / s.rows.length * 100) : 0}%"></i></div>
             <div class="ho-tiles">
                 <div class="ho-tile"><small>App cash</small><b>৳${fmt(appCash)}</b></div>
                 <div class="ho-tile"><small>Declared</small><b>৳${fmt(declared)}</b></div>
                 <div class="ho-tile"><small>Approved</small><b>৳${fmt(s.approvedCash)}</b></div>
             </div>` : ''}
-            ${error ? `<div class="eod-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
-            ${notice ? `<div class="eod-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
-            ${rosterError ? `<div class="eod-error" role="alert">⚠ ${escapeHtml(rosterError)}</div>` : ''}
             <div class="ho-mine">
                 <div class="ho-mine-head"><span>App cash <b>৳${fmt(mineExpected.expectedCash)}</b> · App MFS <b>৳${fmt(mineExpected.expectedMfs)}</b></span>
                 ${mine && mine.status !== 'pending' ? badge(mine) : ''}</div>
@@ -159,6 +171,7 @@ export function initHandoverCard() {
                 <div class="ho-ready" style="color:${s.ready ? '#15803d' : '#b45309'}">
                     ${s.ready ? '✓ Ready for Final Submit' : `⏳ ${escapeHtml(s.detail)}`}</div>
             </div>` : ''}
+            ` : ''}
         </div>`;
         bind(s);
     }
@@ -179,6 +192,9 @@ export function initHandoverCard() {
     const val = (id) => root.querySelector(id)?.value;
 
     function bind(s) {
+        root.querySelector('[data-ho-card-toggle]')?.addEventListener('click', () => {
+            capture(); cardOpen = !cardOpen; render();
+        });
         root.querySelector('#ho-declare')?.addEventListener('click', () => {
             const declaredCash = val('#ho-cash'), declaredMfs = val('#ho-mfs');
             act(store => store.declareHandover(dateStr,
