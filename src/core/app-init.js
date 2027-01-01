@@ -396,7 +396,6 @@ export async function initUserData(onComplete) {
 
                         safeStorageSet('amolnama_cache_session_' + AppState.currentSessionId, sData);
                         if (sData.openingBalances) {
-                            AppState.currentOpeningCash = num(sData.openingBalances.cash);
                             AppState.currentOpeningInv = sData.openingBalances.inventory || {}; 
                         }
                         document.getElementById('modal-desk-select').classList.remove('active');
@@ -422,7 +421,6 @@ export async function initUserData(onComplete) {
                     AppState.viewingDeskId = AppState.currentDeskId;
                     document.getElementById('header-title').innerText = `${AppState.currentDeskName}`;
                     if (sData && sData.openingBalances) {
-                        AppState.currentOpeningCash = num(sData.openingBalances.cash);
                         AppState.currentOpeningInv = sData.openingBalances.inventory || {}; 
                     }
                     document.getElementById('modal-desk-select').classList.remove('active');

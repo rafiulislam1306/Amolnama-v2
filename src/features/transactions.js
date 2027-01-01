@@ -194,7 +194,7 @@ export async function saveErs(paymentMethod) {
         }
         if (!AppState.currentUser) return { ok: false, reason: 'no-user' };
         if (!AppState.currentSessionId) {
-            showAppAlert("Desk Closed", "Open your desk and verify float first.");
+            showAppAlert("Desk Closed", "Open your desk first.");
             return { ok: false, reason: 'desk-closed' };
         }
         // Perf: clear keypad instantly (optimistic); restore the amount
@@ -451,7 +451,7 @@ export async function addTransactionToCloud(type, name, amount, qty, payment, ca
         return { ok: false, reason: 'no-user' };
     }
     if (!AppState.currentSessionId) {
-        showAppAlert("Desk Closed", "Open your desk and verify float first.");
+        showAppAlert("Desk Closed", "Open your desk first.");
         return { ok: false, reason: 'desk-closed' };
     }
 
@@ -828,13 +828,19 @@ window.syncOfflineTransactions = async function() {
         let conflictMessage = '';
 
         // 1. Sync Sessions First: create-if-absent only. An existing session
-        // doc (with real opening balances/status) is never overwritten by a
+        // doc (with real opening stock/status) is never overwritten by a
         // stale offline payload (audit P1-7).
         for (const sess of ownedSessions) {
             if (!sess || !sess.id || !sess.data) continue;
             try {
                 const sessRef = doc(db, 'sessions', sess.id);
                 const dataToSync = { ...sess.data, openedAt: serverTimestamp() };
+                // New sessions always start with cash 0, even if an old
+                // queued payload carried a legacy cash value.
+                dataToSync.openingBalances = {
+                    cash: 0,
+                    inventory: sess.data.openingBalances?.inventory || {}
+                };
                 delete dataToSync.queuedByUid;
                 await runTransaction(db, async (txn) => {
                     const existing = await txn.get(sessRef);

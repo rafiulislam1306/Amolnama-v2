@@ -167,7 +167,6 @@ test('Suite: Overnight Session Guard & Center-to-Drawer Reconciliation', async (
         AppState.viewingDeskId = deskId;
         AppState.currentSessionId = todaySid;
         AppState.currentSessionDate = todayStr;
-        AppState.currentOpeningCash = 1000;
         AppState.currentOpeningInv = { 'Prime SIM': 10 };
         AppState.globalInventoryGroups = ['Prime SIM'];
         AppState.globalCatalog = {
@@ -180,7 +179,6 @@ test('Suite: Overnight Session Guard & Center-to-Drawer Reconciliation', async (
             agentId: 'agent_recover',
             agentName: 'Tariq',
             dateStr: todayStr,
-            openingCash: 1000,
             openingInv: { 'Prime SIM': 10 }
         }];
 
@@ -233,14 +231,14 @@ test('Suite: Overnight Session Guard & Center-to-Drawer Reconciliation', async (
         // A) Stock firewall must count the recovered stale-session sale (10 - 2 = 8)
         assert.equal(getAvailableStock('Prime SIM'), 8, 'Stale-session sale must still deduct from available drawer stock');
 
-        // B) Drawer dashboard must render the recovered transaction and include its cash in Expected Cash (1000 + 300 = 1,300)
+        // B) Drawer dashboard must render the recovered transaction and include its cash in Expected Cash (300, entries only)
         await renderDeskDashboard(deskId);
         const deskLogHtml = getOrCreateEl('desk-history-log').innerHTML;
         const dashboardHtml = getOrCreateEl('live-dashboard-wrapper').innerHTML;
 
         assert.ok(deskLogHtml.includes('Prime SIM'), 'Recovered stale-session transaction must appear in Drawer transaction log');
         assert.ok(!deskLogHtml.includes('Cash Drop (Center Safe)'), 'Desk-less manager cash action must not appear inside agent Drawer');
-        assert.ok(dashboardHtml.includes('1,300'), 'Drawer expected cash should reflect opening (1000) + recovered cash sale (300)');
+        assert.ok(dashboardHtml.includes('৳300'), 'Drawer expected cash should reflect recovered cash sale (300) only');
 
         // C) Center Report must render BOTH and tag the desk-less transaction with 'No Drawer'
         await renderPersonalReport();

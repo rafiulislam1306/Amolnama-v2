@@ -26,19 +26,18 @@ const { AppState } = await import('../src/core/state.js');
 const deskSrc = readFileSync(new URL('../src/features/desk.js', import.meta.url), 'utf8');
 const transfersSrc = readFileSync(new URL('../src/features/transfers.js', import.meta.url), 'utf8');
 
-test('computeClosingVariance: shortage, surplus, retained float', () => {
+test('computeClosingVariance: manager drop is counted cash', () => {
     assert.deepEqual(
-        desk.computeClosingVariance({ expectedCash: 1000, actualCash: 950, retainedFloat: 200 }),
-        { expectedCash: 1000, actualCash: 950, retainedFloat: 200, variance: -50, managerDrop: 750 }
+        desk.computeClosingVariance({ expectedCash: 1000, actualCash: 950 }),
+        { expectedCash: 1000, actualCash: 950, retainedFloat: 0, variance: -50, managerDrop: 950 }
     );
     assert.equal(desk.computeClosingVariance({ expectedCash: 100, actualCash: 120.555 }).variance, 20.56);
-    // retained float larger than counted cash -> drop floors at 0, never negative
-    assert.equal(desk.computeClosingVariance({ expectedCash: 0, actualCash: 50, retainedFloat: 80 }).managerDrop, 0);
+    assert.equal(desk.computeClosingVariance({ expectedCash: 0, actualCash: 50 }).managerDrop, 50);
     // type-confused stored values coerce instead of producing NaN/string math
     assert.equal(desk.computeClosingVariance({ expectedCash: 'x', actualCash: '10' }).variance, 10);
 });
 
-test('computeExpectedClosing: opening + tx cash/mfs/inventory, deleted ignored', () => {
+test('computeExpectedClosing: tx cash/mfs + opening stock, stored cash ignored', () => {
     AppState.globalInventoryGroups = ['SIM Kit'];
     AppState.globalCatalog = {};
     const expected = desk.computeExpectedClosing(
@@ -51,7 +50,7 @@ test('computeExpectedClosing: opening + tx cash/mfs/inventory, deleted ignored',
             { type: 'adjustment', name: 'Manager Drop', trackAs: 'Physical Cash', qty: 1, cashAmt: '-100' }
         ]
     );
-    assert.equal(expected.cash, 700);
+    assert.equal(expected.cash, 200);
     assert.equal(expected.mfs, 200);
     assert.equal(expected.inventory['SIM Kit'], 12);
 });
@@ -85,9 +84,9 @@ test('canUserPerformCashActions: pre-upgrade rule — open desk grants cash', ()
     reset();
 });
 
-test('desk source invariants: P1-8/9/10 fixes present, zeroing gone', () => {
-    assert.doesNotMatch(deskSrc, /openingBalances\.cash['"]?\s*:\s*0/);
-    assert.match(deskSrc, /AppState\.currentOpeningCash = dbCash/);
+test('desk source invariants: P1-8/9/10 fixes present, new sessions cash 0', () => {
+    assert.match(deskSrc, /openingBalances: \{ cash: 0, inventory: carryOverInv \}/);
+    assert.doesNotMatch(deskSrc, /currentOpeningCash/);
     assert.match(deskSrc, /rolloverClaimDate/);
     assert.match(deskSrc, /runTransaction\(db, async \(tx\) => \{\s*const snap = await tx\.get\(sysDocRef\)/);
     assert.match(deskSrc, /handover_\$\{deskId\}_/);

@@ -1120,7 +1120,7 @@ export async function confirmRecycleSimSale() {
     }
 
     if (!AppState.currentSessionId) {
-        showAppAlert("Desk Closed", "Open your desk and verify float first.");
+        showAppAlert("Desk Closed", "Open your desk first.");
         return;
     }
 

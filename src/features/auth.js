@@ -636,7 +636,6 @@ function resetWorkspaceForUserSwitch() {
     AppState.currentSessionDate = '';
     AppState.currentDeskName = '';
     AppState.viewingDeskId = null;
-    AppState.currentOpeningCash = 0;
     AppState.currentOpeningInv = {};
     AppState.transactions = [];
     AppState.trashTransactions = [];

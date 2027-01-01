@@ -12,7 +12,7 @@ import {
 const sale = (qty, cash = 0) => ({ t: 'GP SIM', s: -qty, c: cash, m: 0 });
 
 test('guard: last-unit sale passes, second concurrent sale is rejected', () => {
-    const opening = { openingInventory: { 'GP SIM': 1 }, openingCash: 0 };
+    const opening = { openingInventory: { 'GP SIM': 1 } };
     const first = evaluateGuard({ ...opening, guardEntries: {}, newEntries: { tx_a: sale(1, 50) } });
     assert.equal(first.ok, true);
     assert.equal(first.after.stock['GP SIM'], 0);
@@ -76,8 +76,11 @@ test('guard: guard-only entry survives query that missed it', () => {
 test('guard: drawer cash floor blocks drop beyond cash, override allows', () => {
     const base = {
         openingInventory: {},
-        openingCash: 100,
-        guardEntries: { tx_sale: { t: '', s: 0, c: 200, m: 0 } }
+        // Cash comes from entries only: 100 received + 200 sale = 300.
+        guardEntries: {
+            tx_receive: { t: '', s: 0, c: 100, m: 0 },
+            tx_sale: { t: '', s: 0, c: 200, m: 0 }
+        }
     };
     const blocked = evaluateGuard({ ...base, newEntries: { tx_drop: { t: '', s: 0, c: -500, m: 0 } } });
     assert.equal(blocked.ok, false);
@@ -93,7 +96,6 @@ test('guard: drawer cash floor blocks drop beyond cash, override allows', () => 
 
 test('guard: MFS floor blocks expense beyond MFS balance', () => {
     const result = evaluateGuard({
-        openingCash: 0,
         guardEntries: { tx_ers: { t: '', s: 0, c: 0, m: 100 } },
         newEntries: { tx_exp: { t: '', s: 0, c: 0, m: -150 } }
     });

@@ -19,6 +19,11 @@ test('update notices: GP Shield notice is short clear English', () => {
         'GP Shield is now ৳51 ERS.',
         'Enter GP Shield only — do not add a separate ৳51 ERS entry.'
     ]);
+    const removed = UPDATE_NOTICES.find(x => x.id === '2027-01-01-opening-cash-removed');
+    assert.ok(removed);
+    assert.deepEqual(removed.lines, [
+        "Opening Cash removed. Drawer cash now counts today's entries only."
+    ]);
     for (const notice of UPDATE_NOTICES) {
         assert.ok(notice.id && notice.date, 'id+date required');
         assert.ok(notice.lines.length >= 1 && notice.lines.length <= 2, '1-2 lines only');

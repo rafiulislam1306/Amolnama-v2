@@ -1631,7 +1631,6 @@ export async function fetchAuditLogs() {
                         <span style="font-size:0.78rem; color:var(--text-secondary); font-weight: 600; min-width: 0; overflow-wrap: anywhere;">Closed by ${escapeHtml(s.closedBy || 'Unknown')}</span>
                     </div>
                     <div class="tabular-nums" style="display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 12px;">
-                        <div style="min-width: 0; overflow-wrap: anywhere;">Morning Open <strong style="color: var(--text-primary);">৳${num(s.openingBalances?.cash)}</strong></div>
                         <div style="min-width: 0; overflow-wrap: anywhere;">Mid-Day Drop <strong style="color: var(--accent-color);">৳${num(s.managerDrop)}</strong></div>
                         <div style="min-width: 0; overflow-wrap: anywhere;">Expected Cash <strong style="color: var(--success-text);">৳${num(s.expectedClosing?.cash)}</strong></div>
                         <div style="min-width: 0; overflow-wrap: anywhere;">Actual Count <strong style="color: var(--text-primary);">৳${num(s.actualClosing?.cash)}</strong></div>
@@ -1790,7 +1789,6 @@ export async function runLedgerDiagnostic() {
             let tStr = (s.openedAt && typeof s.openedAt.toMillis === 'function') ? new Date(s.openedAt.toMillis()).toLocaleTimeString() : 'MISSING_TIMESTAMP';
             log += `> Session: ${d.id}\n`;
             log += `  Status: ${s.status} | Opened: ${tStr}\n`;
-            log += `  Opening Cash: ${num(s.openingBalances?.cash)}\n`;
             log += `  Opening Inventory Keys: ${Object.keys(s.openingBalances?.inventory || {}).length}\n`;
             log += `  Raw Inv Data: ${JSON.stringify(s.openingBalances?.inventory || {})}\n\n`;
         });
@@ -1961,29 +1959,27 @@ export async function healDuplicateSessions() {
 
                 if (secondarySessions.length > 0) {
                     const pData = primarySession.data();
-                    let mergedOpeningBalances = pData.openingBalances || { cash: 0, inventory: {} };
-                    let balancesUpdated = false;
+                    // Opening stock only. Legacy stored session cash is
+                    // ignored and left untouched on the primary doc.
+                    let mergedOpeningInventory = pData.openingBalances?.inventory || {};
+                    let inventoryUpdated = false;
 
                     secondarySessions.forEach(secSnap => {
                         const secData = secSnap.data();
                         if (secData.openingBalances) {
-                            if ((!mergedOpeningBalances.inventory || Object.keys(mergedOpeningBalances.inventory).length === 0) && secData.openingBalances.inventory && Object.keys(secData.openingBalances.inventory).length > 0) {
-                                mergedOpeningBalances.inventory = secData.openingBalances.inventory;
-                                balancesUpdated = true;
-                            }
-                            if ((!mergedOpeningBalances.cash || num(mergedOpeningBalances.cash) === 0) && secData.openingBalances.cash && num(secData.openingBalances.cash) > 0) {
-                                mergedOpeningBalances.cash = secData.openingBalances.cash;
-                                balancesUpdated = true;
+                            if (Object.keys(mergedOpeningInventory).length === 0 && secData.openingBalances.inventory && Object.keys(secData.openingBalances.inventory).length > 0) {
+                                mergedOpeningInventory = secData.openingBalances.inventory;
+                                inventoryUpdated = true;
                             }
                         }
                         const secId = secSnap.id; ops.push(batch => batch.delete(doc(db, 'sessions', secId)));
                         deletedSessionCount++;
                     });
 
-                    if (balancesUpdated) {
+                    if (inventoryUpdated) {
                         const primaryId = primarySession.id;
-                        const balancesCopy = mergedOpeningBalances;
-                        ops.push(batch => batch.update(doc(db, 'sessions', primaryId), { openingBalances: balancesCopy }));
+                        const inventoryCopy = mergedOpeningInventory;
+                        ops.push(batch => batch.update(doc(db, 'sessions', primaryId), { 'openingBalances.inventory': inventoryCopy }));
                     }
                     const primaryDeskSessionId = primarySession.id;
                     ops.push(batch => batch.update(doc(db, 'desks', deskId), { currentSessionId: primaryDeskSessionId }));
@@ -2073,7 +2069,7 @@ export async function populateAdminTransferSection() {
                 const sessionTxs = (AppState.transactions || []).filter(tx => txBelongsToDeskOnDate(tx, {
                     deskId: deskData.deskId, sessionId: docSnap.id, dateStr: getStrictDate()
                 }));
-                let liveCash = roundMoney(num(deskData.openingBalances?.cash));
+                let liveCash = 0;
                 const liveInv = {};
                 Object.entries(deskData.openingBalances?.inventory || {}).forEach(([k, v]) => {
                     const nk = getNormalizedTrackAs(k);

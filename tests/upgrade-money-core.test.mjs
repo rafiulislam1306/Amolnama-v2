@@ -147,11 +147,10 @@ test('inventory opening stock never double-counts trackAs + itemName keys', () =
     assert.equal(getOpeningStockFor({ A: '<script>' }, 'A', 'B'), 0);
 });
 
-test('drawer cash/mfs: opening + signed amounts, deleted/other-desk ignored', () => {
+test('drawer cash/mfs: signed amounts only, deleted/other-desk ignored', () => {
     const today = getStrictDate();
     AppState.currentDeskId = 'desk_1';
     AppState.currentSessionId = 'sess_desk_1_today';
-    AppState.currentOpeningCash = 1000;
     AppState.transactions = [
         { deskId: 'desk_1', sessionId: 'sess_desk_1_today', dateStr: today, cashAmt: 200, mfsAmt: 0, amount: 200, payment: 'Cash', isDeleted: false },
         { deskId: 'desk_1', sessionId: 'sess_desk_1_today', dateStr: today, cashAmt: -300, mfsAmt: 0, amount: -300, type: 'adjustment', isDeleted: false },
@@ -160,9 +159,10 @@ test('drawer cash/mfs: opening + signed amounts, deleted/other-desk ignored', ()
         { deskId: 'desk_2', sessionId: 'sess_desk_2_today', dateStr: today, cashAmt: 777, mfsAmt: 777, amount: 777, isDeleted: false },
         { deskId: 'desk_1', sessionId: 'sess_old', dateStr: '01/01/2020', cashAmt: 555, mfsAmt: 555, amount: 555, isDeleted: false }
     ];
-    assert.equal(getDrawerCash(), 950);
+    assert.equal(getDrawerCash(), -50);
     assert.equal(getDrawerMfs(), 150);
-    assert.equal(getDrawerCash({ openingCash: 0 }), -50);
+    // Legacy stored cash passed by an old caller is ignored.
+    assert.equal(getDrawerCash({ openingCash: 1000 }), -50);
 });
 
 test('transactions source: deterministic writes, queue binding, historical lock', () => {

@@ -39,7 +39,6 @@ Object.defineProperties(window, {
     currentSessionDate: { get: () => AppState.currentSessionDate, set: (v) => AppState.currentSessionDate = v },
     viewingDeskId: { get: () => AppState.viewingDeskId, set: (v) => AppState.viewingDeskId = v },
     currentDeskName: { get: () => AppState.currentDeskName, set: (v) => AppState.currentDeskName = v },
-    currentOpeningCash: { get: () => AppState.currentOpeningCash, set: (v) => AppState.currentOpeningCash = v },
     currentOpeningInv: { get: () => AppState.currentOpeningInv, set: (v) => AppState.currentOpeningInv = v },
     globalCatalog: { get: () => AppState.globalCatalog, set: (v) => AppState.globalCatalog = v },
     globalInventoryGroups: { get: () => AppState.globalInventoryGroups, set: (v) => AppState.globalInventoryGroups = v },

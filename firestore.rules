@@ -304,12 +304,15 @@ service cloud.firestore {
       allow update: if isApproved() && validSession(request.resource.data)
         && unchanged(['deskId', 'dateStr'])
         && (unchanged(['openingBalances']) || isAdmin()
-            // Rollover repair of a blank session only.
+            // Rollover repair of blank opening stock only. Legacy stored
+            // cash is ignored by the app and must stay unchanged here.
             || resource.data.get('provisionalOpening', false) == true
-            || (!('openingBalances' in resource.data)
-                || (resource.data.openingBalances.get('cash', 0) == 0
-                    && (!('inventory' in resource.data.openingBalances)
-                        || resource.data.openingBalances.inventory.size() == 0))));
+            || !('openingBalances' in resource.data)
+            || (('openingBalances' in request.resource.data)
+                && request.resource.data.openingBalances.get('cash', 0)
+                    == resource.data.openingBalances.get('cash', 0)
+                && (!('inventory' in resource.data.openingBalances)
+                    || resource.data.openingBalances.inventory.size() == 0)));
       allow delete: if isAdmin();
     }
 

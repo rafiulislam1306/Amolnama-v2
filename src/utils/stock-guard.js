@@ -3,7 +3,8 @@
 //
 // Model: each session doc carries `stockGuard.entries`, a map keyed by
 // transaction doc id -> { t: trackAs, s: stockDelta, c: cashDelta,
-// m: mfsDelta }. Available stock/cash = opening balances + sum of entries.
+// m: mfsDelta }. Available stock = opening stock + entries; available
+// cash/MFS = entries only (today's transactions).
 // Every new-client money write updates its entry inside the SAME Firestore
 // transaction that writes the transaction doc, and the transaction reads
 // the session doc first — so concurrent new-client writes contend on the
@@ -53,12 +54,12 @@ export function mergeGuardEntries(...maps) {
     return merged;
 }
 
-export function computeGuardBalances({ openingInventory = {}, openingCash = 0, entries = {} } = {}) {
+export function computeGuardBalances({ openingInventory = {}, entries = {} } = {}) {
     const stock = {};
     for (const [trackAs, qty] of Object.entries(openingInventory || {})) {
         stock[trackAs] = Math.trunc(finiteNum(qty));
     }
-    let cash = Math.round(finiteNum(openingCash) * 100) / 100;
+    let cash = 0;
     let mfs = 0;
     for (const entry of Object.values(entries || {})) {
         const e = normalizeGuardEntry(entry);
@@ -78,7 +79,6 @@ export function computeGuardBalances({ openingInventory = {}, openingCash = 0, e
  */
 export function evaluateGuard({
     openingInventory = {},
-    openingCash = 0,
     guardEntries = {},
     queriedEntries = null,
     newEntries = {},
@@ -87,9 +87,9 @@ export function evaluateGuard({
     allowNegativeMfs = false
 } = {}) {
     const baseEntries = mergeGuardEntries(guardEntries, queriedEntries || {});
-    const before = computeGuardBalances({ openingInventory, openingCash, entries: baseEntries });
+    const before = computeGuardBalances({ openingInventory, entries: baseEntries });
     const mergedEntries = mergeGuardEntries(baseEntries, newEntries);
-    const after = computeGuardBalances({ openingInventory, openingCash, entries: mergedEntries });
+    const after = computeGuardBalances({ openingInventory, entries: mergedEntries });
 
     const violations = [];
     const touchedTracks = new Set();

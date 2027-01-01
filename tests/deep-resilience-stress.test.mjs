@@ -356,7 +356,6 @@ test('Deep Resilience & Adversarial Stress Suite', async (t) => {
             AppState.currentDeskId = 'desk_1';
             AppState.currentSessionId = `sess_desk_1_${today.replace(/\//g, '_')}`;
             AppState.currentSessionDate = today;
-            AppState.currentOpeningCash = 1000;
             AppState.currentOpeningInv = { 'Prime SIM': 5000 };
             // Include a group in globalInventoryGroups whose catalog item remaps trackAs to Prime SIM (so getPhysicalItems() omits Legacy SIM)
             AppState.globalInventoryGroups = ['Prime SIM', 'Legacy SIM'];

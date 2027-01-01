@@ -29,30 +29,43 @@ const fmtMoney = (v) => roundMoney(num(v));
 const fmtQty = (v) => Math.trunc(num(v));
 
 /**
- * Pure closing math (audit P1-9): real counted cash vs expected.
+ * Pure closing math: real counted cash vs expected.
  * variance = actual - expected (negative = shortage);
- * managerDrop = counted cash handed over after retaining the float.
+ * managerDrop = counted cash. retainedFloat stays 0 for stored-doc
+ * compatibility; nothing is carried into the next session.
  */
-export function computeClosingVariance({ expectedCash = 0, actualCash = 0, retainedFloat = 0 } = {}) {
+export function computeClosingVariance({ expectedCash = 0, actualCash = 0 } = {}) {
     const expected = roundMoney(num(expectedCash));
     const actual = roundMoney(num(actualCash));
-    const retained = roundMoney(Math.max(0, num(retainedFloat)));
     return {
         expectedCash: expected,
         actualCash: actual,
-        retainedFloat: retained,
+        retainedFloat: 0,
         variance: roundMoney(actual - expected),
-        managerDrop: roundMoney(Math.max(0, actual - retained))
+        managerDrop: actual
     };
 }
 
+/** Signed cash from transactions only; deleted rows never count. */
+export function computeTransactionCashTotal(txs = []) {
+    let cash = 0;
+    (Array.isArray(txs) ? txs : []).forEach(tx => {
+        if (!tx || tx.isDeleted) return;
+        cash += (tx.cashAmt !== undefined && tx.cashAmt !== null)
+            ? num(tx.cashAmt)
+            : (tx.payment === 'Cash' ? num(tx.amount) : 0);
+    });
+    return roundMoney(cash);
+}
+
 /**
- * Expected closing balances from a session doc + its transactions.
- * Shared by initiateCloseDesk (display) and submitClosingReport (fresh
- * recompute at submit time, so sales during counting are not lost).
+ * Expected closing balances: cash/MFS from today's transactions only
+ * (stored legacy session cash is ignored), stock from opening stock
+ * plus transaction changes. Shared by initiateCloseDesk (display) and
+ * submitClosingReport (fresh recompute at submit time).
  */
 export function computeExpectedClosing(sessionData = {}, txs = []) {
-    let cash = roundMoney(num(sessionData?.openingBalances?.cash));
+    let cash = 0;
     let mfs = 0;
     const inventory = {};
     Object.entries(sessionData?.openingBalances?.inventory || {}).forEach(([k, v]) => {
@@ -302,7 +315,9 @@ export async function performLazyAutoClose() {
 
             let carryOverInv = fastCarryOverInv ? { ...fastCarryOverInv } : {};
             Object.keys(carryOverInv).forEach(k => { carryOverInv[k] = fmtQty(carryOverInv[k]); });
-            let carryOverCash = 0;
+            // Prior day left open: its transaction cash only. This amount
+            // is auto-handed over below; it never opens today's drawer.
+            let priorDayCash = 0;
 
             // 3. Calculate leftovers from the found history
             const lastWasOpen = Boolean(lastSession && lastSession.status === 'open');
@@ -313,32 +328,30 @@ export async function performLazyAutoClose() {
                         if (normKey) carryOverInv[normKey] = (carryOverInv[normKey] || 0) + fmtQty(v);
                     });
                 }
-                if (lastWasOpen) carryOverCash = roundMoney(num(lastSession.openingBalances?.cash));
-                else carryOverCash = roundMoney(num(lastSession.retainedFloat ?? deskData.retainedFloat));
-
                 // Fetch ALL transactions for that session OR matching deskId + lastSession.dateStr
                 const rolloverTxs = await fetchDeskTransactionsForRollover(deskId, lastSessionId, lastSession.dateStr);
                 rolloverTxs.forEach(tx => {
                     let change = getInventoryChange(tx);
                     let normTrackAs = getNormalizedTrackAs(tx.trackAs);
                     if (change !== 0 && normTrackAs) carryOverInv[normTrackAs] = (carryOverInv[normTrackAs] || 0) + fmtQty(change);
-                    if (lastWasOpen) carryOverCash += num(tx.cashAmt);
                 });
-                carryOverCash = roundMoney(carryOverCash);
+                if (lastWasOpen) priorDayCash = computeTransactionCashTotal(rolloverTxs);
             }
 
             // 4. One atomic batch per desk: deterministic handover (if the old
             // session was left open with cash) + close old session +
-            // create/repair today's session + desk pointer. A rerun after a
+            // create today's session + desk pointer. A rerun after a
             // crash re-derives the same deterministic IDs, so no duplicate
-            // cash drop can be created.
+            // cash drop can be created. Blank-stock repair of an existing
+            // session runs after, best-effort, so a rules denial there can
+            // never block the handover/pointer batch.
             const batch = writeBatch(db);
             const deterministicId = `sess_${deskId}_${todayStr.replace(/\//g, '_')}`;
             const sessionDocRef = doc(db, 'sessions', deterministicId);
             let newStatus = lastWasOpen ? 'open' : 'closed';
 
             if (lastSession && lastWasOpen) {
-                const finalCash = carryOverCash;
+                const finalCash = priorDayCash;
                 if (finalCash > 0) {
                     const handoverId = `handover_${deskId}_${String(lastSession.dateStr || '').replace(/\//g, '_')}`;
                     const handoverRef = doc(db, 'transactions', handoverId);
@@ -363,24 +376,24 @@ export async function performLazyAutoClose() {
                     status: 'closed_by_system', closedAt: serverTimestamp(),
                     expectedClosing: { cash: roundMoney(finalCash), inventory: carryOverInv }
                 });
-                carryOverCash = 0;
             }
 
             const sessionSnap = await getDoc(sessionDocRef);
+            let pendingStockRepair = null;
             if (sessionSnap.exists()) {
                 const existing = sessionSnap.data();
                 newStatus = existing.status === 'open' ? 'open' : newStatus;
-                // REPAIR only a truly blank session: no transactions yet AND
-                // blank/zero openings. Never overwrite openings of a session
-                // that already has activity (P1-8).
+                // REPAIR only a blank-stock session. Legacy stored cash
+                // is ignored and left untouched; only opening stock is
+                // repaired, never stock of a session with activity (P1-8).
                 const openings = existing.openingBalances || {};
-                const openingsBlank = num(openings.cash) === 0 &&
+                const openingsBlank =
                     Object.values(openings.inventory || {}).every(v => fmtQty(v) === 0);
                 if (openingsBlank) {
                     // Provisional offline-joined sessions (review B2) may be
-                    // repaired even after sales sync: opening balances are
-                    // additive to transaction math, so fixing them later is
-                    // correct and prevents permanent zero openings.
+                    // repaired even after sales sync: opening stock is
+                    // additive to transaction math, so fixing it later is
+                    // correct and prevents permanent zero stock.
                     let canRepair = existing.provisionalOpening === true;
                     if (!canRepair) {
                         const existingTxSnap = await getDocs(query(
@@ -390,18 +403,13 @@ export async function performLazyAutoClose() {
                         ));
                         canRepair = existingTxSnap.empty;
                     }
-                    if (canRepair) {
-                        batch.update(sessionDocRef, {
-                            openingBalances: { cash: carryOverCash, inventory: carryOverInv },
-                            provisionalOpening: false
-                        });
-                    }
+                    if (canRepair) pendingStockRepair = { ...carryOverInv };
                 }
             } else {
                 batch.set(sessionDocRef, {
                     deskId: deskId, dateStr: todayStr,
                     openedBy: 'System Auto-Rollover', openedByUid: 'system', openedAt: serverTimestamp(),
-                    status: newStatus, openingBalances: { cash: carryOverCash, inventory: carryOverInv }
+                    status: newStatus, openingBalances: { cash: 0, inventory: carryOverInv }
                 });
             }
 
@@ -416,6 +424,16 @@ export async function performLazyAutoClose() {
             }, { merge: true });
 
             await batch.commit();
+            if (pendingStockRepair) {
+                try {
+                    await updateDoc(sessionDocRef, {
+                        'openingBalances.inventory': pendingStockRepair,
+                        provisionalOpening: false
+                    });
+                } catch (repairErr) {
+                    console.warn(`Opening stock repair skipped for desk ${deskId}:`, repairErr);
+                }
+            }
           } catch (deskErr) {
             allDesksOk = false;
             console.error(`Rollover failed for desk ${deskDoc.id}:`, deskErr);
@@ -611,7 +629,9 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
             } else {
                 // FREE-PLAN OPTIMIZATION: Check desk doc's stored closing snapshot / pointer before scanning all past sessions
                 let carryOverInv = {};
-                let carryOverCash = 0;
+                // Left-open prior day only: transaction cash to auto-hand
+                // over. It never opens today's drawer.
+                let priorDayCash = 0;
                 let lastSession = null;
                 let lastSessionId = null;
                 let resolvedFromDeskSnapshot = false;
@@ -625,7 +645,6 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
                                 const normKey = getNormalizedTrackAs(k);
                                 if (normKey) carryOverInv[normKey] = (carryOverInv[normKey] || 0) + fmtQty(v);
                             });
-                            carryOverCash = roundMoney(num(deskDocSnap.data().retainedFloat));
                             resolvedFromDeskSnapshot = true;
                         } else if (deskHint.pointerSessionId) {
                             const ptrSnap = await getDoc(doc(db, 'sessions', deskHint.pointerSessionId));
@@ -672,21 +691,18 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
                     }
                     const rolloverTxs = await fetchDeskTransactionsForRollover(deskId, lastSessionId, lastSession.dateStr);
                     const lastWasOpen = lastSession.status === 'open';
-                    if (lastWasOpen) carryOverCash = roundMoney(num(lastSession.openingBalances?.cash));
-                    else carryOverCash = roundMoney(num(lastSession.retainedFloat));
                     rolloverTxs.forEach(tx => {
                         let change = getInventoryChange(tx);
                         let normTrackAs = getNormalizedTrackAs(tx.trackAs);
                         if (change !== 0 && normTrackAs) carryOverInv[normTrackAs] = (carryOverInv[normTrackAs] || 0) + change;
-                        if (lastWasOpen) carryOverCash += (tx.cashAmt !== undefined && tx.cashAmt !== null) ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
                     });
-                    carryOverCash = roundMoney(carryOverCash);
+                    if (lastWasOpen) priorDayCash = computeTransactionCashTotal(rolloverTxs);
                     if (lastWasOpen && lastSessionId) {
                         // Manual open must close out a left-open prior day the
                         // same way rollover does (review B4), otherwise the
                         // cash vanishes and rollover later skips this desk.
                         const closeBatch = writeBatch(db);
-                        if (carryOverCash > 0) {
+                        if (priorDayCash > 0) {
                             const handoverId = `handover_${deskId}_${String(lastSession.dateStr || '').replace(/\//g, '_')}`;
                             const handoverRef = doc(db, 'transactions', handoverId);
                             const existingHandover = await getDoc(handoverRef);
@@ -695,8 +711,8 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
                                     id: generateTxId(), clientTxId: handoverId, docId: handoverId,
                                     receiptNo: `SYS-${handoverId.slice(-8)}`,
                                     type: 'adjustment', name: 'System Auto-Handover',
-                                    trackAs: 'Physical Cash', amount: carryOverCash, qty: 1,
-                                    payment: 'Auto-Dropped to Manager', cashAmt: -Math.abs(carryOverCash), mfsAmt: 0,
+                                    trackAs: 'Physical Cash', amount: priorDayCash, qty: 1,
+                                    payment: 'Auto-Dropped to Manager', cashAmt: -Math.abs(priorDayCash), mfsAmt: 0,
                                     isDeleted: false, time: '11:59 PM', dateStr: lastSession.dateStr,
                                     deskId, sessionId: lastSessionId, agentId: 'system',
                                     agentName: 'System Auto-Close', createdByUid: AppState.currentUser.uid,
@@ -706,16 +722,15 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
                         }
                         closeBatch.update(doc(db, 'sessions', lastSessionId), {
                             status: 'closed_by_system', closedAt: serverTimestamp(),
-                            expectedClosing: { cash: carryOverCash, inventory: carryOverInv }
+                            expectedClosing: { cash: priorDayCash, inventory: carryOverInv }
                         });
                         await closeBatch.commit();
-                        carryOverCash = 0;
                     }
                 }
 
                 activeSessionId = deterministicId;
                 // Create-if-absent: a concurrent join/rollover may have just
-                // created today's session; never overwrite its openingBalances.
+                // created today's session; never overwrite its opening stock.
                 await runTransaction(db, async (tx) => {
                     const snap = await tx.get(sessionDocRef);
                     if (!snap.exists()) {
@@ -726,7 +741,7 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
                             openedByUid: AppState.currentUser.uid,
                             openedAt: serverTimestamp(),
                             status: 'open',
-                            openingBalances: { cash: roundMoney(num(carryOverCash)), inventory: carryOverInv },
+                            openingBalances: { cash: 0, inventory: carryOverInv },
                             deskName: deskName
                         });
                     } else if (snap.data().status !== 'open') {
@@ -763,11 +778,7 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
         
         const sessionSnap = await getDoc(doc(db, 'sessions', activeSessionId));
         if (sessionSnap.exists() && sessionSnap.data().openingBalances) {
-            // P1-10: opening balances are immutable after creation. Carried
-            // cash stays in the drawer; remove it only via an explicit
-            // adjustment transaction (Manager Drop), never silently here.
-            const dbCash = roundMoney(num(sessionSnap.data().openingBalances.cash));
-            AppState.currentOpeningCash = dbCash;
+            // Opening stock only. Drawer cash counts today's entries.
             const openingInv = {};
             Object.entries(sessionSnap.data().openingBalances.inventory || {}).forEach(([k, v]) => {
                 openingInv[k] = fmtQty(v);
@@ -809,7 +820,6 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
         if (!silent || !AppState.viewingDeskId) {
             AppState.viewingDeskId = deskId;
         }
-        AppState.currentOpeningCash = 0;
         AppState.currentOpeningInv = {};
 
         const sessionPayload = {
@@ -985,7 +995,7 @@ export async function renderLiveFloorTab() {
                 dateStr: todayStr
             }));
 
-            let liveCash = roundMoney(num(session.openingBalances?.cash));
+            let liveCash = 0;
             let liveInv = {};
             if (session.openingBalances?.inventory) {
                 Object.entries(session.openingBalances.inventory).forEach(([k, v]) => {
@@ -1265,9 +1275,7 @@ export async function initiateCloseDesk() {
                     <div class="tabular-nums" style="font-size: 0.85rem; font-weight: 600; color: var(--success-text); margin-top: 4px;">Expected MFS ৳${fmtMoney(expectedMfs)}</div>
                     <label for="close-actual-cash" style="display:block; font-size:0.8rem; font-weight:800; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px; margin:16px 0 6px;">Counted Cash (৳) *</label>
                     <input type="number" id="close-actual-cash" min="0" step="0.01" inputmode="decimal" placeholder="Counted cash" oninput="updateCloseDeskVariance()" style="width:100%; box-sizing:border-box; padding:12px; border:1px solid var(--border-color); border-radius:10px; font-weight:800; font-size:1.05rem;">
-                    <label for="close-retained-float" style="display:block; font-size:0.8rem; font-weight:800; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px; margin:14px 0 6px;">Retained Float (৳)</label>
-                    <input type="number" id="close-retained-float" min="0" step="0.01" inputmode="decimal" placeholder="0" value="0" style="width:100%; box-sizing:border-box; padding:12px; border:1px solid var(--border-color); border-radius:10px; font-weight:800;">
-                    <div style="font-size:0.8rem; color: var(--text-secondary); margin-top:8px;">Manager drop = counted − retained float.</div>
+                    <div style="font-size:0.8rem; color: var(--text-secondary); margin-top:8px;">Manager drop = counted cash.</div>
                     <div id="close-live-variance" class="close-live-variance" role="status" aria-live="polite">Enter counted cash for variance.</div>
                 </div>
 
@@ -1340,7 +1348,6 @@ export async function submitClosingReport() {
         // (programmatic/back-compat call without the modal), fall back to
         // expected; if the cash input is present it is REQUIRED.
         const cashInput = document.getElementById('close-actual-cash');
-        const floatInput = document.getElementById('close-retained-float');
         const countInputs = Array.from(document.querySelectorAll('.close-count-input'));
 
         let actualCash;
@@ -1355,13 +1362,6 @@ export async function submitClosingReport() {
         } else {
             actualCash = expected.cash;
         }
-        const retainedRaw = floatInput ? String(floatInput.value ?? '').trim() : '';
-        const retainedFloat = retainedRaw === '' ? 0 : roundMoney(Math.max(0, num(retainedRaw)));
-        if (retainedFloat > actualCash) {
-            showAppAlert("Invalid Float", "Retained float cannot exceed counted cash.");
-            return;
-        }
-
         const countedInv = {};
         if (countInputs.length > 0) {
             for (const input of countInputs) {
@@ -1384,10 +1384,9 @@ export async function submitClosingReport() {
             Object.entries(expected.inventory).forEach(([k, v]) => { countedInv[k] = fmtQty(v); });
         }
 
-        const { variance, managerDrop } = computeClosingVariance({
+        const { variance, managerDrop, retainedFloat } = computeClosingVariance({
             expectedCash: expected.cash,
-            actualCash,
-            retainedFloat
+            actualCash
         });
         const itemVariance = {};
         let hasItemVariance = false;
@@ -1463,7 +1462,6 @@ export async function submitClosingReport() {
         // Only run cleanup if the batch succeeds
         closeModal('modal-close-desk');
         showFlashMessage(variance === 0 ? "Desk sealed. Shift complete." : `Desk sealed · Variance ৳${variance}.`);
-        AppState.currentOpeningCash = retainedFloat;
 
         AppState.currentDeskId = null;
         AppState.currentSessionId = null;

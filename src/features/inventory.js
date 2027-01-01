@@ -155,18 +155,16 @@ export function passStockFirewall(itemName, requestedQty) {
     return true; 
 }
 
-// Drawer cash/MFS (audit P0-4 partial): opening balance + signed cashAmt /
-// mfsAmt of non-deleted transactions belonging to this desk on this date.
-// Cash-out adjustments carry negative cashAmt and therefore subtract.
-// Options allow callers/tests to compute for another desk/date/session.
+// Drawer cash/MFS: signed cashAmt / mfsAmt of today's non-deleted
+// transactions belonging to this desk only. Cash-out adjustments carry
+// negative cashAmt and therefore subtract. Stored legacy session cash
+// fields are ignored. Options allow another desk/date/session.
 function computeDrawerAmount(kind, opts = {}) {
     const deskId = opts.deskId !== undefined ? opts.deskId : AppState.currentDeskId;
     const sessionId = opts.sessionId !== undefined ? opts.sessionId : AppState.currentSessionId;
     const dateStr = opts.dateStr || getStrictDate();
     const txs = Array.isArray(opts.transactions) ? opts.transactions : (AppState.transactions || []);
-    let total = num(kind === 'cash'
-        ? (opts.openingCash !== undefined ? opts.openingCash : AppState.currentOpeningCash)
-        : (opts.openingMfs !== undefined ? opts.openingMfs : AppState.currentOpeningMfs));
+    let total = 0;
     for (const tx of txs) {
         if (!tx || tx.isDeleted) continue;
         if (!txBelongsToDeskOnDate(tx, { deskId, sessionId, dateStr })) continue;

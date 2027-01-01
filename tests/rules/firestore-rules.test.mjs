@@ -340,6 +340,29 @@ test('opening balances cannot be rewritten by agent', async () => {
     }));
 });
 
+test('blank opening stock repair keeps legacy stored cash unchanged', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'sessions', 'sess_blank_stock'), {
+            deskId: 'desk_1', dateStr: '16/12/2026', status: 'open',
+            openingBalances: { cash: 500, inventory: {} }
+        });
+    });
+    // Inventory-only repair succeeds; legacy cash value is untouched.
+    await assertSucceeds(updateDoc(doc(db('agent'), 'sessions', 'sess_blank_stock'), {
+        'openingBalances.inventory': { 'GP SIM': 7 }
+    }));
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'sessions', 'sess_blank_stock2'), {
+            deskId: 'desk_1', dateStr: '16/12/2026', status: 'open',
+            openingBalances: { cash: 500, inventory: {} }
+        });
+    });
+    // Changing the stored cash value in the same repair is denied.
+    await assertFails(updateDoc(doc(db('agent'), 'sessions', 'sess_blank_stock2'), {
+        openingBalances: { cash: 0, inventory: { 'GP SIM': 7 } }
+    }));
+});
+
 // ---------- Handover / system_status ----------
 
 test('handover requires rollover claim or manager', async () => {

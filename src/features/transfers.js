@@ -242,8 +242,8 @@ export async function saveManagerCash() {
             paymentLabel = 'MFS Handover';
             finalMfs = -amount;
         } else if (action === 'receive_float') {
-            txName = 'Manager Float';
-            paymentLabel = 'Cash In (Float)';
+            txName = 'Receive Cash from Manager';
+            paymentLabel = 'Cash In';
             finalCash = amount;
         } else if (action === 'device_sale') {
             const modelSelect = document.getElementById('mgr-cash-handset-model');
@@ -586,7 +586,7 @@ export async function openDeskTransfer() {
             }));
             let grossInv = {};
             let liveInv = {};
-            let liveCash = roundMoney(num(deskData.openingBalances?.cash));
+            let liveCash = 0;
             Object.entries(deskData.openingBalances?.inventory || {}).forEach(([k, v]) => {
                 const nk = getNormalizedTrackAs(k);
                 grossInv[nk] = (grossInv[nk] || 0) + Math.trunc(num(v));

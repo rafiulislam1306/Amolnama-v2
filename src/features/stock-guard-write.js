@@ -96,7 +96,7 @@ function openingFromSession(sessionData) {
             inventory[norm] = Math.trunc(num(qty));
         }
     }
-    return { inventory, cash: roundMoney(num(opening.cash)) };
+    return { inventory };
 }
 
 async function prepareGroups(groups) {
@@ -134,7 +134,6 @@ function applyGroupsInTransaction(txn, groups, sessionSnaps) {
         const opening = openingFromSession(sessionData);
         const evaluation = evaluateGuard({
             openingInventory: opening.inventory,
-            openingCash: opening.cash,
             guardEntries: sessionData.stockGuard?.entries || {},
             queriedEntries: group.queriedEntries,
             newEntries: group.newEntries,

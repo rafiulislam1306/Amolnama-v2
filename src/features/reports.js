@@ -38,8 +38,8 @@ const getTsMillis = (ts, fallback = 0) => {
     return fallback;
 };
 
-// --- One opening-session rule (audit P2-11): the earliest openedAt session
-// per desk is the morning opening, on every screen. A session with a missing
+// --- One opening-stock rule (audit P2-11): the earliest openedAt session
+// per desk carries the opening stock, on every screen. A session with a missing
 // openedAt (pending server timestamp) never beats a valid morning session;
 // ties / all-missing resolve deterministically by session id.
 export function pickOpeningSession(sessions = [], deskId) {
@@ -462,7 +462,6 @@ export async function renderPersonalReport() {
 
     let targetDateStr = formatToGBDate(document.getElementById('report-date-picker')?.value || getStrictDate());
 
-    let floorOpeningCash = 0;
     let floorManagerDrops = 0;
     let cashActionCategories = {
         cash_handover: { total: 0, items: [] },
@@ -478,7 +477,6 @@ export async function renderPersonalReport() {
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         if (targetDateStr === getStrictDate()) {
-            floorOpeningCash += num(AppState.currentOpeningCash);
             getPhysicalItems().forEach(item => {
                 const qty = getOpeningStockFor(AppState.currentOpeningInv, item, item);
                 if (floorInvStats[item]) {
@@ -491,9 +489,8 @@ export async function renderPersonalReport() {
         try {
             const sessionsList = await fetchSessionsForDateCached(targetDateStr);
 
-            // One opening rule (P2-11): earliest session per desk, same as desk dashboard.
+            // Opening stock only (P2-11): earliest session per desk.
             pickOpeningSessionsByDesk(sessionsList).forEach(s => {
-                floorOpeningCash += num(s.openingBalances?.cash);
                 let inv = s.openingBalances?.inventory || {};
                 getPhysicalItems().forEach(item => {
                     const qty = getOpeningStockFor(inv, item, item);
@@ -661,7 +658,7 @@ export async function renderPersonalReport() {
         `;
     });
 
-    let expectedCenterCash = roundMoney(floorOpeningCash + myCash + floorManagerDrops);
+    let expectedCenterCash = roundMoney(myCash + floorManagerDrops);
     
     const catConfigs = [
         { key: 'cash_handover', title: 'Cash Handover' },
@@ -786,11 +783,6 @@ export async function renderPersonalReport() {
 
                 <!-- 2. Ledger Statement List -->
                 <div style="display: flex; flex-direction: column; gap: 14px; border-top: 1px dashed var(--border-color); padding-top: 18px;">
-                    <!-- Opening Cash -->
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <span style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.3px;">Opening Cash</span>
-                        <span id="center-tot-opening" class="tabular-nums" style="font-size: 1.4rem; font-weight: 800; color: var(--text-primary);">৳${fmt(floorOpeningCash)}</span>
-                    </div>
                     
                     <!-- Cash Sales -->
                     <div style="display: flex; justify-content: space-between; align-items: center;">
@@ -1058,14 +1050,13 @@ async function executeDownloadReportAsPDF(mode, prefix) {
         let deskName = "Center Ledger";
         let agents = String(AppState.userNickname || AppState.userDisplayName || '');
 
-        let opening = "0", cashSales = "0", mgrDrops = "0", expected = "0";
+        let cashSales = "0", mgrDrops = "0", expected = "0";
         let mfsTotal = "0", ersTotal = "0";
 
         if (mode === 'tab-desk') {
             let rawDeskName = document.getElementById('desk-dashboard-title')?.innerText || 'My Desk';
             deskName = rawDeskName.replace(/\(My Drawer\)/i, '').trim();
             agents = document.getElementById('desk-logged-agents')?.innerText || 'None';        
-            opening = document.getElementById('desk-tot-opening')?.innerText?.replace('৳', '') || "0";
             cashSales = document.getElementById('desk-tot-cash-sales')?.innerText?.replace('+ ', '')?.replace('৳', '') || "0";
             mgrDrops = document.getElementById('desk-tot-manager')?.innerText?.replace('৳', '') || "0";
             expected = document.getElementById('desk-tot-expected-cash')?.innerText?.replace('৳', '') || "0";
@@ -1077,7 +1068,6 @@ async function executeDownloadReportAsPDF(mode, prefix) {
         } else {
             deskName = "Center Ledger";
             
-            opening = document.getElementById('center-tot-opening')?.innerText?.replace('৳', '') || "0";
             mgrDrops = document.getElementById('center-tot-drops')?.innerText?.replace('৳', '') || "0";
             expected = document.getElementById('center-tot-expected')?.innerText?.replace('৳', '') || "0";
             
@@ -1156,10 +1146,6 @@ async function executeDownloadReportAsPDF(mode, prefix) {
                     <div style="border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
                         <div style="background-color: #f8fafc; padding: 10px 16px; font-weight: bold; color: #334155; border-bottom: 1px solid #e2e8f0; font-size: 13px; text-transform: uppercase;">Cash</div>
                         <div style="padding: 16px; font-size: 14px;">
-                            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-                                <span style="color: #64748b;">Opening Cash</span>
-                                <strong>${escapeHtml(moneyText(opening))}</strong>
-                            </div>
                             <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
                                 <span style="color: #64748b;">Cash Sales</span>
                                 <strong style="color: #10b981;">${escapeHtml(moneyText(cashSales))}</strong>
@@ -1274,8 +1260,8 @@ async function executeDownloadReportAsPDF(mode, prefix) {
 }
 
 export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, deskItemsSold) {
-    let { opening, sales, adjustments, adjustmentLog, expected } = cashMath || {};
-    opening = num(opening); sales = num(sales); adjustments = num(adjustments);
+    let { sales, adjustments, adjustmentLog, expected } = cashMath || {};
+    sales = num(sales); adjustments = num(adjustments);
     expected = num(expected); mfsTotal = num(mfsTotal);
     adjustmentLog = adjustmentLog || {};
     ersData = { count: num(ersData?.count), total: num(ersData?.total) };
@@ -1348,9 +1334,9 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
         }
     }
 
-    // Expected Cash Drawer Gauge Calculation
+    // Expected Cash drawer gauge: today's entries only.
     let totalAdded = roundMoney(sales + adjustments);
-    let pct = expected > 0 ? Math.min(100, Math.max(0, (totalAdded / Math.max(1, opening)) * 100)) : 0;
+    let pct = expected > 0 ? 100 : 0;
     let barColor = totalAdded >= 0 ? '#059669' : '#dc2626';
 
 
@@ -1358,11 +1344,7 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
     return `
         <div class="admin-form-card" style="padding: 0; margin-bottom: 16px; background: var(--surface-strong); border: 1px solid var(--hairline); box-shadow: var(--shadow-card); overflow: hidden; border-radius: var(--radius-card);">
             <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--hairline);">
-                <span style="font-size: 0.9rem; color: var(--text-secondary); font-weight: 600;">Opening Cash</span>
-                <span id="desk-tot-opening" class="tabular-nums" style="font-size: 1rem; color: var(--text-primary); font-weight: 800;">৳${fmt(opening)}</span>
-            </div>
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--hairline);">
-                <span style="font-size: 0.9rem; color: var(--text-secondary); font-weight: 600;">+ Cash Sales</span>
+                <span style="font-size: 0.9rem; color: var(--text-secondary); font-weight: 600;">Cash Sales</span>
                 <span id="desk-tot-cash-sales" class="tabular-nums" style="font-size: 1rem; color: var(--success-text); font-weight: 800;">${sales >= 0 ? '+' : '-'}৳${fmt(Math.abs(sales))}</span>
             </div>
             <div style="padding: 12px 18px; border-bottom: 1px solid var(--hairline);">
@@ -1442,7 +1424,6 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
     let historyHTML = '';
     const deskScopeTxs = [];
          
-    let deskOpeningCash = 0;
     let activeSessionId = null;
     let activeOpeningInv = {};
     const datePickerEl = document.getElementById('report-date-picker');
@@ -1452,7 +1433,6 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
     if (targetDeskId === AppState.currentDeskId && isToday && AppState.currentSessionId) {
         if (isSessionForDate(AppState.currentSessionId, AppState.currentSessionDate, targetDateStr)) {
             activeSessionId = AppState.currentSessionId;
-            deskOpeningCash = num(AppState.currentOpeningCash);
             activeOpeningInv = AppState.currentOpeningInv;
         } else {
             // Active session in memory is stale from an older day — trigger silent rollover refresh
@@ -1460,12 +1440,13 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
         }
     }
 
-    // Opening balances always come from the earliest session of the day for
-    // this desk (P2-11, same rule as the center/floor report), even after a
+    // Opening stock always comes from the earliest session of the day for
+    // this desk (P2-11, same rule as the center report), even after a
     // midday re-open. activeSessionId stays the latest/current session so
-    // transaction belonging + orphan healing are unchanged.
+    // transaction belonging + orphan healing are unchanged. Cash counts
+    // today's transactions only.
     try {
-        // Offline with a live current session: keep its opening balances
+        // Offline with a live current session: keep its opening stock
         // rather than blocking the render on a network fetch.
         const sessionsList = (activeSessionId && typeof navigator !== 'undefined' && navigator.onLine === false)
             ? []
@@ -1476,7 +1457,6 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
         }
         const openingSession = pickOpeningSession(sessionsList, targetDeskId);
         if (openingSession && openingSession.openingBalances) {
-            deskOpeningCash = num(openingSession.openingBalances.cash);
             activeOpeningInv = openingSession.openingBalances.inventory || {};
         }
     } catch(e) { console.error(e); }
@@ -1647,7 +1627,7 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
         `;
     });
 
-    let cashMath = { opening: deskOpeningCash, sales: deskCashSales, adjustments: deskAdjustments, adjustmentLog: deskAdjustmentLog, expected: roundMoney(deskOpeningCash + deskCashSales + deskAdjustments) };
+    let cashMath = { sales: deskCashSales, adjustments: deskAdjustments, adjustmentLog: deskAdjustmentLog, expected: roundMoney(deskCashSales + deskAdjustments) };
     let ersData = { count: deskErsCount, total: deskErsTotal };
     
     document.getElementById('live-dashboard-wrapper').innerHTML = generateDashboardHTML(cashMath, deskMfs, ersData, invStats, deskItemsSold);
@@ -1879,7 +1859,6 @@ export async function openHistoricalSession(sessionId) {
             agentName = deskName.replace("'s Drawer", "");
         }
         
-        let deskOpeningCash = num(session.openingBalances?.cash);
         let activeOpeningInv = session.openingBalances?.inventory || {};
         
         let deskCashSales = 0, deskAdjustments = 0, deskMfs = 0, deskErsCount = 0, deskErsTotal = 0;
@@ -2018,7 +1997,7 @@ export async function openHistoricalSession(sessionId) {
             `;
         });
 
-        let cashMath = { opening: deskOpeningCash, sales: deskCashSales, adjustments: deskAdjustments, adjustmentLog: deskAdjustmentLog, expected: roundMoney(deskOpeningCash + deskCashSales + deskAdjustments) };
+        let cashMath = { sales: deskCashSales, adjustments: deskAdjustments, adjustmentLog: deskAdjustmentLog, expected: roundMoney(deskCashSales + deskAdjustments) };
         let ersData = { count: deskErsCount, total: deskErsTotal };
 
         let dashboardHTML = generateDashboardHTML(cashMath, deskMfs, ersData, invStats, deskItemsSold);
