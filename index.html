@@ -385,8 +385,17 @@
     <section id="tab-report" class="tab-content">
         
         <div class="report-col-left">
-            <!-- Center menu: Stock In | Cash Handover | Day Close, closed by default -->
+            <!-- Cash Handover: daily, all staff — prominent, closed header -->
+            <div id="cash-handover-root"></div>
+
+            <!-- Manager Tools: Day Close (daily) | Stock In (occasional),
+                 Admin/Manager/Owner only, closed by default -->
             <div id="center-menu-root"></div>
+
+            <div class="cm-panel" id="center-panel-day-close" data-center-panel="day-close" hidden>
+                <!-- Day Close / EOD (feature-flagged; empty+hidden when OFF) -->
+                <div id="eod-reconciliation-root" style="display: none;"></div>
+            </div>
 
             <div class="cm-panel" id="center-panel-stock-in" data-center-panel="stock-in" hidden>
                 <!-- Stock In (Admin/Manager/Owner) -->
@@ -395,16 +404,6 @@
                         Stock In
                     </button>
                 </div>
-            </div>
-
-            <div class="cm-panel" id="center-panel-cash-handover" data-center-panel="cash-handover" hidden>
-                <!-- Cash Handover (all approved staff) -->
-                <div id="cash-handover-root"></div>
-            </div>
-
-            <div class="cm-panel" id="center-panel-day-close" data-center-panel="day-close" hidden>
-                <!-- Day Close / EOD (feature-flagged; empty+hidden when OFF) -->
-                <div id="eod-reconciliation-root" style="display: none;"></div>
             </div>
 
             <!-- Month Setup (separate; Admin/Manager/Owner, flag-gated) -->

@@ -146,7 +146,7 @@ initAuth(
                 isInitialLoad = false; 
             }
             initEodCard();
-            initHandoverCard({ embedded: true });
+            initHandoverCard({ embedded: true, startClosed: true });
             initMonthSetupCard();
             syncStockInBar();
             initCenterMenu();
@@ -226,7 +226,7 @@ export function switchTab(tabId, title) {
         }
     } else if (tabId === 'report') {
         initEodCard();
-        initHandoverCard({ embedded: true });
+        initHandoverCard({ embedded: true, startClosed: true });
         initMonthSetupCard();
         syncStockInBar();
         initCenterMenu();

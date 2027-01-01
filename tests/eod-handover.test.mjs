@@ -323,7 +323,7 @@ test('live diag: Sumon uid in expected under Shovon name still shows once', () =
 
 test('handover card: closed by default, header summary, tap toggles, no prompt/diag', () => {
     const ui = fs.readFileSync(new URL('../src/features/eod/handover-ui.js', import.meta.url), 'utf8');
-    assert.match(ui, /let cardOpen = embedded;/);
+    assert.match(ui, /let cardOpen = embedded && !startClosed;/);
     assert.match(ui, /embedded = false/);
     assert.match(ui, /data-ho-card-toggle/);
     assert.match(ui, /aria-expanded="\$\{cardOpen\}"/);

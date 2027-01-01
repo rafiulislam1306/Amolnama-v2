@@ -8,8 +8,8 @@ export const UPDATE_NOTICES = [
         id: '2027-01-01-center-menu',
         date: '2027-01-01',
         lines: [
-            'Center top menu: Stock In, Cash Handover, Day Close.',
-            'Tap a tab to open it. Tap again to close.'
+            'Cash Handover is now at the top of Center.',
+            'Day Close and Stock In are under Manager Tools.'
         ]
     },
     {
