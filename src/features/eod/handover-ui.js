@@ -14,30 +14,35 @@ let storePromise = null;
 const loadStore = () => storePromise || (storePromise = import('./handover-store.js'));
 
 const STYLE = `<style>
-.ho-card{padding:16px}
-.ho-head{width:100%;min-height:52px;display:flex;align-items:center;gap:8px;background:none;border:0;padding:0;cursor:pointer;color:var(--text-primary);text-align:left;font:inherit}
-.ho-head h3{margin:0 auto 0 0;font-size:1.08rem}
-.ho-prog{font-weight:800;white-space:nowrap}
-.ho-chev{color:#94a3b8;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex:none;transition:transform .2s ease}
-.ho-chev svg{display:block}
+.ho-card{background:var(--surface-color);border:1px solid var(--border-color);border-radius:18px;padding:14px 16px;margin-bottom:104px;box-shadow:0 2px 10px rgba(15,23,42,.05);box-sizing:border-box}
+.ho-head{width:100%;min-height:44px;display:flex;align-items:center;gap:8px;background:none;border:0;padding:0;cursor:pointer;color:var(--text-primary);text-align:left;font:inherit}
+.ho-head h3{margin:0 auto 0 0;font-size:1.05rem}
+.ho-prog{font-weight:800;white-space:nowrap;font-size:.92rem}
+.ho-chev{color:#94a3b8;display:inline-flex;width:24px;height:24px;flex:none;transition:transform .2s ease}
 .ho-head[aria-expanded="true"] .ho-chev{transform:rotate(180deg)}
-.ho-row{display:flex;align-items:center;gap:10px;min-height:52px;padding:6px 0;border-top:1px solid var(--border-color)}
-.ho-name{font-weight:700;background:none;border:0;padding:8px 0;color:var(--text-primary);font:inherit;text-align:left;cursor:pointer}
+.ho-row{display:flex;align-items:center;gap:10px;min-height:44px;padding:2px 0;border-top:1px solid var(--border-color)}
+.ho-name{font-weight:700;background:none;border:0;padding:6px 0;color:var(--text-primary);font:inherit;text-align:left;cursor:pointer;min-height:44px}
 .ho-amt{margin-left:auto;color:var(--text-secondary);font-weight:700;white-space:nowrap}
-.ho-approve{min-height:44px;border:0;border-radius:10px;background:#15803d;color:#fff;padding:0 16px;font-weight:800;cursor:pointer}
+.ho-approve{min-height:40px;border:0;border-radius:10px;background:#15803d;color:#fff;padding:0 14px;font-weight:800;cursor:pointer}
 .ho-done{color:#15803d;font-weight:800}
 .ho-pending{color:#94a3b8;font-weight:700;font-size:.85rem}
-.ho-sec{border-top:1px solid var(--border-color);padding-top:14px;margin-top:6px}
-.ho-sec h4{margin:0 0 10px;font-size:.95rem}
-.ho-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.ho-sheet{border:1px solid #15803d;border-radius:14px;padding:12px;margin:4px 0 12px;background:var(--surface-color)}
-.ho-sheet h4{margin:0 0 10px;font-size:.95rem}
-.ho-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-.ho-actions button{flex:1;min-width:120px}
-.ho-ready{margin-top:10px;text-align:center;font-weight:800;color:#b45309}
+.ho-sec{border-top:1px solid var(--border-color);padding-top:12px;margin-top:4px}
+.ho-sec h4{margin:0 0 8px;font-size:.95rem}
+.ho-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.ho-field{display:block;min-width:0;font-size:.8rem;font-weight:700;color:var(--text-secondary)}
+.ho-field input{display:block;width:100%;min-height:48px;font-size:16px;margin-top:5px;padding:8px 12px;border-radius:12px;border:1.5px solid var(--border-color);background:var(--bg-color,#fff);color:var(--text-primary);box-sizing:border-box}
+.ho-field input:focus{outline:2px solid #15803d;outline-offset:1px}
+.ho-primary{display:block;width:100%;min-height:50px;margin-top:10px;border:0;border-radius:12px;background:#15803d;color:#fff;font-weight:800;font-size:1rem;cursor:pointer}
+.ho-primary:disabled{opacity:.45}
+.ho-sheet{border:1px solid #15803d;border-radius:14px;padding:12px;margin:4px 0 10px}
+.ho-sheet h4{margin:0 0 8px;font-size:.95rem}
+.ho-actions{display:flex;gap:8px;margin-top:8px}
+.ho-actions .ho-primary{margin-top:0;flex:1}
+.ho-cancel{flex:1;min-height:50px;border:1px solid var(--border-color);border-radius:12px;background:none;color:var(--text-primary);font-weight:700;cursor:pointer}
+.ho-ready{margin-top:8px;text-align:center;font-weight:800;color:#b45309;font-size:.9rem}
 .ho-ready.ok{color:#15803d}
-.ho-card input{min-height:48px}
-.ho-card button{min-height:44px}
+.ho-error{background:#fef2f2;color:#b91c1c;border-radius:10px;padding:9px 12px;margin-top:8px;font-weight:700;font-size:.9rem}
+.ho-notice{background:#f0fdf4;color:#15803d;border-radius:10px;padding:9px 12px;margin-top:8px;font-weight:700;font-size:.9rem}
 </style>`;
 
 export function initHandoverCard() {
@@ -72,13 +77,13 @@ export function initHandoverCard() {
         return `<div class="ho-sheet" role="group" aria-label="Received amount from ${escapeHtml(r.name)}">
             <h4>${escapeHtml(r.name)}</h4>
             <div class="ho-grid">
-                <label class="eod-field">Cash (৳)<input type="number" data-ho-draft="sheet-cash" inputmode="decimal" min="0" step="0.01" value="${dv('sheet-cash', r.declaredCash ?? '')}" placeholder="Actual amount"></label>
-                <label class="eod-field">MFS (৳)<input type="number" data-ho-draft="sheet-mfs" inputmode="decimal" min="0" step="0.01" value="${dv('sheet-mfs', r.declaredMfs ?? 0)}" placeholder="Actual amount"></label>
+                <label class="ho-field">Cash (৳)<input type="number" data-ho-draft="sheet-cash" inputmode="decimal" min="0" step="0.01" value="${dv('sheet-cash', r.declaredCash ?? '')}" placeholder="Actual amount"></label>
+                <label class="ho-field">MFS (৳)<input type="number" data-ho-draft="sheet-mfs" inputmode="decimal" min="0" step="0.01" value="${dv('sheet-mfs', r.declaredMfs ?? 0)}" placeholder="Actual amount"></label>
             </div>
-            <label class="eod-field">Reason<input type="text" data-ho-draft="sheet-reason" maxlength="120" value="${dv('sheet-reason')}" placeholder="Short reason"></label>
+            <label class="ho-field">Reason<input type="text" data-ho-draft="sheet-reason" maxlength="120" value="${dv('sheet-reason')}" placeholder="Short reason"></label>
             <div class="ho-actions">
-                <button type="button" class="eod-primary" data-ho-sheet-save="${ri}" ${busy ? 'disabled' : ''}>Save</button>
-                <button type="button" class="eod-undo" data-ho-sheet-cancel ${busy ? 'disabled' : ''}>Cancel</button>
+                <button type="button" class="ho-primary" data-ho-sheet-save="${ri}" ${busy ? 'disabled' : ''}>Save</button>
+                <button type="button" class="ho-cancel" data-ho-sheet-cancel ${busy ? 'disabled' : ''}>Cancel</button>
             </div></div>`;
     }
 
@@ -101,28 +106,28 @@ export function initHandoverCard() {
             </div>${sheetHtml(r, ri)}`;
         }).join('') : '';
         root.innerHTML = `${STYLE}
-        <div class="eod-card ho-card" data-ho-card data-ho-open="${cardOpen}" style="margin-bottom:16px">
+        <div class="ho-card" data-ho-card data-ho-open="${cardOpen}">
             <button type="button" class="ho-head" data-ho-card-toggle aria-expanded="${cardOpen}">
                 <h3>Cash Handover</h3>
                 ${manager ? `<span class="ho-prog">${done}/${s.rows.length} approved</span>` : ''}
                 ${chevron}
             </button>
-            ${error ? `<div class="eod-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
-            ${notice ? `<div class="eod-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
-            ${rosterError ? `<div class="eod-error" role="alert">⚠ ${escapeHtml(rosterError)}</div>` : ''}
+            ${error ? `<div class="ho-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
+            ${notice ? `<div class="ho-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
+            ${rosterError ? `<div class="ho-error" role="alert">⚠ ${escapeHtml(rosterError)}</div>` : ''}
             ${cardOpen ? `
             ${manager ? rows : ''}
             <div class="ho-sec"><h4>Your handover</h4>
                 <div class="ho-grid">
-                    <label class="eod-field">Cash given (৳)<input type="number" id="ho-cash" data-ho-draft="mine-cash" inputmode="decimal" min="0" step="0.01" value="${dv('mine-cash', mine?.declaredCash ?? '')}" placeholder="0"></label>
-                    <label class="eod-field">MFS given (৳)<input type="number" id="ho-mfs" data-ho-draft="mine-mfs" inputmode="decimal" min="0" step="0.01" value="${dv('mine-mfs', mine?.declaredMfs ?? '')}" placeholder="0"></label>
+                    <label class="ho-field">Cash given<input type="number" id="ho-cash" data-ho-draft="mine-cash" inputmode="decimal" min="0" step="0.01" value="${dv('mine-cash', mine?.declaredCash ?? '')}" placeholder="0"></label>
+                    <label class="ho-field">MFS given<input type="number" id="ho-mfs" data-ho-draft="mine-mfs" inputmode="decimal" min="0" step="0.01" value="${dv('mine-mfs', mine?.declaredMfs ?? '')}" placeholder="0"></label>
                 </div>
-                <button type="button" class="eod-primary" id="ho-declare" style="width:100%;margin-top:10px" ${busy ? 'disabled' : ''}>Declare</button>
+                <button type="button" class="ho-primary" id="ho-declare" ${busy ? 'disabled' : ''}>Declare</button>
             </div>
             ${manager ? `<div class="ho-sec"><h4>Final count</h4>
-                <label class="eod-field">Counted cash (৳)<input type="number" id="ho-final-cash" data-ho-draft="final-cash" inputmode="decimal" min="0" step="0.01" value="${dv('final-cash', s.finalCashCount ?? '')}" placeholder="0"></label>
-                ${showFinalReason ? `<label class="eod-field">Reason<input type="text" id="ho-final-reason" data-ho-draft="final-reason" maxlength="120" value="${dv('final-reason')}" placeholder="Short reason"></label>` : ''}
-                <button type="button" class="eod-primary" id="ho-final" style="width:100%;margin-top:10px" ${busy ? 'disabled' : ''}>Save</button>
+                <label class="ho-field">Counted cash<input type="number" id="ho-final-cash" data-ho-draft="final-cash" inputmode="decimal" min="0" step="0.01" value="${dv('final-cash', s.finalCashCount ?? '')}" placeholder="0"></label>
+                ${showFinalReason ? `<label class="ho-field">Reason<input type="text" id="ho-final-reason" data-ho-draft="final-reason" maxlength="120" value="${dv('final-reason')}" placeholder="Short reason"></label>` : ''}
+                <button type="button" class="ho-primary" id="ho-final" ${busy ? 'disabled' : ''}>Save</button>
                 <div class="ho-ready${s.ready ? ' ok' : ''}">${s.ready ? '✓ Ready' : waiting ? `Waiting: ${waiting} agent${waiting === 1 ? '' : 's'}` : 'Final count missing'}</div>
             </div>` : ''}
             ` : ''}
