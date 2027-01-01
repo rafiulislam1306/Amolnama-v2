@@ -326,14 +326,18 @@ test('handover card: closed by default, header summary, tap toggles, no prompt/d
     assert.match(ui, /let cardOpen = false; \/\/ closed by default, every Center open/);
     assert.match(ui, /data-ho-card-toggle/);
     assert.match(ui, /aria-expanded="\$\{cardOpen\}"/);
-    assert.match(ui, /waitingShort/);
     assert.match(ui, /cardOpen = !cardOpen/);
     assert.doesNotMatch(ui, /data-ho-always-open|localStorage.*cardOpen|sessionStorage.*cardOpen/);
     assert.match(ui, /approved<\/span>|approved`/);
-    assert.match(ui, /ho-bar/);
-    assert.match(ui, /data-ho-toggle/);
+    // Simple card: no stepper/tiles/table/segments/clutter, standard chevron.
+    assert.doesNotMatch(ui, /ho-bar|ho-tiles|ho-badge|data-ho-toggle|⌄|⌃/);
+    assert.match(ui, /m6 9 6 6 6-6/);
+    assert.match(ui, /ho-approve/);
+    assert.match(ui, />Pending</);
+    assert.match(ui, /Your handover/);
+    assert.match(ui, /Counted cash/);
+    assert.match(ui, /Waiting: \$\{waiting\} agent/);
     assert.match(ui, /data-ho-sheet-save/);
-    assert.match(ui, /ho-final\{position:sticky/);
     assert.doesNotMatch(ui, /window\.prompt/);
     assert.doesNotMatch(ui, /Diag · Roster|data-ho-diagnostic/);
     assert.doesNotMatch(ui, /<details/);
