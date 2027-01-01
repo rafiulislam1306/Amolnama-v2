@@ -1,0 +1,471 @@
+// src/features/month-setup.js
+// Pure Month Setup logic: next-month sheet creation state machine.
+// No DOM, no Firestore, no network. Execution lives in
+// ./month-setup-store.js (lazy-loaded only when the card is opened);
+// the card itself is ./month-setup-ui.js.
+//
+// Eric decision: Admin / Manager / Owner create the next month sheet
+// in the app. Hard gate: the current month's last day must be Final
+// Submitted, locked and Sheet-verified before Create is enabled —
+// opening balances are only final then. Activation is a separate,
+// later step: only a Verified sheet can become Active, and only
+// after the new workbook endpoint + secret are saved in Settings
+// (guided in the card; secret values are never shown or stored here).
+// Rollback returns activation to the previous month; it never
+// deletes a workbook (the script already trashes a partial copy when
+// verification fails during creation).
+import { isManagerRole } from '../utils/roles.js';
+
+export const MONTH_STATUS_LABELS = {
+    'not-ready': 'Not ready',
+    ready: 'Ready',
+    creating: 'Creating',
+    created: 'Created',
+    verified: 'Verified',
+    active: 'Active',
+    'rolled-back': 'Rolled back',
+    failed: 'Failed'
+};
+export const MONTH_STATUSES = Object.keys(MONTH_STATUS_LABELS);
+export const monthStatusLabel = (status) =>
+    MONTH_STATUS_LABELS[status] || 'Not ready';
+
+// Admin / Manager / Owner, normalized (incl. super_admin,
+// center_manager and label variants like 'Super Admin').
+export const canManageMonthSetup = isManagerRole;
+
+// Flag: ?month=1, or the existing EOD flag (?eod=1 /
+// global/settings.eodReconciliation / EOD preview). Default OFF =
+// staff see today's app exactly; the card renders nothing.
+export function isMonthSetupEnabled(state = {},
+    loc = (typeof window !== 'undefined' ? window.location : null),
+    storage = (typeof window !== 'undefined' ? window.localStorage : null)) {
+    if (state && state.eodReconciliation === true) return true;
+    try {
+        const params = loc ? new URLSearchParams(loc.search || '') : null;
+        if (params && (params.get('month') === '1' || params.get('eod') === '1')) return true;
+        if (storage && (storage.getItem('amolnama_month_preview') === '1'
+            || storage.getItem('amolnama_eod_preview') === '1')) return true;
+    } catch (_) { /* storage unavailable: flag stays off */ }
+    return false;
+}
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export function monthKeyOf(year, month) {
+    return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+export function parseMonthKey(key) {
+    const m = /^(\d{4})-(\d{2})$/.exec(String(key || '').trim());
+    if (!m) return null;
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    if (year < 2020 || year > 2100 || month < 1 || month > 12) return null;
+    return { year, month, key: monthKeyOf(year, month), label: `${MONTH_NAMES[month - 1]} ${year}` };
+}
+
+export const monthLabel = (key) => (parseMonthKey(key) || {}).label || String(key || '');
+
+export function daysInMonth(year, month) {
+    return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+export function lastDayKey(monthKey) {
+    const parsed = parseMonthKey(monthKey);
+    if (!parsed) return '';
+    return `${parsed.key}-${String(daysInMonth(parsed.year, parsed.month)).padStart(2, '0')}`;
+}
+
+export function shiftMonthKey(monthKey, delta) {
+    const parsed = parseMonthKey(monthKey);
+    if (!parsed) return '';
+    const total = parsed.year * 12 + (parsed.month - 1) + delta;
+    return monthKeyOf(Math.floor(total / 12), (total % 12) + 1);
+}
+export const nextMonthKey = (monthKey) => shiftMonthKey(monthKey, 1);
+export const previousMonthKey = (monthKey) => shiftMonthKey(monthKey, -1);
+
+// Current/next month from a business date ('YYYY-MM-DD'), a month key
+// ('YYYY-MM') or a Date (read in UTC; callers pass the Dhaka business
+// date string from getBusinessISODate()).
+export function monthContext(input) {
+    let currentKey = '';
+    if (input instanceof Date && !Number.isNaN(input.getTime())) {
+        currentKey = monthKeyOf(input.getUTCFullYear(), input.getUTCMonth() + 1);
+    } else {
+        const text = String(input || '').trim();
+        const m = /^(\d{4})-(\d{2})(?:-\d{2})?$/.exec(text);
+        if (m) currentKey = monthKeyOf(Number(m[1]), Number(m[2]));
+    }
+    if (!parseMonthKey(currentKey)) return null;
+    const nextKey = nextMonthKey(currentKey);
+    return {
+        currentKey,
+        currentLabel: monthLabel(currentKey),
+        nextKey,
+        nextLabel: monthLabel(nextKey),
+        previousKey: previousMonthKey(currentKey),
+        lastDayKey: lastDayKey(currentKey)
+    };
+}
+
+// One deterministic key per target month: retries, double taps and a
+// second manager all converge on the same sheet, never a duplicate.
+export const monthIdempotencyKey = (nextKey) => `month_${nextKey}`;
+export const monthSetupPath = (nextKey) => `month_setups/${nextKey}`;
+
+// Last-day gate. Input is the stored day state (reconciliations doc,
+// normalized or raw) or an explicit {finalSubmitted, locked, verified}.
+export function lastDayGate(lastDayState) {
+    const s = lastDayState || {};
+    const finalSubmitted = s.finalSubmitted === true || s.state === 'submitted';
+    const locked = s.locked === true || s.state === 'submitted' || s.state === 'locked';
+    const verified = s.verified === true || s.sheetVerified === true
+        || (s.sheet && s.sheet.status === 'verified');
+    const ok = finalSubmitted && locked && verified;
+    return {
+        ok,
+        finalSubmitted,
+        locked,
+        verified,
+        reason: ok ? ''
+            : !finalSubmitted ? 'Last day not Final Submitted.'
+            : !locked ? 'Last day not locked.'
+            : 'Last day Sheet not verified.'
+    };
+}
+
+// Opening-balance comparison (previous closing vs new opening).
+// Duplicate item rows are summed; extra items in the new sheet count
+// as mismatches. Empty expected list never verifies.
+export function compareOpening(expected, actual) {
+    const sumByItem = (rows) => {
+        const map = new Map();
+        for (const row of rows || []) {
+            const item = String((row && row.item) || '').trim();
+            if (!item) continue;
+            const key = item.toLowerCase();
+            const prev = map.get(key) || { item, qty: 0 };
+            prev.qty += Number(row.qty) || 0;
+            map.set(key, prev);
+        }
+        return map;
+    };
+    const expectedMap = sumByItem(expected);
+    const actualMap = sumByItem(actual);
+    const mismatches = [];
+    let matched = 0;
+    for (const [key, exp] of expectedMap) {
+        const act = actualMap.has(key) ? actualMap.get(key).qty : 0;
+        if (Math.abs(act - exp.qty) > 0.001) {
+            mismatches.push({ item: exp.item, expected: exp.qty, actual: act });
+        } else {
+            matched++;
+        }
+    }
+    for (const [key, act] of actualMap) {
+        if (!expectedMap.has(key) && Math.abs(act.qty) > 0.001) {
+            mismatches.push({ item: act.item, expected: 0, actual: act.qty });
+        }
+    }
+    return {
+        ok: expectedMap.size > 0 && mismatches.length === 0,
+        matched,
+        total: expectedMap.size,
+        mismatches
+    };
+}
+
+// Script verify report -> Verified only when opening fully matched,
+// formulas clean, protection OK. 'Warnings' (e.g. negative opening
+// carried as-is) still verifies; 'Failed' never does.
+export function verifyReportOk(verify) {
+    if (!verify || typeof verify !== 'object') return false;
+    const total = Number(verify.openingTotal) || 0;
+    return verify.status !== 'Failed'
+        && total > 0
+        && (Number(verify.openingMatched) || 0) === total
+        && !(verify.mismatches || []).length
+        && (Number(verify.formulaMismatches) || 0) === 0
+        && verify.protectionOk !== false
+        && !(verify.missingEditors || []).length;
+}
+
+export function normalizeSetupDoc(data, nextKey) {
+    if (!data || typeof data !== 'object') return null;
+    const status = MONTH_STATUSES.includes(data.status) ? data.status : 'not-ready';
+    return {
+        monthKey: parseMonthKey(data.monthKey) ? data.monthKey : nextKey,
+        fromMonthKey: data.fromMonthKey || previousMonthKey(nextKey),
+        status,
+        idempotencyKey: data.idempotencyKey || monthIdempotencyKey(nextKey),
+        targetName: String(data.targetName || monthLabel(nextKey)).slice(0, 60),
+        url: typeof data.url === 'string' && data.url.startsWith('https://')
+            ? data.url.slice(0, 300) : '',
+        duplicate: data.duplicate === true,
+        verify: data.verify && typeof data.verify === 'object' ? data.verify : null,
+        report: String(data.report || '').slice(0, 600),
+        error: String(data.error || '').slice(0, 300),
+        activeMonthKey: data.activeMonthKey || '',
+        attempts: Number(data.attempts) || 0,
+        createdBy: data.createdBy || null,
+        createdAt: data.createdAt || '',
+        updatedBy: data.updatedBy || null,
+        updatedAt: data.updatedAt || '',
+        activatedBy: data.activatedBy || null,
+        activatedAt: data.activatedAt || '',
+        rolledBackBy: data.rolledBackBy || null,
+        rolledBackAt: data.rolledBackAt || ''
+    };
+}
+
+// Full derived state for the card + store guards. Pure: every input
+// is explicit (stored setup doc, last-day state, endpoint presence,
+// manual new-endpoint confirmation).
+export function deriveMonthSetup({
+    todayISO, currentKey, setup = null, lastDayState = null,
+    endpointConfigured = false, newEndpointConfirmed = false
+} = {}) {
+    const ctx = monthContext(currentKey || todayISO);
+    if (!ctx) return null;
+    const doc = normalizeSetupDoc(setup, ctx.nextKey);
+    const gate = lastDayGate(lastDayState);
+    const verified = Boolean(doc && verifyReportOk(doc.verify)
+        && ['verified', 'active', 'rolled-back'].includes(doc.status));
+
+    let status;
+    if (doc && ['creating', 'created', 'verified', 'active', 'rolled-back', 'failed'].includes(doc.status)) {
+        status = doc.status;
+        // A stored 'verified' whose report no longer passes is only Created.
+        if (status === 'verified' && !verifyReportOk(doc.verify)) status = 'created';
+    } else {
+        status = gate.ok && endpointConfigured ? 'ready' : 'not-ready';
+    }
+
+    const canCreate = (status === 'ready' || status === 'failed')
+        && gate.ok && endpointConfigured;
+    const createReason = canCreate ? ''
+        : status === 'creating' ? 'Creating… Check status if this takes long.'
+        : ['created', 'verified', 'active'].includes(status) ? 'Sheet already created.'
+        : status === 'rolled-back' ? 'Rolled back. Activate again, or check status.'
+        : !gate.ok ? gate.reason
+        : !endpointConfigured ? 'Sheet endpoint not set up. Admin: add URL + secret in Settings.'
+        : 'Not ready.';
+
+    const canActivate = verified && status !== 'active' && newEndpointConfirmed === true;
+    const activateReason = status === 'active' ? 'Already Active.'
+        : !verified ? 'Activate only after Verified.'
+        : !newEndpointConfirmed ? 'Save new endpoint + secret in Settings, then confirm.'
+        : '';
+
+    const canRollback = status === 'active' || status === 'verified';
+    const rollbackState = {
+        status: 'rolled-back',
+        activeMonthKey: ctx.currentKey,
+        previousLabel: ctx.currentLabel
+    };
+
+    const steps = [
+        {
+            id: 'last-day', label: `Last day Final Submitted · ${ctx.lastDayKey}`,
+            ok: gate.ok, detail: gate.ok ? 'Locked · Verified' : gate.reason
+        },
+        {
+            id: 'create', label: `Create ${ctx.nextLabel} sheet`,
+            ok: ['created', 'verified', 'active', 'rolled-back'].includes(status),
+            detail: status === 'creating' ? 'Creating…'
+                : status === 'failed' ? (doc && doc.error) || 'Failed. Retry is safe.'
+                : ''
+        },
+        {
+            id: 'verify', label: 'Opening verified',
+            ok: verified || status === 'active',
+            detail: doc && doc.verify
+                ? `${Number(doc.verify.openingMatched) || 0}/${Number(doc.verify.openingTotal) || 0} matched`
+                : ''
+        },
+        {
+            id: 'endpoint', label: 'New endpoint + secret in Settings',
+            ok: newEndpointConfirmed === true || status === 'active',
+            detail: 'Guided below. Never share the secret.'
+        },
+        {
+            id: 'activate', label: `Activate ${ctx.nextLabel}`,
+            ok: status === 'active',
+            detail: status === 'rolled-back' ? `Rolled back to ${ctx.currentLabel}` : ''
+        }
+    ];
+
+    return {
+        ...ctx,
+        setup: doc,
+        gate,
+        status,
+        statusLabel: monthStatusLabel(status),
+        verified,
+        canCreate,
+        createReason,
+        canCheckStatus: ['creating', 'created', 'failed', 'rolled-back'].includes(status),
+        canActivate,
+        activateReason,
+        canRollback,
+        rollbackState,
+        idempotencyKey: monthIdempotencyKey(ctx.nextKey),
+        steps
+    };
+}
+
+export function planCreate(derived) {
+    if (!derived) return { ok: false, error: 'Month not found.' };
+    if (!derived.canCreate) return { ok: false, error: derived.createReason || 'Not ready.' };
+    return { ok: true, nextStatus: 'creating', idempotencyKey: derived.idempotencyKey };
+}
+
+export function planActivate(derived) {
+    if (!derived) return { ok: false, error: 'Month not found.' };
+    if (!derived.canActivate) return { ok: false, error: derived.activateReason || 'Not Verified.' };
+    return { ok: true, nextStatus: 'active', activeMonthKey: derived.nextKey };
+}
+
+export function planRollback(derived) {
+    if (!derived) return { ok: false, error: 'Month not found.' };
+    if (!derived.canRollback) {
+        return { ok: false, error: 'Rollback only from Verified or Active.' };
+    }
+    return { ok: true, ...derived.rollbackState };
+}
+
+// Endpoint payloads. The secret is added by the store at POST time
+// only; it is never part of these builders, logs or stored docs.
+export function buildMonthPayload(action, { nextKey, currentKey, actor = {} } = {}) {
+    const parsed = parseMonthKey(nextKey);
+    if (!parsed) return null;
+    return {
+        v: 1,
+        action,
+        monthKey: parsed.key,
+        year: parsed.year,
+        month: parsed.month,
+        fromMonthKey: currentKey || previousMonthKey(parsed.key),
+        idempotencyKey: monthIdempotencyKey(parsed.key),
+        by: String(actor.name || '').slice(0, 80),
+        actor: {
+            uid: String(actor.uid || '').slice(0, 128),
+            name: String(actor.name || '').slice(0, 80),
+            role: String(actor.role || '').slice(0, 40)
+        }
+    };
+}
+export const buildMonthRolloverPayload = (input) => buildMonthPayload('monthRollover', input);
+export const buildMonthStatusPayload = (input) => buildMonthPayload('monthStatus', input);
+
+// Whitelist-parse the script reply. Anything else (incl. any secret
+// echo) is dropped. Status: verified only on a passing verify report.
+export function parseMonthResult(data, nextKey) {
+    if (!data || typeof data !== 'object') {
+        return { ok: false, error: 'Sheet reply unreadable. Check status — safe to repeat.' };
+    }
+    const parsed = parseMonthKey(nextKey);
+    const targetName = String(data.targetName || (parsed && parsed.label) || '').slice(0, 60);
+    if (data.monthKey && parsed && data.monthKey !== parsed.key) {
+        return { ok: false, error: 'Sheet reply is for another month. Nothing changed.' };
+    }
+    if (data.ok !== true) {
+        return {
+            ok: false,
+            exists: data.exists === true,
+            duplicate: data.duplicate === true,
+            targetName,
+            verify: sanitizeVerify(data.verify),
+            report: String(data.report || '').slice(0, 600),
+            error: String(data.error || 'Month setup failed. Nothing was confirmed.').slice(0, 300)
+        };
+    }
+    const verify = sanitizeVerify(data.verify);
+    const exists = data.exists !== false;
+    return {
+        ok: true,
+        exists,
+        duplicate: data.duplicate === true,
+        targetName,
+        url: typeof data.url === 'string' && data.url.startsWith('https://')
+            ? data.url.slice(0, 300) : '',
+        verify,
+        report: String(data.report || '').slice(0, 600),
+        status: !exists ? 'failed' : verifyReportOk(verify) ? 'verified' : 'created'
+    };
+}
+
+function sanitizeVerify(verify) {
+    if (!verify || typeof verify !== 'object') return null;
+    return {
+        status: String(verify.status || '').slice(0, 20),
+        openingMatched: Number(verify.openingMatched) || 0,
+        openingTotal: Number(verify.openingTotal) || 0,
+        mismatches: (Array.isArray(verify.mismatches) ? verify.mismatches : [])
+            .slice(0, 20).map(m => String(m).slice(0, 160)),
+        formulaMismatches: Number(verify.formulaMismatches) || 0,
+        protectionOk: verify.protectionOk !== false,
+        missingEditors: (Array.isArray(verify.missingEditors) ? verify.missingEditors : [])
+            .slice(0, 20).map(e => String(e).slice(0, 120)),
+        warnings: (Array.isArray(verify.warnings) ? verify.warnings : [])
+            .slice(0, 20).map(w => String(w).slice(0, 200))
+    };
+}
+
+// Stored doc + audit builders (store writes these in transactions).
+export function buildMonthSetupDoc({
+    nextKey, currentKey, status, actor, at, previous = null, result = null, error = ''
+}) {
+    const prev = normalizeSetupDoc(previous, nextKey);
+    const doc = {
+        v: 1,
+        monthKey: nextKey,
+        fromMonthKey: currentKey || previousMonthKey(nextKey),
+        status,
+        idempotencyKey: monthIdempotencyKey(nextKey),
+        targetName: (result && result.targetName) || (prev && prev.targetName) || monthLabel(nextKey),
+        url: (result && result.url) || (prev && prev.url) || '',
+        duplicate: result ? result.duplicate === true : Boolean(prev && prev.duplicate),
+        verify: result ? result.verify : (prev ? prev.verify : null),
+        report: result ? result.report : (prev ? prev.report : ''),
+        error: String(error || '').slice(0, 300),
+        activeMonthKey: status === 'active' ? nextKey
+            : status === 'rolled-back' ? (currentKey || previousMonthKey(nextKey))
+            : (prev ? prev.activeMonthKey : ''),
+        attempts: (prev ? prev.attempts : 0) + (status === 'creating' ? 1 : 0),
+        createdBy: (prev && prev.createdBy) || actor,
+        createdAt: (prev && prev.createdAt) || at,
+        updatedBy: actor,
+        updatedAt: at,
+        activatedBy: status === 'active' ? actor : (prev ? prev.activatedBy : null),
+        activatedAt: status === 'active' ? at : (prev ? prev.activatedAt : ''),
+        rolledBackBy: status === 'rolled-back' ? actor : (prev ? prev.rolledBackBy : null),
+        rolledBackAt: status === 'rolled-back' ? at : (prev ? prev.rolledBackAt : '')
+    };
+    return doc;
+}
+
+export function buildMonthAudit({ act, nextKey, status, actor, at, result = '', error = '' }) {
+    // Create/verify audits are deterministic (idempotent retry does not
+    // duplicate them); activate/rollback can repeat, so they carry time.
+    const repeatable = ['activate', 'rollback', 'create-failed'].includes(act);
+    const key = repeatable
+        ? `${act}_${nextKey}_${String(at).replace(/[^0-9]/g, '').slice(0, 14)}`
+        : `${act}_${nextKey}`;
+    return {
+        key,
+        doc: {
+            v: 1,
+            act,
+            monthKey: nextKey,
+            status,
+            result: String(result || '').slice(0, 300),
+            error: String(error || '').slice(0, 300),
+            by: actor,
+            at
+        }
+    };
+}

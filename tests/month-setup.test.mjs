@@ -1,0 +1,318 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import {
+    buildMonthAudit, buildMonthRolloverPayload, buildMonthSetupDoc,
+    buildMonthStatusPayload, canManageMonthSetup, compareOpening,
+    deriveMonthSetup, isMonthSetupEnabled, lastDayGate, monthContext,
+    monthIdempotencyKey, parseMonthResult, planActivate, planCreate,
+    planRollback, verifyReportOk
+} from '../src/features/month-setup.js';
+
+const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+const SUBMITTED = { state: 'submitted', locked: true, sheet: { status: 'verified' } };
+const VERIFY_OK = {
+    status: 'Done', openingMatched: 3, openingTotal: 3, mismatches: [],
+    formulaMismatches: 0, protectionOk: true, missingEditors: [], warnings: []
+};
+const actor = { uid: 'u1', name: 'Rafi', role: 'super_admin' };
+
+test('next month calc: Dec -> Jan, leap last day, invalid input', () => {
+    assert.deepEqual(monthContext('2026-12-31'), {
+        currentKey: '2026-12', currentLabel: 'Dec 2026',
+        nextKey: '2027-01', nextLabel: 'Jan 2027',
+        previousKey: '2026-11', lastDayKey: '2026-12-31'
+    });
+    assert.equal(monthContext('2028-02-10').lastDayKey, '2028-02-29');
+    assert.equal(monthContext('2027-01').nextKey, '2027-02');
+    assert.equal(monthContext('garbage'), null);
+    assert.equal(monthIdempotencyKey('2027-01'), 'month_2027-01');
+});
+
+test('roles: Admin/Manager/Owner incl. super_admin aliases, agents blocked', () => {
+    for (const role of ['admin', 'super_admin', 'Super Admin', 'manager',
+        'center_manager', 'owner', 'Center Owner']) {
+        assert.equal(canManageMonthSetup(role), true, role);
+    }
+    for (const role of ['user', 'agent', 'Floor Agent', '', null]) {
+        assert.equal(canManageMonthSetup(role), false, String(role));
+    }
+});
+
+test('flag: ?month=1 or existing eod flag, default off', () => {
+    const loc = (search) => ({ search });
+    assert.equal(isMonthSetupEnabled({}, loc('?month=1'), null), true);
+    assert.equal(isMonthSetupEnabled({}, loc('?eod=1'), null), true);
+    assert.equal(isMonthSetupEnabled({ eodReconciliation: true }, loc(''), null), true);
+    assert.equal(isMonthSetupEnabled({}, loc(''), null), false);
+    assert.equal(isMonthSetupEnabled({}, loc('?month=0'), null), false);
+});
+
+test('last-day gate: blocked until Final Submitted + locked + verified', () => {
+    assert.equal(lastDayGate(null).reason, 'Last day not Final Submitted.');
+    assert.equal(lastDayGate({ state: 'locked', locked: true }).ok, false);
+    assert.equal(
+        lastDayGate({ state: 'submitted', locked: true, sheet: { status: 'pending' } }).reason,
+        'Last day Sheet not verified.');
+    assert.equal(lastDayGate(SUBMITTED).ok, true);
+    assert.equal(lastDayGate({ finalSubmitted: true, locked: true, verified: true }).ok, true);
+});
+
+test('derive: Not ready -> Ready only when gate + endpoint pass', () => {
+    const base = { todayISO: '2026-12-31', endpointConfigured: true };
+    let d = deriveMonthSetup({ ...base, lastDayState: null });
+    assert.equal(d.status, 'not-ready');
+    assert.equal(d.statusLabel, 'Not ready');
+    assert.equal(d.canCreate, false);
+    assert.match(d.createReason, /Final Submitted/);
+
+    d = deriveMonthSetup({ ...base, lastDayState: SUBMITTED, endpointConfigured: false });
+    assert.equal(d.status, 'not-ready');
+    assert.match(d.createReason, /endpoint not set up/);
+
+    d = deriveMonthSetup({ ...base, lastDayState: SUBMITTED });
+    assert.equal(d.status, 'ready');
+    assert.equal(d.canCreate, true);
+    assert.equal(planCreate(d).idempotencyKey, 'month_2027-01');
+    assert.equal(d.steps.length, 5);
+    assert.equal(d.steps[0].ok, true);
+});
+
+test('derive: Creating/Created/Verified/Active/Rolled back + guards', () => {
+    const base = { todayISO: '2026-12-31', lastDayState: SUBMITTED, endpointConfigured: true };
+    const doc = (status, extra = {}) => ({
+        monthKey: '2027-01', fromMonthKey: '2026-12', status,
+        idempotencyKey: 'month_2027-01', verify: VERIFY_OK, ...extra
+    });
+
+    let d = deriveMonthSetup({ ...base, setup: doc('creating') });
+    assert.equal(d.statusLabel, 'Creating');
+    assert.equal(d.canCreate, false);
+    assert.equal(d.canCheckStatus, true);
+
+    d = deriveMonthSetup({ ...base, setup: doc('created', { verify: { ...VERIFY_OK, openingMatched: 2 } }) });
+    assert.equal(d.status, 'created');
+    assert.equal(d.canActivate, false);
+    assert.match(planActivate(d).error, /only after Verified/);
+
+    // Stored Verified with a failing report downgrades to Created.
+    d = deriveMonthSetup({ ...base, setup: doc('verified', { verify: { ...VERIFY_OK, formulaMismatches: 1 } }) });
+    assert.equal(d.status, 'created');
+
+    d = deriveMonthSetup({ ...base, setup: doc('verified') });
+    assert.equal(d.status, 'verified');
+    assert.equal(d.canActivate, false); // new endpoint not confirmed yet
+    assert.match(d.activateReason, /endpoint \+ secret/);
+    d = deriveMonthSetup({ ...base, setup: doc('verified'), newEndpointConfirmed: true });
+    assert.equal(d.canActivate, true);
+    assert.equal(planActivate(d).nextStatus, 'active');
+    assert.equal(d.canRollback, true);
+
+    d = deriveMonthSetup({ ...base, setup: doc('active'), newEndpointConfirmed: true });
+    assert.equal(d.statusLabel, 'Active');
+    assert.equal(d.canCreate, false);
+    assert.equal(planRollback(d).activeMonthKey, '2026-12');
+    assert.equal(planRollback(d).status, 'rolled-back');
+
+    d = deriveMonthSetup({ ...base, setup: doc('rolled-back'), newEndpointConfirmed: true });
+    assert.equal(d.statusLabel, 'Rolled back');
+    assert.equal(d.canActivate, true); // verified sheet can re-activate
+
+    d = deriveMonthSetup({ ...base, setup: doc('failed', { error: 'boom' }) });
+    assert.equal(d.status, 'failed');
+    assert.equal(d.canCreate, true); // retry is idempotent
+});
+
+test('opening compare + verify report rules', () => {
+    assert.equal(compareOpening(
+        [{ item: 'SIM', qty: 5 }, { item: 'SIM', qty: 1 }, { item: 'Card', qty: 0 }],
+        [{ item: 'sim', qty: 6 }]
+    ).ok, true);
+    const bad = compareOpening([{ item: 'SIM', qty: 5 }], [{ item: 'SIM', qty: 4 }, { item: 'X', qty: 1 }]);
+    assert.equal(bad.ok, false);
+    assert.equal(bad.mismatches.length, 2);
+    assert.equal(compareOpening([], []).ok, false);
+
+    assert.equal(verifyReportOk(VERIFY_OK), true);
+    assert.equal(verifyReportOk({ ...VERIFY_OK, status: 'Warnings', warnings: ['Negative opening stock: X'] }), true);
+    assert.equal(verifyReportOk({ ...VERIFY_OK, status: 'Failed' }), false);
+    assert.equal(verifyReportOk({ ...VERIFY_OK, openingTotal: 0, openingMatched: 0 }), false);
+    assert.equal(verifyReportOk(null), false);
+});
+
+test('payloads carry action + idempotency key, never a secret', () => {
+    const p = buildMonthRolloverPayload({ nextKey: '2027-01', currentKey: '2026-12', actor });
+    assert.equal(p.action, 'monthRollover');
+    assert.equal(p.idempotencyKey, 'month_2027-01');
+    assert.equal(p.year, 2027);
+    assert.equal(p.month, 1);
+    assert.ok(!('secret' in p));
+    assert.equal(buildMonthStatusPayload({ nextKey: '2027-01', actor }).action, 'monthStatus');
+    assert.equal(buildMonthRolloverPayload({ nextKey: 'bad', actor }), null);
+});
+
+test('parse result: Verified only on passing report, fields whitelisted', () => {
+    const ok = parseMonthResult({
+        ok: true, exists: true, duplicate: true, monthKey: '2027-01',
+        targetName: 'Jan 2027', url: 'https://docs.google.com/spreadsheets/d/x',
+        verify: VERIFY_OK, report: 'Done: Jan 2027', secret: 'leak-me-not'
+    }, '2027-01');
+    assert.equal(ok.status, 'verified');
+    assert.equal(ok.duplicate, true);
+    assert.ok(!JSON.stringify(ok).includes('leak-me-not'));
+
+    assert.equal(parseMonthResult({ ok: true, exists: false }, '2027-01').status, 'failed');
+    assert.equal(parseMonthResult(
+        { ok: true, exists: true, verify: { ...VERIFY_OK, openingMatched: 1 } }, '2027-01'
+    ).status, 'created');
+    assert.equal(parseMonthResult({ ok: true, monthKey: '2027-02' }, '2027-01').ok, false);
+    assert.equal(parseMonthResult(null, '2027-01').ok, false);
+});
+
+test('doc + audit builders: audit who/when/result, idempotent keys', () => {
+    const at = '2026-12-31T18:00:00.000Z';
+    const doc = buildMonthSetupDoc({
+        nextKey: '2027-01', currentKey: '2026-12', status: 'creating', actor, at
+    });
+    assert.equal(doc.idempotencyKey, 'month_2027-01');
+    assert.equal(doc.attempts, 1);
+    assert.equal(doc.createdBy.uid, 'u1');
+    const active = buildMonthSetupDoc({
+        nextKey: '2027-01', currentKey: '2026-12', status: 'active', actor, at,
+        previous: { ...doc, status: 'verified', verify: VERIFY_OK, url: 'https://x' }
+    });
+    assert.equal(active.activeMonthKey, '2027-01');
+    assert.equal(active.url, 'https://x'); // preserved across transitions
+    assert.equal(active.attempts, 1);
+
+    const a1 = buildMonthAudit({ act: 'verified', nextKey: '2027-01', status: 'verified', actor, at, result: 'Jan 2027' });
+    assert.equal(a1.key, 'verified_2027-01');
+    assert.equal(a1.doc.by.name, 'Rafi');
+    assert.equal(a1.doc.at, at);
+    const a2 = buildMonthAudit({ act: 'rollback', nextKey: '2027-01', status: 'rolled-back', actor, at });
+    assert.match(a2.key, /^rollback_2027-01_\d{14}$/);
+});
+
+// ---- Script contract: both .gs files in one project scope, as deployed ----
+function loadScripts() {
+    const context = vm.createContext({ console });
+    vm.runInContext(read('apps-script/MonthlyTemplateAndCalc.gs'), context);
+    vm.runInContext(read('apps-script/EodSubmit.gs'), context);
+    return context;
+}
+const SECRET = 's'.repeat(20);
+const monthPayload = (extra = {}) => ({
+    v: 1, action: 'monthRollover', monthKey: '2027-01', year: 2027, month: 1,
+    fromMonthKey: '2026-12', idempotencyKey: 'month_2027-01', by: 'Rafi',
+    actor, secret: SECRET, ...extra
+});
+
+test('script: secret + role + month validation before any rollover', () => {
+    const ctx = loadScripts();
+    let calls = 0;
+    const env = {
+        secret: SECRET,
+        monthRollover: () => { calls++; return { ok: true }; },
+        monthStatus: () => { calls++; return { ok: true, exists: false }; }
+    };
+    assert.equal(ctx.eodExecute_(monthPayload({ secret: 'wrong' }), env).error, 'Unauthorized.');
+    assert.match(ctx.eodExecute_(
+        monthPayload({ actor: { uid: 'u2', name: 'Agent', role: 'user' } }), env).error,
+        /Admin, Manager or Owner only/);
+    assert.match(ctx.eodExecute_(
+        monthPayload({ idempotencyKey: 'month_2027-02' }), env).error, /idempotency/);
+    assert.match(ctx.eodExecute_(
+        monthPayload({ fromMonthKey: '2026-11' }), env).error, /previous month/);
+    assert.equal(calls, 0);
+
+    const ok = ctx.eodExecute_(monthPayload(), env);
+    assert.equal(ok.ok, true);
+    assert.equal(ok.monthKey, '2027-01');
+    assert.equal(ok.action, 'monthRollover');
+    assert.ok(!JSON.stringify(ok).includes(SECRET));
+    const status = ctx.eodExecute_(monthPayload({ action: 'monthStatus' }), env);
+    assert.equal(status.exists, false);
+    assert.equal(calls, 2);
+});
+
+test('script: dispatch reaches mtExecuteRollover_ path, duplicate returns existing', () => {
+    const ctx = loadScripts();
+    // Mock env for the pure rollover core (existing prechecks/lock/
+    // copy-only/verify/rollback stay in MonthlyTemplateAndCalc).
+    const copy = {
+        url: 'https://docs.google.com/spreadsheets/d/new',
+        rebuildDailyTabs() {}, writeOpeningBalances() {},
+        preserveEditors() {}, protectDailyTabs() {},
+        readOpeningBalances: () => [{ item: 'SIM', qty: 5 }],
+        countFormulaMismatches: () => 0,
+        checkProtection: () => true,
+        getEditors: () => ['a@example.com'],
+        log() {}, trash: () => true, renameDoNotUse() {}
+    };
+    const state = {
+        sheetNames: ['Master Database', 'Stock In', 'Master_Template', 'Commission Master'],
+        registryRows: null,
+        opening: [{ item: 'SIM', qty: 5, price: 10 }],
+        editors: ['a@example.com'],
+        existingFileNames: []
+    };
+    const env = {
+        secret: SECRET,
+        monthRollover: (year, month) => ctx.mtExecuteRollover_(year, month, {
+            acquireLock: () => true, releaseLock() {},
+            getState: () => state, copyWorkbook: () => copy,
+            actor: 'Rafi', nowIso: () => '2026-12-31T18:00:00.000Z'
+        })
+    };
+    const created = ctx.eodExecute_(monthPayload(), env);
+    assert.equal(created.ok, true);
+    assert.equal(created.targetName, 'Jan 2027');
+    assert.equal(created.verify.openingMatched, 1);
+    assert.match(created.report, /Opening matched: 1 \/ 1/);
+
+    // Precheck duplicate still blocks a raw second create in the core;
+    // the app path returns existing via mtExistingMonthResult_ instead.
+    state.existingFileNames = ['Jan 2027'];
+    const dup = ctx.eodExecute_(monthPayload(), env);
+    assert.equal(dup.ok, false);
+    assert.match(dup.error, /already exists/);
+    const src = read('apps-script/MonthlyTemplateAndCalc.gs');
+    assert.match(src, /function mtMonthRolloverFromApp_/);
+    assert.match(src, /mtExistingMonthResult_\(year, month\)/);
+    assert.match(src, /duplicate: true/);
+    assert.match(src, /skipLock: true/); // doPost already holds the lock
+});
+
+test('store + UI + wiring contract', () => {
+    const store = read('src/features/month-setup-store.js');
+    assert.match(store, /month_setups|monthSetupPath/);
+    assert.match(store, /buildMonthRolloverPayload/);
+    assert.match(store, /endpointConfig\(AppState\)/);
+    assert.match(store, /canManageMonthSetup/);
+    assert.ok(!/console\.(log|warn|error)/.test(store), 'no secret logging');
+    assert.ok(!store.includes('eodSheetSecret'), 'secret only via endpoint config');
+
+    const ui = read('src/features/month-setup-ui.js');
+    assert.match(ui, /cardOpen = false/); // closed by default
+    assert.match(ui, /data-ms-toggle/); // header summary toggle
+    assert.match(ui, /canManageMonthSetup\(AppState\.currentUserRole\)/);
+    assert.match(ui, /import\('\.\/month-setup-store\.js'\)/); // lazy store
+    assert.match(ui, /Create .* Sheet/);
+    assert.match(ui, /disabled/);
+    assert.match(ui, /New endpoint \+ secret saved in Settings/);
+    assert.match(ui, /Rollback to/);
+    assert.ok(!ui.includes('prompt('), 'no prompt dialogs');
+    for (const banned of ['setDoc', 'updateDoc', 'runTransaction']) {
+        assert.ok(!ui.includes(banned), `ui must not use ${banned}`);
+    }
+
+    const html = read('index.html');
+    assert.match(html, /id="month-setup-root" style="display: none;"/);
+    const main = read('src/main.js');
+    assert.match(main, /initMonthSetupCard/);
+    const rules = read('firestore.rules');
+    assert.match(rules, /match \/month_setups\/\{monthKey\}/);
+    assert.match(rules, /match \/month_setups\/\{monthKey\}\/audit\/\{auditId\}/);
+    assert.match(rules, /'month_' \+ monthKey/);
+});

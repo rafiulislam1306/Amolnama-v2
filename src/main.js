@@ -17,6 +17,7 @@ import { renderPersonalReport, renderDeskDashboard, fetchTransactionsForDate, ge
 import { openRecycleTracker, filterRecycleList, clearRecycleSearch, filterRecycleByStatus, resetRecycleFilters, openAddRecycleModal, submitRecycleApplication, openUpdateRecycleStatusModal, onRecycleStatusChangeSelect, onAddRecycleStatusChange, saveRecycleStatusUpdate, deleteRecycleSimEntry, triggerStoreRecycleSale, populateStoreRecycleSaleOptions, onSelectRecycleSaleNumberChange, confirmRecycleSimSale, setRecycleContactTimeToNow, onRecycleContactTimeClick, onRecycleContactTimeManualChange, onRecycleAgentChange, resetRecycleContactTimeToPrevious } from './features/recycle.js';
 import { initEodCard } from './features/eod/eod-ui.js';
 import { initHandoverCard } from './features/eod/handover-ui.js';
+import { initMonthSetupCard } from './features/month-setup-ui.js';
 import { openStockInModal, saveStockIn, syncStockInBar } from './features/stock-in.js';
 import { showUpdateNotices } from './utils/update-notices.js';
 import { openCallRates, closeCallRates, filterRatesList, filterRatesByType, resetRatesFilters, clearRatesSearch, openManageRates, closeManageRates, renderManageRatesDashboard, clearManageRatesSearch, openPackageForm, closePackageForm, addRateRow, savePackageData, deletePackage, autoCalcRateTax } from './features/rates.js';
@@ -146,6 +147,7 @@ initAuth(
             }
             initEodCard();
             initHandoverCard();
+            initMonthSetupCard();
             syncStockInBar();
             // Sales/entry change notices: once per user/device, approved
             // staff only. Dismiss tap only — never blocks the sale flow.
@@ -224,6 +226,7 @@ export function switchTab(tabId, title) {
     } else if (tabId === 'report') {
         initEodCard();
         initHandoverCard();
+        initMonthSetupCard();
         syncStockInBar();
         if (AppState.needsRender.report && typeof window.renderPersonalReport === 'function') {
             window.renderPersonalReport();

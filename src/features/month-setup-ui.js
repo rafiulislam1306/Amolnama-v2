@@ -1,0 +1,272 @@
+// src/features/month-setup-ui.js
+// Month Setup card — Center tab, closed by default, header summary.
+// Admin / Manager / Owner only (normalized roles incl. super_admin).
+// Flag OFF (?month=1 / existing EOD flag) or other roles: renders
+// nothing. No Firestore reads until the card is first opened; the
+// store is lazy-loaded then. Professional short English only.
+// Secret values are never shown, typed or stored in this card — the
+// guided steps point to Settings, where they already live.
+import { AppState } from '../core/state.js';
+import { escapeHtml, getBusinessISODate } from '../utils/helpers.js';
+import { endpointConfig } from '../utils/sheet-endpoint.js';
+import {
+    canManageMonthSetup, deriveMonthSetup, isMonthSetupEnabled, monthContext
+} from './month-setup.js';
+
+export { isMonthSetupEnabled };
+
+const STYLE = `<style>
+.ms-card{background:var(--surface-color);border:1px solid var(--border-color);border-radius:16px;padding:14px;margin-bottom:16px;box-shadow:0 2px 8px rgba(0,0,0,.02);color:var(--text-primary)}
+.ms-head{width:100%;min-height:52px;display:flex;align-items:center;gap:8px;background:none;border:0;padding:2px;cursor:pointer;color:var(--text-primary);text-align:left;font:inherit}
+.ms-head h3{margin:0;font-size:1.05rem;font-weight:800}
+.ms-tag{font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-secondary);border:1px solid var(--border-color);border-radius:99px;padding:4px 10px;white-space:nowrap}
+.ms-pill{margin-left:auto;font-size:.78rem;font-weight:800;padding:4px 10px;border-radius:99px;white-space:nowrap;background:var(--bg-color,#f8fafc);border:1px solid var(--border-color)}
+.ms-pill.ok{color:#15803d;border-color:#15803d}.ms-pill.warn{color:#b45309;border-color:#b45309}.ms-pill.bad{color:#b91c1c;border-color:#b91c1c}
+.ms-chev{color:var(--text-secondary);font-weight:800}
+.ms-sub{color:var(--text-secondary);font-size:.86rem;font-weight:600;margin-top:2px}
+.ms-steps{list-style:none;margin:12px 0;padding:0;border:1px solid var(--border-color);border-radius:12px}
+.ms-steps li{display:flex;gap:8px;align-items:center;min-height:44px;padding:6px 12px;font-weight:700;font-size:.92rem}
+.ms-steps li+li{border-top:1px solid var(--border-color)}
+.ms-steps .detail{margin-left:auto;color:var(--text-secondary);font-size:.8rem;font-weight:600;text-align:right}
+.ms-ok{color:#15803d}.ms-bad{color:#b91c1c}.ms-warn{color:#b45309}
+.ms-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.ms-actions button{flex:1;min-width:150px;min-height:52px;border-radius:12px;font-weight:800;cursor:pointer;border:1px solid var(--border-color);background:var(--surface-color);color:var(--text-primary)}
+.ms-actions .primary{background:#15803d;border-color:#15803d;color:#fff}
+.ms-actions .danger{border-color:#b91c1c;color:#b91c1c}
+.ms-actions button:disabled{opacity:.45;cursor:default}
+.ms-reason{color:var(--text-secondary);font-size:.86rem;font-weight:600;margin-top:8px}
+.ms-guide{border:1px solid var(--border-color);border-radius:12px;padding:10px 14px;margin-top:12px;font-size:.9rem}
+.ms-guide h4{margin:0 0 6px;font-size:.92rem}
+.ms-guide ol{margin:0;padding-left:20px;color:var(--text-secondary);font-weight:600}
+.ms-guide li{margin:4px 0}
+.ms-confirm{display:flex;gap:8px;align-items:center;min-height:48px;margin-top:10px;font-weight:700;font-size:.92rem;cursor:pointer}
+.ms-confirm input{width:20px;height:20px;flex:none}
+.ms-error{margin-top:12px;border:1px solid #b91c1c;border-radius:12px;padding:12px;color:#b91c1c;font-weight:700}
+.ms-notice{margin-top:12px;border:1px solid #15803d;border-radius:12px;padding:12px;color:#15803d;font-weight:700}
+.ms-meta{color:var(--text-secondary);font-size:.84rem;font-weight:600;margin-top:10px}
+.ms-meta a{color:#0369a1;font-weight:800}
+.ms-card button:focus-visible,.ms-card input:focus-visible{outline:3px solid #15803d;outline-offset:2px}
+</style>`;
+
+const PILL_CLASS = {
+    'not-ready': 'warn', ready: 'ok', creating: 'warn', created: 'warn',
+    verified: 'ok', active: 'ok', 'rolled-back': 'warn', failed: 'bad'
+};
+
+let storePromise = null;
+const loadStore = () => storePromise || (storePromise = import('./month-setup-store.js'));
+
+export function initMonthSetupCard() {
+    const root = document.getElementById('month-setup-root');
+    if (!root) return;
+    if (!isMonthSetupEnabled(AppState) || !canManageMonthSetup(AppState.currentUserRole)
+        || !AppState.currentUser || AppState.isApproved === false) {
+        root.style.display = 'none';
+        root.innerHTML = '';
+        delete root.dataset.msInit;
+        return;
+    }
+    root.style.display = '';
+    if (root.dataset.msInit === '1') return;
+    root.dataset.msInit = '1';
+
+    const todayISO = getBusinessISODate();
+    const monthCtx = monthContext(todayISO);
+    let cardOpen = false; // closed by default, every Center open
+    let loaded = null; // {setup, lastDayState} after first open
+    let loading = false;
+    let loadFailed = false;
+    let busy = false;
+    let error = '';
+    let notice = '';
+    let confirmAction = ''; // 'create' | 'activate' | 'rollback'
+    let newEndpointConfirmed = false;
+
+    const derived = () => deriveMonthSetup({
+        currentKey: monthCtx.currentKey,
+        setup: loaded ? loaded.setup : null,
+        lastDayState: loaded ? loaded.lastDayState : null,
+        endpointConfigured: endpointConfig(AppState).configured,
+        newEndpointConfirmed
+    });
+
+    function headerSummary(d) {
+        if (!loaded) return `Next: ${monthCtx.nextLabel} · Tap to check`;
+        if (d.status === 'active') return `${monthCtx.nextLabel} Active`;
+        if (d.status === 'rolled-back') return `Rolled back to ${monthCtx.currentLabel}`;
+        if (d.canCreate) return `Ready to create ${monthCtx.nextLabel}`;
+        return d.createReason || d.statusLabel;
+    }
+
+    function render() {
+        const d = derived();
+        const setup = d.setup;
+        const steps = d.steps.map(step => `<li>
+            <span class="${step.ok ? 'ms-ok' : 'ms-warn'}">${step.ok ? '✓' : '○'}</span>
+            ${escapeHtml(step.label)}
+            ${step.detail ? `<span class="detail">${escapeHtml(step.detail)}</span>` : ''}
+        </li>`).join('');
+        const verify = setup && setup.verify;
+        const showGuide = ['created', 'verified', 'rolled-back'].includes(d.status);
+        const confirmLabel = {
+            create: `Confirm create ${monthCtx.nextLabel}`,
+            activate: `Confirm activate ${monthCtx.nextLabel}`,
+            rollback: `Confirm rollback to ${monthCtx.currentLabel}`
+        }[confirmAction];
+
+        root.innerHTML = `${STYLE}
+        <div class="ms-card" data-ms-card data-ms-open="${cardOpen}">
+            <button type="button" class="ms-head" data-ms-toggle aria-expanded="${cardOpen}">
+                <h3>Month Setup</h3><span class="ms-tag">${escapeHtml(monthCtx.nextLabel)}</span>
+                <span class="ms-pill ${PILL_CLASS[d.status] || ''}">${escapeHtml(loaded ? d.statusLabel : 'Check')}</span>
+                <span class="ms-chev">${cardOpen ? '⌃' : '⌄'}</span>
+            </button>
+            <div class="ms-sub">${escapeHtml(headerSummary(d))}</div>
+            ${error ? `<div class="ms-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
+            ${notice ? `<div class="ms-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
+            ${cardOpen ? `
+            ${loading ? '<div class="ms-meta" role="status">Loading…</div>'
+            : loadFailed ? `<div class="ms-actions">
+                <button type="button" data-ms-retry>Retry</button>
+            </div>` : `
+            <ol class="ms-steps" aria-label="Month setup steps">${steps}</ol>
+            ${verify ? `<div class="ms-meta">Opening ${verify.openingMatched}/${verify.openingTotal} matched · Formula mismatches ${verify.formulaMismatches} · Protection ${verify.protectionOk ? 'OK' : 'check needed'}${setup.duplicate ? ' · Existing sheet' : ''}</div>` : ''}
+            ${setup && setup.url ? `<div class="ms-meta"><a href="${escapeHtml(setup.url)}" target="_blank" rel="noopener noreferrer">Open ${escapeHtml(setup.targetName)} sheet</a></div>` : ''}
+            ${setup && setup.updatedBy ? `<div class="ms-meta">Last: ${escapeHtml(d.statusLabel)} · ${escapeHtml(setup.updatedBy.name || '')} · ${escapeHtml(String(setup.updatedAt || '').slice(0, 16).replace('T', ' '))}</div>` : ''}
+            ${showGuide ? `<div class="ms-guide">
+                <h4>New sheet endpoint setup</h4>
+                <ol>
+                    <li>Open the ${escapeHtml(monthCtx.nextLabel)} sheet.</li>
+                    <li>Extensions → Apps Script. Confirm both script files are present.</li>
+                    <li>Project Settings → Script Properties: set the shared secret.</li>
+                    <li>Deploy → Web App (Execute as Me, access Anyone). Copy the URL.</li>
+                    <li>App Settings: save the new URL + secret. Do not share the secret.</li>
+                </ol>
+                <label class="ms-confirm"><input type="checkbox" data-ms-endpoint-confirm ${newEndpointConfirmed ? 'checked' : ''} ${busy ? 'disabled' : ''}>
+                    New endpoint + secret saved in Settings</label>
+            </div>` : ''}
+            ${d.status === 'active' ? `<div class="ms-guide">
+                <h4>Rollback</h4>
+                <ol>
+                    <li>Tap Rollback below.</li>
+                    <li>App Settings: restore the ${escapeHtml(monthCtx.currentLabel)} URL + secret.</li>
+                    <li>The ${escapeHtml(monthCtx.nextLabel)} sheet is kept, not deleted.</li>
+                </ol>
+            </div>` : ''}
+            ${confirmAction ? `<div class="ms-actions">
+                <button type="button" class="primary" data-ms-confirm ${busy ? 'disabled' : ''}>${busy ? 'Working…' : escapeHtml(confirmLabel)}</button>
+                <button type="button" data-ms-cancel ${busy ? 'disabled' : ''}>Cancel</button>
+            </div>` : `<div class="ms-actions">
+                <button type="button" class="primary" data-ms-create ${d.canCreate && !busy ? '' : 'disabled'}>Create ${escapeHtml(monthCtx.nextLabel)} Sheet</button>
+                ${d.canCheckStatus ? `<button type="button" data-ms-check ${busy ? 'disabled' : ''}>Check Status</button>` : ''}
+                ${['created', 'verified', 'rolled-back'].includes(d.status)
+                    ? `<button type="button" class="primary" data-ms-activate ${d.canActivate && !busy ? '' : 'disabled'}>Activate ${escapeHtml(monthCtx.nextLabel)}</button>` : ''}
+                ${d.canRollback ? `<button type="button" class="danger" data-ms-rollback ${busy ? 'disabled' : ''}>Rollback to ${escapeHtml(monthCtx.currentLabel)}</button>` : ''}
+            </div>
+            ${!d.canCreate && d.createReason ? `<div class="ms-reason">${escapeHtml(d.createReason)}</div>` : ''}
+            ${['created', 'verified', 'rolled-back'].includes(d.status) && !d.canActivate && d.activateReason
+                ? `<div class="ms-reason">${escapeHtml(d.activateReason)}</div>` : ''}`}
+            `}
+            ` : ''}
+        </div>`;
+        bind(d);
+    }
+
+    async function refresh() {
+        const store = await loadStore();
+        loaded = await store.loadMonthSetup({ todayISO });
+    }
+
+    async function act(fn, okNotice) {
+        if (busy) return;
+        busy = true;
+        error = '';
+        notice = '';
+        render();
+        try {
+            const store = await loadStore();
+            await fn(store);
+            await refresh();
+            notice = okNotice;
+            confirmAction = '';
+        } catch (err) {
+            error = err.message || String(err);
+            confirmAction = '';
+            try { await refresh(); } catch (_) { /* error already shown */ }
+        } finally {
+            busy = false;
+            render();
+        }
+    }
+
+    function bind(d) {
+        root.querySelector('[data-ms-toggle]')?.addEventListener('click', async () => {
+            cardOpen = !cardOpen;
+            render();
+            if (cardOpen && !loaded && !loading) {
+                loading = true;
+                loadFailed = false;
+                error = '';
+                render();
+                try {
+                    await refresh();
+                } catch (err) {
+                    loadFailed = true;
+                    error = err.message || 'Could not load Month Setup.';
+                } finally {
+                    loading = false;
+                    render();
+                }
+            }
+        });
+        root.querySelector('[data-ms-retry]')?.addEventListener('click', async () => {
+            loading = true;
+            loadFailed = false;
+            error = '';
+            render();
+            try {
+                await refresh();
+            } catch (err) {
+                loadFailed = true;
+                error = err.message || 'Could not load Month Setup.';
+            } finally {
+                loading = false;
+                render();
+            }
+        });
+        root.querySelector('[data-ms-endpoint-confirm]')?.addEventListener('change', (e) => {
+            newEndpointConfirmed = e.target.checked === true;
+            render();
+        });
+        root.querySelector('[data-ms-create]')?.addEventListener('click', () => {
+            if (d.canCreate) { confirmAction = 'create'; render(); }
+        });
+        root.querySelector('[data-ms-activate]')?.addEventListener('click', () => {
+            if (d.canActivate) { confirmAction = 'activate'; render(); }
+        });
+        root.querySelector('[data-ms-rollback]')?.addEventListener('click', () => {
+            if (d.canRollback) { confirmAction = 'rollback'; render(); }
+        });
+        root.querySelector('[data-ms-cancel]')?.addEventListener('click', () => {
+            confirmAction = '';
+            render();
+        });
+        root.querySelector('[data-ms-check]')?.addEventListener('click', () => {
+            act(store => store.checkMonthStatus({ todayISO }), 'Status updated');
+        });
+        root.querySelector('[data-ms-confirm]')?.addEventListener('click', () => {
+            if (confirmAction === 'create') {
+                act(store => store.createNextMonth({ todayISO }),
+                    `${monthCtx.nextLabel} sheet ready`);
+            } else if (confirmAction === 'activate') {
+                act(store => store.activateMonthSetup({ todayISO, newEndpointConfirmed }),
+                    `${monthCtx.nextLabel} Active`);
+            } else if (confirmAction === 'rollback') {
+                act(store => store.rollbackMonthSetup({ todayISO }),
+                    `Rolled back to ${monthCtx.currentLabel}. Restore its endpoint in Settings.`);
+            }
+        });
+    }
+
+    render();
+}

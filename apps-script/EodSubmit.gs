@@ -44,8 +44,16 @@
  *   pre-submit cell record + append-only "EOD Log", idempotent
  *   submitId, read-back proof, reversal restores prior cells.
  *
+ * Month Setup (app card, Admin/Manager/Owner): action
+ * "monthRollover" / "monthStatus" dispatch to
+ * MonthlyTemplateAndCalc (mtMonthRolloverFromApp_ / mtMonthStatus_,
+ * which run mtExecuteRollover_ pre-checks/lock/copy-only/verify/
+ * rollback). Duplicate target returns the existing sheet + verify
+ * report. Same secret check as every other action.
+ *
  * Pure logic takes an `env` adapter; unit-tested in Node with mocks
- * (tests/perfect-scripts.test.mjs, tests/eod-submit.test.mjs).
+ * (tests/perfect-scripts.test.mjs, tests/eod-submit.test.mjs,
+ * tests/month-setup.test.mjs).
  * Only doPost and eodGasEnv_ touch Google services.
  */
 
@@ -1111,11 +1119,88 @@ function eodFindLog_(rows, mode, submitId, result) {
 
 // ---- Execute (pure; env adapter injected) -------------------------------------------
 
+// ---- Month Setup dispatch ------------------------------------------------------------
+// App payload: {v:1, action:'monthRollover'|'monthStatus', monthKey,
+// year, month, fromMonthKey, idempotencyKey:'month_yyyy-mm', by,
+// actor:{uid,name,role}, secret}. Role gate mirrors the app card
+// (Admin/Manager/Owner, normalized aliases incl. super_admin).
+function eodMonthAction_(payload) {
+  var action = eodClean_(payload && (payload.action || payload.mode));
+  return (action === 'monthRollover' || action === 'monthStatus') ? action : '';
+}
+function eodMonthRoleOk_(role) {
+  var slug = eodClean_(role).toLowerCase().replace(/[\s-]+/g, '_');
+  var aliases = {
+    superadmin: 'super_admin', center_admin: 'admin',
+    centre_admin: 'admin', floor_manager: 'manager',
+    shop_manager: 'manager', system_owner: 'owner',
+    center_owner: 'owner', centre_owner: 'owner'
+  };
+  slug = aliases[slug] || slug;
+  return ['admin', 'super_admin', 'manager', 'center_manager', 'owner']
+    .indexOf(slug) !== -1;
+}
+function eodValidateMonth_(payload) {
+  var errors = [];
+  if (!payload || payload.v !== 1) errors.push('Invalid payload.');
+  var m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(eodClean_(payload && payload.monthKey));
+  if (!m) {
+    errors.push('Invalid month.');
+    return errors;
+  }
+  var year = Number(m[1]);
+  var month = Number(m[2]);
+  if (year < 2020 || year > 2100
+      || Number(payload.year) !== year || Number(payload.month) !== month) {
+    errors.push('Month does not match year/month.');
+  }
+  if (eodClean_(payload.idempotencyKey) !== 'month_' + payload.monthKey) {
+    errors.push('Invalid idempotency key.');
+  }
+  var prevTotal = year * 12 + (month - 1) - 1;
+  var prevKey = Math.floor(prevTotal / 12) + '-'
+    + ('0' + ((prevTotal % 12) + 1)).slice(-2);
+  if (eodClean_(payload.fromMonthKey) !== prevKey) {
+    errors.push('Source month must be the previous month.');
+  }
+  if (!eodMonthRoleOk_(payload.actor && payload.actor.role)) {
+    errors.push('Admin, Manager or Owner only.');
+  }
+  return errors;
+}
+function eodMonth_(payload, env) {
+  var errors = eodValidateMonth_(payload);
+  if (errors.length) return { ok: false, error: errors[0] };
+  var action = eodMonthAction_(payload);
+  var fn = action === 'monthRollover' ? env.monthRollover : env.monthStatus;
+  if (typeof fn !== 'function') {
+    return {
+      ok: false,
+      error: 'Month Setup is not available in this script version. '
+        + 'Update both script files, then deploy a new version.'
+    };
+  }
+  var result = fn(Number(payload.year), Number(payload.month), payload);
+  if (!result || typeof result !== 'object') {
+    return {
+      ok: false,
+      error: 'Month Setup is not available in this script version. '
+        + 'Update both script files, then deploy a new version.'
+    };
+  }
+  // Echo identity for the app parser; never echo the secret.
+  result.monthKey = payload.monthKey;
+  result.idempotencyKey = payload.idempotencyKey;
+  result.action = action;
+  return result;
+}
+
 function eodExecute_(payload, env) {
   if (!env || !env.secret) return { ok: false, error: 'Endpoint secret is not set.' };
   if (!payload || payload.secret !== env.secret) {
     return { ok: false, error: 'Unauthorized.' };
   }
+  if (eodMonthAction_(payload)) return eodMonth_(payload, env);
   if (payload.mode === 'submit') return eodSubmit_(payload, env);
   if (payload.mode === 'reversal') return eodReversal_(payload, env);
   if (eodStockMode_(payload) === 'stockIn') return eodStockIn_(payload, env);
@@ -1650,6 +1735,16 @@ function eodGasEnv_() {
         sheet.setFrozenRows(1);
       }
       return sheet ? eodGasSheet_(sheet) : null;
+    },
+    monthRollover: function (year, month, payload) {
+      if (typeof mtMonthRolloverFromApp_ !== 'function') return null;
+      return mtMonthRolloverFromApp_(year, month,
+        eodClean_(payload && (payload.by
+          || (payload.actor && payload.actor.name))).slice(0, 80));
+    },
+    monthStatus: function (year, month) {
+      if (typeof mtMonthStatus_ !== 'function') return null;
+      return mtMonthStatus_(year, month);
     },
     backupOnce: function (payload) {
       if (props.getProperty('EOD_BACKUP_FILE_ID')) return '';

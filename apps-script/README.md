@@ -128,6 +128,33 @@ Repeat Steps 2–5 on the real `Dec 2026` sheet. Then do one real
 Final Submit on a fresh day, in date order, and check the day tab,
 `EOD Log`, and Master stock before continuing.
 
+## Month Setup from the app (Admin / Manager / Owner)
+
+The Center tab Month Setup card creates the next month sheet.
+It stays hidden unless the Day Close flag is on (or `?month=1`).
+
+1. Finish the current month: last day Final Submitted, locked and
+   Sheet-verified. Create stays disabled with the reason until then.
+2. Center → Month Setup → Create Next Month Sheet → Confirm.
+   The script pre-checks, locks, copies only (source unchanged),
+   verifies opening/formulas/protection/editors, and trashes a
+   partial copy if verification fails. Tapping again, or a second
+   manager tapping, returns the existing sheet — never a duplicate.
+3. Status must reach Verified. Then set up the new sheet endpoint:
+   open the new sheet → Extensions → Apps Script (both files must be
+   present) → Project Settings → Script Properties: set the shared
+   secret → Deploy → Web App (Execute as Me, access Anyone) → copy
+   the URL → app Settings: save the new URL + secret. Never share
+   the secret. Tick the confirmation in the card.
+4. Activate. Only a Verified sheet can become Active.
+5. Rollback (card) returns activation to the previous month; then
+   restore the previous URL + secret in Settings. The new sheet is
+   kept, not deleted.
+
+First run this whole flow on the TEST copy. Creating the real next
+month sheet, deploying the script, and publishing Firestore rules
+(`month_setups`) each need Eric's approval.
+
 ## Rollback
 
 - App: Settings → turn Day Close OFF → Publish. App works as before.

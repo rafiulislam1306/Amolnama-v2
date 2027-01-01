@@ -556,15 +556,18 @@ function mtGasCopy_(file, ss) {
   };
 }
 
-function mtGasEnv_() {
+function mtGasEnv_(options) {
+  var opts = options || {};
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var file = DriveApp.getFileById(ss.getId());
   var lock = LockService.getScriptLock();
   return {
-    actor: Session.getActiveUser().getEmail(),
+    actor: mtClean_(opts.actor) || Session.getActiveUser().getEmail(),
     nowIso: function () { return new Date().toISOString(); },
-    acquireLock: function () { return lock.tryLock(30000); },
-    releaseLock: function () { lock.releaseLock(); },
+    // App path: doPost already holds the script lock for the whole
+    // request, so mtExecuteRollover_ must not re-acquire it.
+    acquireLock: function () { return opts.skipLock ? true : lock.tryLock(30000); },
+    releaseLock: function () { if (!opts.skipLock) lock.releaseLock(); },
     getState: function () {
       var existing = [];
       // Duplicate check is by exact target name at run time; list
@@ -595,6 +598,78 @@ function mtGasEnv_() {
       return mtGasCopy_(copyFile, copySs);
     }
   };
+}
+
+// ---- App entry points (Month Setup card via EodSubmit doPost) ---------------------------
+// Duplicate detection returns the existing workbook + a fresh verify
+// report (opening vs source closing, formulas, protection, editors)
+// instead of creating a second copy. Source workbook is never changed.
+
+function mtFindMonthFiles_(targetName) {
+  var found = [];
+  var files = DriveApp.getFilesByName(targetName);
+  while (files.hasNext()) {
+    var candidate = files.next();
+    if (!candidate.isTrashed()
+        && mtClean_(candidate.getName()).toLowerCase()
+          === mtClean_(targetName).toLowerCase()) {
+      found.push(candidate);
+    }
+  }
+  return found;
+}
+
+function mtExistingMonthResult_(year, month) {
+  var targetName = mtTargetName_(year, month);
+  var files = mtFindMonthFiles_(targetName);
+  if (!files.length) return null;
+  var sourceSs = SpreadsheetApp.getActiveSpreadsheet();
+  var sourceFile = DriveApp.getFileById(sourceSs.getId());
+  var copyFile = files[0];
+  var copySs = SpreadsheetApp.openById(copyFile.getId());
+  var copy = mtGasCopy_(copyFile, copySs);
+  var warnings = [];
+  if (files.length > 1) {
+    warnings.push(files.length + ' files named "' + targetName
+      + '". First one checked. Delete or rename the extra copy.');
+  }
+  var verify = mtVerify_({
+    expectedOpening: mtReadOpening_(sourceSs),
+    actualOpening: copy.readOpeningBalances(),
+    formulaMismatches: copy.countFormulaMismatches(),
+    protectionOk: copy.checkProtection(),
+    editorsBefore: sourceFile.getEditors().map(function (u) { return u.getEmail(); }),
+    editorsAfter: copy.getEditors(),
+    warnings: warnings
+  });
+  return {
+    ok: true, exists: true, duplicate: true,
+    status: verify.status, targetName: targetName,
+    url: copySs.getUrl(), verify: verify,
+    report: mtReportText_(targetName, verify)
+  };
+}
+
+function mtMonthStatus_(year, month) {
+  var existing = mtExistingMonthResult_(year, month);
+  if (existing) return existing;
+  return {
+    ok: true, exists: false, duplicate: false, status: 'Not created',
+    targetName: mtTargetName_(year, month), url: '', verify: null,
+    report: 'Not created: ' + mtTargetName_(year, month)
+  };
+}
+
+// Create from the app. Existing target = duplicate result above;
+// otherwise the existing pre-checks / lock / copy-only / verify /
+// rollback path in mtExecuteRollover_ runs unchanged.
+function mtMonthRolloverFromApp_(year, month, actorName) {
+  var existing = mtExistingMonthResult_(year, month);
+  if (existing) return existing;
+  var result = mtExecuteRollover_(year, month,
+    mtGasEnv_({ skipLock: true, actor: actorName }));
+  if (result && result.ok) result.exists = true;
+  return result;
 }
 
 // ---- Menu + entry points ----------------------------------------------------------------

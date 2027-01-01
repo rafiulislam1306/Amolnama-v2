@@ -548,6 +548,68 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Month Setup (Eric decision): Admin/Manager/Owner create the next
+    // month sheet in the app. One doc per target month
+    // (month_setups/{yyyy-mm}) + append-only audit who/when/result.
+    // No secret is ever stored here; endpoint URL + secret stay in
+    // global/settings. Rollback never deletes the workbook or doc.
+    function monthKeyOk(monthKey) {
+      return monthKey.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
+    }
+    function monthActorOk(d, field) {
+      return d.get(field, {}).get('uid', '') == uid()
+        && isStr(d.get(field, {}).get('name', ''), 120)
+        && d.get(field, {}).get('role', '')
+             in ['admin', 'super_admin', 'manager', 'center_manager', 'owner'];
+    }
+    function monthSetupOk(monthKey, d) {
+      return monthKeyOk(monthKey)
+        && d.get('v', 0) == 1
+        && d.get('monthKey', '') == monthKey
+        && monthKeyOk(d.get('fromMonthKey', ''))
+        && d.get('status', '') in ['not-ready', 'ready', 'creating', 'created',
+             'verified', 'active', 'rolled-back', 'failed']
+        && d.get('idempotencyKey', '') == 'month_' + monthKey
+        && optStr(d, 'targetName', 60)
+        && optStr(d, 'url', 300)
+        && optBool(d, 'duplicate')
+        && (!('verify' in d) || d.verify == null || d.verify is map)
+        && optStr(d, 'report', 600)
+        && optStr(d, 'error', 300)
+        && optStr(d, 'activeMonthKey', 7)
+        && isIntIn(d.get('attempts', 0), 0, 10000)
+        && monthActorOk(d, 'updatedBy')
+        && isStr(d.get('updatedAt', ''), 40)
+        && optStr(d, 'createdAt', 40)
+        && optStr(d, 'activatedAt', 40)
+        && optStr(d, 'rolledBackAt', 40);
+    }
+    match /month_setups/{monthKey} {
+      allow read: if isManagerOrHigher() && monthKeyOk(monthKey);
+      allow create: if isManagerOrHigher()
+        && monthSetupOk(monthKey, request.resource.data);
+      allow update: if isManagerOrHigher()
+        && monthSetupOk(monthKey, request.resource.data)
+        && unchanged(['v', 'monthKey', 'fromMonthKey', 'idempotencyKey',
+                      'createdBy', 'createdAt']);
+      allow delete: if false;
+    }
+    match /month_setups/{monthKey}/audit/{auditId} {
+      allow read: if isManagerOrHigher() && monthKeyOk(monthKey);
+      allow create: if isManagerOrHigher() && monthKeyOk(monthKey)
+        && request.resource.data.get('v', 0) == 1
+        && request.resource.data.get('monthKey', '') == monthKey
+        && request.resource.data.get('act', '') in ['create', 'created',
+             'verified', 'create-failed', 'activate', 'rollback']
+        && request.resource.data.get('status', '') in ['creating', 'created',
+             'verified', 'active', 'rolled-back', 'failed']
+        && optStr(request.resource.data, 'result', 300)
+        && optStr(request.resource.data, 'error', 300)
+        && monthActorOk(request.resource.data, 'by')
+        && isStr(request.resource.data.get('at', ''), 40);
+      allow update, delete: if false;
+    }
+
     // EOD cash handover (Eric 2026-12-31): agent declares actual
     // Cash+MFS (own doc only); Manager/Owner/Admin approve/correct
     // + final count, including their own declaration (Eric decision:
