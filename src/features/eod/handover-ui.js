@@ -15,6 +15,8 @@ const loadStore = () => storePromise || (storePromise = import('./handover-store
 
 const STYLE = `<style>
 .ho-card{background:var(--surface-color);border:1px solid var(--border-color);border-radius:18px;padding:14px 16px;margin-bottom:104px;box-shadow:0 2px 10px rgba(15,23,42,.05);box-sizing:border-box}
+.ho-card.embedded{margin-bottom:0}
+.ho-prog-row{display:flex;justify-content:flex-end;padding-bottom:4px}
 .ho-head{width:100%;min-height:44px;display:flex;align-items:center;gap:8px;background:none;border:0;padding:0;cursor:pointer;color:var(--text-primary);text-align:left;font:inherit}
 .ho-head h3{margin:0 auto 0 0;font-size:1.05rem}
 .ho-prog{font-weight:800;white-space:nowrap;font-size:.92rem}
@@ -45,7 +47,7 @@ const STYLE = `<style>
 .ho-notice{background:#f0fdf4;color:#15803d;border-radius:10px;padding:9px 12px;margin-top:8px;font-weight:700;font-size:.9rem}
 </style>`;
 
-export function initHandoverCard() {
+export function initHandoverCard({ embedded = false } = {}) {
     const root = document.getElementById('cash-handover-root');
     if (!root || !AppState.currentUser || AppState.isApproved === false) return;
     const dateStr = getStrictDate();
@@ -57,7 +59,9 @@ export function initHandoverCard() {
     const manager = canApproveHandover(me.role);
     let records = [], finalCount = null, rosterUsers = [], rosterError = '';
     let busy = false, error = '', notice = '', sheetRow = -1, showFinalReason = false;
-    let cardOpen = false; // closed by default, every Center open
+    // Embedded in Center menu: menu tab is the toggle, body shows.
+    // Standalone: closed by default, every Center open.
+    let cardOpen = embedded;
     const draft = {}; // typed values survive re-render
     const expected = expectedByAgent(AppState.transactions || [], dateStr);
     const mineExpected = [...expected.values()]
@@ -106,12 +110,14 @@ export function initHandoverCard() {
             </div>${sheetHtml(r, ri)}`;
         }).join('') : '';
         root.innerHTML = `${STYLE}
-        <div class="ho-card" data-ho-card data-ho-open="${cardOpen}">
-            <button type="button" class="ho-head" data-ho-card-toggle aria-expanded="${cardOpen}">
+        <div class="ho-card${embedded ? ' embedded' : ''}" data-ho-card data-ho-open="${cardOpen}">
+            ${embedded
+                ? (manager ? `<div class="ho-prog-row"><span class="ho-prog">${done}/${s.rows.length} approved</span></div>` : '')
+                : `<button type="button" class="ho-head" data-ho-card-toggle aria-expanded="${cardOpen}">
                 <h3>Cash Handover</h3>
                 ${manager ? `<span class="ho-prog">${done}/${s.rows.length} approved</span>` : ''}
                 ${chevron}
-            </button>
+            </button>`}
             ${error ? `<div class="ho-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
             ${notice ? `<div class="ho-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
             ${rosterError ? `<div class="ho-error" role="alert">⚠ ${escapeHtml(rosterError)}</div>` : ''}
