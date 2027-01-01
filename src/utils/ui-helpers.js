@@ -153,7 +153,7 @@ export function markInputError(elOrId, message) {
                 anchor.parentNode.insertBefore(errorEl, anchor.nextSibling || null);
             }
         }
-        errorEl.innerText = message || 'Please check this field.';
+        errorEl.innerText = message || 'Check this field.';
         if (typeof el.getAttribute === 'function' && typeof el.setAttribute === 'function') {
             const existing = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
             if (!existing.includes(errorId)) existing.push(errorId);
@@ -278,7 +278,7 @@ export function executeAlertConfirm() {
     if (typeof cb === 'function') cb();
 }
 
-export function setButtonLoading(btn, isLoading, loadingText = 'Saving...') {
+export function setButtonLoading(btn, isLoading, loadingText = 'Saving…') {
     if (!btn) return;
     if (isLoading) {
         btn.dataset.originalHtml = btn.innerHTML;
@@ -413,7 +413,7 @@ export function requestCloseModal(modalId) {
     }
     showAppAlert(
         'Discard Changes?',
-        'You typed something in this form. Closing now will discard it.',
+        'Unsaved typing will be lost.',
         true,
         () => closeModal(modalId),
         'Discard'
@@ -588,10 +588,10 @@ export function initNetworkStatus() {
             banner.style.boxShadow = count > 0 ? '0 4px 12px rgba(180, 83, 9, 0.3)' : '0 4px 12px rgba(220, 38, 38, 0.3)';
             
             banner.innerHTML = count > 0 
-                ? `<span style="display: inline-flex; align-items: center; gap: 6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>Offline: ${count} pending sales queued</span> <span style="font-size: 0.72rem; opacity: 0.9; font-weight: 700;">Reconnect to sync</span>`
+                ? `<span style="display: inline-flex; align-items: center; gap: 6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>Offline · ${count} Pending</span> <span style="font-size: 0.72rem; opacity: 0.9; font-weight: 700;">Reconnect to sync</span>`
                 : `<div style="display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%;">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2 2 20 20"/><path d="M8.53 8.53a9 9 0 0 1 11.23 3.86"/><path d="M4.68 4.68a13 13 0 0 0-2.6 1.74"/><path d="M2.08 9.5A13 13 0 0 1 4.5 7.1"/></svg>
-                    OFFLINE - Changes Queued Locally
+                    Offline · Queued
                    </div>`;
             
             banner.style.display = 'flex';
@@ -602,11 +602,11 @@ export function initNetworkStatus() {
             banner.innerHTML = `
                 <span style="display: flex; align-items: center; gap: 6px;">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" style="animation: spin 1s linear infinite;"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
-                    Syncing Queue: ${count} pending sales...
+                    Syncing · ${count} Pending…
                 </span>
                 <button onclick="if(window.syncOfflineTransactions) window.syncOfflineTransactions()" 
                         style="background: #fff; color: #0369a1; border: none; padding: 10px 14px; min-height: 44px; border-radius: 8px; font-weight: 800; cursor: pointer; text-transform: uppercase; font-size: 0.75rem;">
-                    SYNC NOW
+                    Sync Now
                 </button>
             `;
             banner.style.display = 'flex';
@@ -626,7 +626,7 @@ export function initNetworkStatus() {
 
     // Listen for network changes in real-time
     window.addEventListener('online', () => {
-        showFlashMessage("Back Online! Syncing...");
+        showFlashMessage("Back online. Syncing…");
         updateNetworkStatus();
     });
     window.addEventListener('offline', updateNetworkStatus);
@@ -876,7 +876,7 @@ export function initCustomDropdowns() {
             optionsContainer.innerHTML = '';
             optionCounter = 0;
             
-            let selectedText = select.options[select.selectedIndex]?.text || 'Select...';
+            let selectedText = select.options[select.selectedIndex]?.text || 'Select…';
             // Render HTML structure safely without the variable
             trigger.innerHTML = `<span class="custom-trigger-text" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 12px;"></span> 
                                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><polyline points="6 9 12 15 18 9"/></svg>`;

@@ -69,17 +69,17 @@ export function currentActor() {
 
 function assertDayUnlocked(ctx) {
     if (ctx && ctx.locked) {
-        throw new EodModifyError('Day is locked. Admin must reopen it first.');
+        throw new EodModifyError('Day locked. Admin must reopen first.');
     }
 }
 
 function assertCanModify(actor) {
     if (!actor.uid) throw new EodModifyError('Not signed in.');
     if (!canUseEod(actor.role)) {
-        throw new EodModifyError('Only Admin, Manager or Owner can modify entries.');
+        throw new EodModifyError('Admin, Manager or Owner only.');
     }
     if (AppState.isImpersonating) {
-        throw new EodModifyError('Stop impersonation before modifying entries, so the audit names the real actor.');
+        throw new EodModifyError('Return to your Admin account first.');
     }
 }
 
@@ -87,7 +87,7 @@ function wrapError(error, action) {
     if (error instanceof EodModifyError) return error;
     if (isStockGuardError(error)) {
         return new EodModifyError(
-            `Stock/cash guard blocked this change: ${error.message} Nothing was changed.`,
+            `Blocked: ${error.message} Nothing changed.`,
             'stock-guard-insufficient');
     }
     return new EodModifyError(permissionErrorMessage(error, action), error?.code);
@@ -166,7 +166,7 @@ async function resolveKey(ctx, plan) {
         if (!candidateUndo.exists()) return { key: candidate, duplicateAudit: snap.data() };
         taken.push(candidate);
     }
-    throw new EodModifyError('Too many repeated changes for this row. Re-check and try again.');
+    throw new EodModifyError('Too many changes. Re-check.');
 }
 
 function editHistoryEntry({ plan, tx, reason, actor, key, newValues }) {
@@ -237,7 +237,7 @@ export async function executePlan(ctx, plan, reasonInput) {
 
     const { key, duplicateAudit } = await resolveKey(ctx, plan).catch(e => { throw wrapError(e, plan.action); });
     if (duplicateAudit) return { key, txDocId: duplicateAudit.tx, audit: duplicateAudit, duplicate: true };
-    if (inFlight.has(key)) throw new EodModifyError('Saving… please wait.');
+    if (inFlight.has(key)) throw new EodModifyError('Saving…');
     inFlight.add(key);
     try {
         let tx = null;
@@ -287,7 +287,7 @@ export async function executePlan(ctx, plan, reasonInput) {
             const can = canModifyTx(tx, { role: actor.role, uid: actor.uid });
             if (!can.ok) throw new EodModifyError(can.error);
             if (!isTransactionModifiable(tx, plan.action === 'delete' ? 'delete' : 'edit')) {
-                throw new EodModifyError('This entry cannot be modified.');
+                throw new EodModifyError('Entry cannot change.');
             }
             if (plan.action === 'modify') {
                 const payload = {
@@ -366,8 +366,8 @@ export async function executeUndo(ctx, audit, reasonInput) {
 
     const existingUndo = await getDoc(doc(db, auditPath(ctx.dateStr, key)))
         .catch(e => { throw wrapError(e, 'undo'); });
-    if (existingUndo.exists()) throw new EodModifyError('This change was already undone.');
-    if (inFlight.has(key)) throw new EodModifyError('Saving… please wait.');
+    if (existingUndo.exists()) throw new EodModifyError('Already undone.');
+    if (inFlight.has(key)) throw new EodModifyError('Saving…');
     inFlight.add(key);
     try {
         const tx = await freshTx(plan.txDocId).catch(e => { throw wrapError(e, 'undo'); });
@@ -379,7 +379,7 @@ export async function executeUndo(ctx, audit, reasonInput) {
         if (!can.ok) throw new EodModifyError(can.error);
         if (plan.inverse !== 'restore'
             && !isTransactionModifiable(tx, plan.inverse === 'delete' ? 'delete' : 'edit')) {
-            throw new EodModifyError('This entry cannot be modified.');
+            throw new EodModifyError('Entry cannot change.');
         }
 
         let payload;

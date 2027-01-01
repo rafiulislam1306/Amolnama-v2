@@ -28,7 +28,7 @@ const busyUserActions = new Set(); // double-submit guard per user card
 // (Client guards are UX/defense-in-depth; Firestore rules are the barrier.)
 // Pre-upgrade rule restored 2026-12-16: admin tools are Center Admin only
 // (System Owner is an observer and does not get admin tools).
-function guardRealRole(roles = ['admin'], message = 'Admin clearance required.') {
+function guardRealRole(roles = ['admin'], message = 'Admin only.') {
     if (requireRealRole(AppState, roles)) return true;
     showAppAlert('Access Denied', message);
     return false;
@@ -118,16 +118,16 @@ async function deleteTxDocsWithTombstones(txDocs, reason) {
  */
 export function validateUserConfigChange({ actorUid, actorRole, targetUid, targetCurrentRole = 'user', newRole = 'user', users = [], newApproved = true, newDisabled = false, targetCurrentlyApproved = true }) {
     const fail = (reason) => ({ ok: false, reason });
-    if (actorRole !== 'admin') return fail('Only Center Admins can manage users and roles.');
+    if (actorRole !== 'admin') return fail('Center Admin only.');
     const validRoles = ['user', 'manager', 'center_manager', 'admin', 'owner'];
     if (!validRoles.includes(newRole)) return fail('Invalid role.');
     // Pre-upgrade rule: a Center Admin may promote to / change System Owner.
     const isSelf = actorUid && targetUid && actorUid === targetUid;
     if (isSelf && !['admin', 'owner'].includes(newRole)) {
-        return fail('You cannot demote yourself below Center Admin. Ask another Center Admin.');
+        return fail('Cannot demote yourself. Ask another Center Admin.');
     }
     if (isSelf && (newApproved === false || newDisabled === true)) {
-        return fail('You cannot disable or unapprove your own account.');
+        return fail('Cannot disable or unapprove yourself.');
     }
     const list = Array.isArray(users) ? users : [];
     // Owner is observer and cannot manage users — only admin counts,
@@ -138,7 +138,7 @@ export function validateUserConfigChange({ actorUid, actorRole, targetUid, targe
         && list.length > 0) {
         const remaining = list.filter(u => u && u.id !== targetUid
             && countsAsAdmin(u.role || 'user', u.approved, u.disabled === true)).length;
-        if (remaining === 0) return fail('This is the last approved Center Admin. Promote someone else first.');
+        if (remaining === 0) return fail('Last Approved Center Admin. Promote someone first.');
     }
     return { ok: true, reason: '' };
 }
@@ -261,7 +261,7 @@ export function filterAdminCatalog() {
         } else {
             countBar.style.display = 'flex';
             countBar.innerHTML = isFiltered
-                ? `<span>Showing ${visibleCount} of ${totalActiveCount} catalog item${totalActiveCount === 1 ? '' : 's'}</span><button type="button" class="ledger-reset-link" onclick="Amolnama.resetAdminCatalogFilters()">Reset</button>`
+                ? `<span>${visibleCount}/${totalActiveCount} catalog items</span><button type="button" class="ledger-reset-link" onclick="Amolnama.resetAdminCatalogFilters()">Reset Filters</button>`
                 : `<span>${totalActiveCount} active catalog item${totalActiveCount === 1 ? '' : 's'}</span>`;
         }
     }
@@ -283,7 +283,7 @@ export function renderInventoryGroupsAdmin() {
     const groupsEl = document.getElementById('admin-inventory-groups');
     if (groupsEl) {
         if (AppState.globalInventoryGroups.length === 0) {
-            groupsEl.innerHTML = `<span style="font-size: 0.8rem; color: var(--text-secondary);">No physical SKUs defined yet.</span>`;
+            groupsEl.innerHTML = `<span style="font-size: 0.8rem; color: var(--text-secondary);">No SKUs yet.</span>`;
         } else {
             let html = '';
             AppState.globalInventoryGroups.forEach((group, index) => {
@@ -306,28 +306,28 @@ export function addInventoryGroup() {
     const val = input.value.trim();
     if (!val) {
         markInputError(input);
-        showAppAlert("Invalid Input", "Please enter a SKU name before adding.");
+        showAppAlert("Invalid Input", "Enter SKU name.");
         return;
     }
     if (AppState.globalInventoryGroups.includes(val)) {
         markInputError(input);
-        showAppAlert("Duplicate SKU", `"${val}" already exists in the Master Physical SKUs list.`);
+        showAppAlert("Duplicate SKU", `"${val}" already in Master SKUs.`);
         return;
     }
     AppState.globalInventoryGroups.push(val);
     input.value = '';
     renderInventoryGroupsAdmin();
-    showFlashMessage("SKU added! Click Publish to save.");
+    showFlashMessage("SKU added. Tap Publish to save.");
 }
 
 export function removeInventoryGroup(index) {
     if (!guardRealRole()) return;
     if (!Number.isInteger(index) || index < 0 || index >= AppState.globalInventoryGroups.length) return;
-    showAppAlert("Confirm Removal", "Remove this physical item from the Master List? Menu buttons tied to it will need to be reassigned.", true, () => {
+    showAppAlert("Remove SKU", "Remove from Master SKUs? Linked buttons need reassignment.", true, () => {
         if (index < 0 || index >= AppState.globalInventoryGroups.length) return;
         AppState.globalInventoryGroups.splice(index, 1);
         renderInventoryGroupsAdmin();
-        showFlashMessage("SKU removed. Click Publish to save.");
+        showFlashMessage("SKU removed. Tap Publish to save.");
     });
 }
 
@@ -437,7 +437,7 @@ export function openSettings() {
 
             catItems.forEach(item => {
                 const trackOptions = buildTrackOptionsHtml(item.trackAs || '');
-                const userCurrency = 'Tk';
+                const userCurrency = '৳';
                 const safeKey = escapeHtml(item.key);
                 const row = document.createElement('div');
                 row.className = 'admin-row-card admin-row';
@@ -460,7 +460,7 @@ export function openSettings() {
                             <label class="admin-label">Category</label>
                             <select class="settings-input i-cat" style="padding: 10px 12px; width: 100%; box-sizing: border-box; border-radius: 12px;">
                                 <option value="new-sim" ${item.cat==='new-sim'?'selected':''}>New SIM</option>
-                                <option value="paid-rep" ${item.cat==='paid-rep'?'selected':''}>Paid Rep</option>
+                                <option value="paid-rep" ${item.cat==='paid-rep'?'selected':''}>Paid Replacement</option>
                                 <option value="cards" ${item.cat==='cards'?'selected':''}>Cards</option>
                                 <option value="foc" ${item.cat==='foc'?'selected':''}>FOC</option>
                                 <option value="service" ${item.cat==='service'?'selected':''}>Service</option>
@@ -468,13 +468,13 @@ export function openSettings() {
                             </select>
                         </div>
                         <div style="min-width: 0;">
-                            <label class="admin-label">Deducts from Physical Inventory:</label>
+                            <label class="admin-label">Deducts from Stock:</label>
                             <select class="settings-input i-track" style="padding: 10px 12px; width: 100%; box-sizing: border-box; border-radius: 12px;">
                                 ${trackOptions}
                             </select>
                         </div>
                         <div style="min-width: 0;">
-                            <label class="admin-label">Low-Stock Alert (&lt; Qty)</label>
+                            <label class="admin-label">Low-Stock Below (Qty)</label>
                             <input type="number" min="0" step="1" inputmode="numeric" class="settings-input i-low-stock" style="padding: 10px 12px; width: 100%; box-sizing: border-box; border-radius: 12px;" placeholder="Default (${currentGlobalThreshold})" value="${item.lowStockThreshold !== undefined && item.lowStockThreshold !== null ? num(item.lowStockThreshold) : ''}">
                         </div>
                         <div style="grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--border-color);">
@@ -497,8 +497,8 @@ export function openSettings() {
     emptyNotice.style.padding = '36px 16px';
     emptyNotice.innerHTML = `
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        <p>No catalog items matched</p>
-        <span>Try another keyword or reset the category filter to view all items.</span>
+        <p>No Matching Items</p>
+        <span>Try another search, or reset filter.</span>
         <button type="button" class="btn-outline" style="height: auto; padding: 8px 16px; font-size: 0.82rem; margin-top: 10px;" onclick="Amolnama.resetAdminCatalogFilters()">Reset Filters</button>
     `;
     container.appendChild(emptyNotice);
@@ -522,7 +522,7 @@ function setupDragAndDrop(row) {
 
 export function removeRow(btn) {
     if (!guardRealRole()) return;
-    showAppAlert("Delete Item", "Are you sure you want to delete this menu button?", true, () => {
+    showAppAlert("Delete Item", "Delete this menu button?", true, () => {
         const row = btn.closest('.admin-row');
         if (row) {
             row.style.display = 'none';
@@ -550,13 +550,13 @@ export function addNewItem() {
     if (!nameVal || isNaN(priceVal) || priceVal < 0 || priceVal > 1000000) {
         if (!nameVal) markInputError(nameInput);
         if (isNaN(priceVal) || priceVal < 0) markInputError(priceInput);
-        showAppAlert("Error", "Please enter a valid name and non-negative price.");
+        showAppAlert("Invalid Item", "Enter valid name and price (0 or more).");
         return;
     }
 
     if (Number.isNaN(lowStockVal)) {
         markInputError(lowStockInput);
-        showAppAlert("Invalid Threshold", "Low-stock alert threshold must be 0 or greater (leave blank to use default).");
+        showAppAlert("Invalid Threshold", "Threshold must be 0 or more. Blank = default.");
         return;
     }
 
@@ -573,7 +573,7 @@ export function addNewItem() {
     if (lowStockInput) lowStockInput.value = '';
     if (typeof window.renderAppUI === 'function') window.renderAppUI(); 
     openSettings();
-    showFlashMessage("Item Added! Click Publish to save.");
+    showFlashMessage("Item added. Tap Publish to save.");
 }
 
 export async function saveSettings() {
@@ -587,7 +587,7 @@ export async function saveSettings() {
         const parsedGlobal = parseOptionalItemThreshold(thresholdInput.value);
         if (Number.isNaN(parsedGlobal)) {
             markInputError(thresholdInput);
-            showAppAlert("Invalid Threshold", "Default low-stock threshold must be 0 or greater.");
+            showAppAlert("Invalid Threshold", "Default threshold must be 0 or more.");
             return;
         }
         nextGlobalThreshold = parsedGlobal === null ? DEFAULT_LOW_STOCK_THRESHOLD : parsedGlobal;
@@ -599,7 +599,7 @@ export async function saveSettings() {
     });
     if (invalidItemInput) {
         markInputError(invalidItemInput);
-        showAppAlert("Invalid Threshold", "Item low-stock thresholds must be 0 or greater (or blank to use default).");
+        showAppAlert("Invalid Threshold", "Item thresholds must be 0 or more. Blank = default.");
         return;
     }
 
@@ -615,12 +615,12 @@ export async function saveSettings() {
             urlOk = parsed.protocol === 'https:' && parsed.hostname === 'script.google.com';
         } catch (_) { urlOk = false; }
         if (!urlOk) {
-            showAppAlert("Invalid Endpoint", "Sheet endpoint must be an https://script.google.com Web App URL.");
+            showAppAlert("Invalid Endpoint", "Must be an https://script.google.com Web App URL.");
             return;
         }
     }
     if (eodSecretValue && eodSecretValue.length < 16) {
-        showAppAlert("Invalid Secret", "Sheet secret must be at least 16 characters.");
+        showAppAlert("Invalid Secret", "Secret must be 16+ characters.");
         return;
     }
 
@@ -628,11 +628,11 @@ export async function saveSettings() {
     const catalogNames = Object.values(AppState.globalCatalog || {})
         .filter(c => c && c.isActive !== false).map(c => String(c.name || '').trim().toLowerCase());
     if (catalogNames.some(n => !n) || new Set(catalogNames).size !== catalogNames.length) {
-        showAppAlert("Duplicate Item", "Item names must be filled and unique. Fix duplicates, then publish.");
+        showAppAlert("Duplicate Item", "Names must be filled and unique. Fix, then publish.");
         return;
     }
     const saveBtn = document.getElementById('admin-save-settings-btn');
-    setButtonLoading(saveBtn, true, 'Publishing...');
+    setButtonLoading(saveBtn, true, 'Publishing…');
     try {
         const agentsCountInput = document.getElementById('admin-transfer-agents-count');
         if (agentsCountInput) {
@@ -685,9 +685,9 @@ export async function saveSettings() {
         }));
         if (typeof window.renderAppUI === 'function') window.renderAppUI(); 
         closeModal('modal-settings');
-        showFlashMessage("Settings Saved & Synced!");
+        showFlashMessage("Settings saved.");
     } catch(e) {
-        showAppAlert("Error", "Error saving settings.");
+        showAppAlert("Save Failed", "Could not save settings.");
     } finally {
         setButtonLoading(saveBtn, false);
     }
@@ -787,8 +787,8 @@ export function renderUsersList(usersOverride = null) {
             countBar.style.display = 'flex';
             const pendingCount = countUsersByFilter(cachedUsersForManagement).pending;
             countBar.innerHTML = isFiltered
-                ? `<span>Showing ${filteredUsers.length} of ${cachedUsersForManagement.length} staff</span><button type="button" class="ledger-reset-link" onclick="Amolnama.resetUsersFilters()">Reset</button>`
-                : `<span>${cachedUsersForManagement.length} registered staff${pendingCount ? ` · <strong style="color:var(--warning-text);">${pendingCount} pending approval</strong>` : ''}</span>`;
+                ? `<span>${filteredUsers.length}/${cachedUsersForManagement.length} staff</span><button type="button" class="ledger-reset-link" onclick="Amolnama.resetUsersFilters()">Reset Filters</button>`
+                : `<span>${cachedUsersForManagement.length} staff${pendingCount ? ` · <strong style="color:var(--warning-text);">${pendingCount} Pending Approval</strong>` : ''}</span>`;
         }
     }
 
@@ -796,7 +796,7 @@ export function renderUsersList(usersOverride = null) {
         container.innerHTML = `
             <div class="empty-state" style="padding: 32px 16px;">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-                <p>No staff or users registered yet</p>
+                <p>No Staff Yet</p>
             </div>
         `;
         return;
@@ -806,8 +806,8 @@ export function renderUsersList(usersOverride = null) {
         container.innerHTML = `
             <div class="empty-state" style="padding: 32px 16px;">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                <p>No matching staff found</p>
-                <span>No accounts matched your search or selected role filter.</span>
+                <p>No Matching Staff</p>
+                <span>No match for search or role.</span>
                 <button type="button" class="btn-outline" style="height: auto; padding: 8px 16px; font-size: 0.82rem; margin-top: 10px;" onclick="Amolnama.resetUsersFilters()">Reset Filters</button>
             </div>
         `;
@@ -821,8 +821,8 @@ export function renderUsersList(usersOverride = null) {
     const dupGroups = findDuplicateGroups(cachedUsersForManagement);
     const dupSet = duplicateUids(cachedUsersForManagement);
     let html = dupGroups.length ? `<div class="user-duplicate-banner" role="alert" style="background:var(--warning-bg);border:1px solid var(--warning-border);border-radius:14px;padding:12px 14px;margin-bottom:12px;">
-        <strong>⚠ Duplicate accounts: ${dupGroups.map(g => escapeHtml(g.label)).join(', ')}</strong>
-        <div style="font-size:0.82rem;margin-top:4px;">Same person twice splits sales and cash handover. Keep the account they use, rename it uniquely, then Disable or Delete the other. History is never merged or deleted automatically.</div></div>` : '';
+        <strong>⚠ Duplicates: ${dupGroups.map(g => escapeHtml(g.label)).join(', ')}</strong>
+        <div style="font-size:0.82rem;margin-top:4px;">Duplicates split sales and handover. Keep the used account, rename uniquely, Disable or Delete the other. History never merges automatically.</div></div>` : '';
     filteredUsers.forEach(u => {
         const uid = u.id;
         const safeUidAttr = escapeHtml(uid);
@@ -847,7 +847,7 @@ export function renderUsersList(usersOverride = null) {
         const activityLine = userActivityLine(u, getStrictDate());
         const isSelfCard = uid === realUid;
         const deleteVerdict = validateUserDelete({ actorUid: realUid, actorRole: effectiveAdminRole, targetUid: uid, target: u, users: cachedUsersForManagement });
-        const deleteBtnHTML = `<button type="button" class="user-delete-btn" ${deleteVerdict.ok ? '' : 'disabled'} title="${escapeHtml(deleteVerdict.ok ? 'Delete this user' : deleteVerdict.reason)}" aria-label="Delete ${escapeHtml(cardTitle)}" onclick="Amolnama.deleteUser('${safeUidJs}', this)">Delete</button>`;
+        const deleteBtnHTML = `<button type="button" class="user-delete-btn" ${deleteVerdict.ok ? '' : 'disabled'} title="${escapeHtml(deleteVerdict.ok ? 'Delete user' : deleteVerdict.reason)}" aria-label="Delete ${escapeHtml(cardTitle)}" onclick="Amolnama.deleteUser('${safeUidJs}', this)">Delete</button>`;
         const approveActionHTML = !isApproved
             ? `<button type="button" class="user-impersonate-btn" onclick="approveUser('${safeUidJs}', this)">Approve</button>`
             : '';
@@ -858,16 +858,16 @@ export function renderUsersList(usersOverride = null) {
         } else if (AppState.isImpersonating && uid === realUid) {
             impersonateActionHTML = `<button type="button" class="user-impersonate-btn is-return" onclick="Amolnama.exitImpersonation()">Return to Admin</button>`;
         } else if (isApproved && canStartImpersonation({ realUserRole: effectiveAdminRole, realUid, targetUid: uid })) {
-            impersonateActionHTML = `<button type="button" class="user-impersonate-btn" onclick="Amolnama.impersonateUser('${safeUidJs}')">Log In As</button>`;
+            impersonateActionHTML = `<button type="button" class="user-impersonate-btn" onclick="Amolnama.impersonateUser('${safeUidJs}')">Act As</button>`;
         }
 
         const roleSelectHTML = `
             <select id="role_${safeUidAttr}" class="settings-input" onchange="const w = document.getElementById('cash_perm_wrapper_${safeUidJs}'); if (w) w.style.display = this.value === 'manager' ? 'flex' : 'none';" style="padding: 8px; width: 100%; box-sizing: border-box; font-size: 16px; min-height: 44px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--surface-color); color: var(--text-primary);">
                 <option value="user" ${currentRole === 'user' ? 'selected' : ''}>Floor Agent</option>
-                <option value="manager" ${currentRole === 'manager' ? 'selected' : ''}>Floor Manager (Observer)</option>
+                <option value="manager" ${currentRole === 'manager' ? 'selected' : ''}>Floor Manager</option>
                 <option value="center_manager" ${currentRole === 'center_manager' ? 'selected' : ''}>Center Manager</option>
                 <option value="admin" ${currentRole === 'admin' ? 'selected' : ''}>Center Admin</option>
-                <option value="owner" ${currentRole === 'owner' ? 'selected' : ''} >System Owner (Observer)</option>
+                <option value="owner" ${currentRole === 'owner' ? 'selected' : ''} >System Owner</option>
             </select>
         `;
 
@@ -882,12 +882,12 @@ export function renderUsersList(usersOverride = null) {
                     </div>
                     <span class="user-dirty-badge">Unsaved</span>
                 </div>
-                <div class="user-card-badges">${roleBadgeHTML}${approvalBadgeHTML}${currentNick ? '' : '<span class="user-status-badge is-nonick">No nickname</span>'}${dupSet.has(uid) ? '<span class="user-status-badge is-pending">Duplicate</span>' : ''}</div>
+                <div class="user-card-badges">${roleBadgeHTML}${approvalBadgeHTML}${currentNick ? '' : '<span class="user-status-badge is-nonick">No Nickname</span>'}${dupSet.has(uid) ? '<span class="user-status-badge is-pending">Duplicate</span>' : ''}</div>
                 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end;">
                     <div style="min-width: 0;">
-                        <label class="admin-label" for="nick_${safeUidAttr}" style="font-size: 0.74rem; margin-bottom: 4px;">Nickname (Floor/Transfer name)</label>
-                        <input type="text" id="nick_${safeUidAttr}" class="settings-input" maxlength="60" autocomplete="off" style="padding: 8px 10px; width: 100%; box-sizing: border-box; font-size: 16px; min-height: 44px;" placeholder="Enter nickname" value="${escapeHtml(currentNick)}">
-                        ${currentNick ? '' : '<div class="user-nick-hint">No nickname — Floor drawer name will be generic.</div>'}
+                        <label class="admin-label" for="nick_${safeUidAttr}" style="font-size: 0.74rem; margin-bottom: 4px;">Nickname</label>
+                        <input type="text" id="nick_${safeUidAttr}" class="settings-input" maxlength="60" autocomplete="off" style="padding: 8px 10px; width: 100%; box-sizing: border-box; font-size: 16px; min-height: 44px;" placeholder="Nickname" value="${escapeHtml(currentNick)}">
+                        ${currentNick ? '' : '<div class="user-nick-hint">No nickname — generic drawer name.</div>'}
                     </div>
                     <div style="min-width: 0;">
                         <label class="admin-label" for="role_${safeUidAttr}" style="font-size: 0.74rem; margin-bottom: 4px;">Role</label>
@@ -897,7 +897,7 @@ export function renderUsersList(usersOverride = null) {
                 <div id="cash_perm_wrapper_${safeUidAttr}" class="user-cash-perm-box" style="display: ${currentRole === 'manager' ? 'flex' : 'none'};">
                     <div style="display: flex; flex-direction: column; min-width: 0; flex: 1;">
                         <span style="font-size: 0.82rem; font-weight: 800; color: var(--success-text);">Allow Cash Actions</span>
-                        <span style="font-size: 0.72rem; color: var(--text-secondary);">Enable floor manager to perform cash & handset transactions</span>
+                        <span style="font-size: 0.72rem; color: var(--text-secondary);">Cash & device sales for Floor Manager</span>
                     </div>
                     <label style="position: relative; display: inline-flex; align-items: center; cursor: pointer;">
                         <input type="checkbox" id="cash_perm_${safeUidAttr}" ${canPerformCashActions ? 'checked' : ''} style="width: 24px; height: 24px; accent-color: var(--success-text); cursor: pointer;">
@@ -916,7 +916,7 @@ export function renderUsersList(usersOverride = null) {
                     <span class="user-card-actions-spacer"></span>
                     ${approveActionHTML}
                     ${impersonateActionHTML}
-                    <button type="button" class="user-save-btn" onclick="saveUserConfig('${safeUidJs}', 'nick_${safeUidJs}', 'role_${safeUidJs}', this)">Save User</button>
+                    <button type="button" class="user-save-btn" onclick="saveUserConfig('${safeUidJs}', 'nick_${safeUidJs}', 'role_${safeUidJs}', this)">Save</button>
                 </div>
             </div>
         `;
@@ -987,7 +987,7 @@ export async function openNicknameManager() {
       cachedUsersForManagement = sortUsersForManagement(loaded);
       renderUsersList();
   } catch(e) {
-      container.innerHTML = '<p style="color: var(--danger-text); font-size: 0.9rem; font-weight: 600; text-align: center; padding: 20px;">Error loading users.</p>';
+      container.innerHTML = '<p style="color: var(--danger-text); font-size: 0.9rem; font-weight: 600; text-align: center; padding: 20px;">Could not load users.</p>';
   }
 }
 
@@ -1025,7 +1025,7 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
         if (!idVerdict.ok) { showAppAlert('Duplicate Account', idVerdict.reason); return; }
     }
     busyUserActions.add(uid);
-    setButtonLoading(btnEl, true, 'Saving...');
+    setButtonLoading(btnEl, true, 'Saving…');
 
     try {
         // Resolve the target's CURRENT role/approval for hierarchy checks;
@@ -1078,7 +1078,7 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
             after: { role: newRole, approved: newApproved, disabled: newDisabled, nickname: newNick, canPerformCashActions }
         });
         invalidateUserCaches();
-        showFlashMessage("User updated successfully!");
+        showFlashMessage("User updated.");
 
         // Update cached user in-memory and clear dirty flag without losing scroll position
         const cachedIdx = cachedUsersForManagement.findIndex(u => u.id === uid);
@@ -1154,8 +1154,8 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
     } catch(e) {
         console.error('Save user failed:', e?.code || e);
         showAppAlert("Error", e?.code === 'permission-denied'
-            ? 'Permission denied. Check you are a Center Admin, then try again.'
-            : 'Could not save. Check the connection and try again — your changes are still on the card.');
+            ? 'Permission denied. Center Admin only.'
+            : 'Could not save. Check connection — changes stay on card.');
     } finally {
         busyUserActions.delete(uid);
         setButtonLoading(btnEl, false);
@@ -1177,7 +1177,7 @@ export async function approveUser(uid, btnEl = null) {
         if (!idVerdict.ok) { showAppAlert('Duplicate Account', idVerdict.reason); return false; }
     }
     busyUserActions.add(targetUid);
-    setButtonLoading(btnEl, true, 'Approving...');
+    setButtonLoading(btnEl, true, 'Approving…');
     try {
         const actor = realActor();
         await updateDoc(doc(db, 'users', targetUid), {
@@ -1196,13 +1196,13 @@ export async function approveUser(uid, btnEl = null) {
         if (cachedIdx > -1) {
             cachedUsersForManagement[cachedIdx] = { ...cachedUsersForManagement[cachedIdx], approved: true, disabled: false };
         }
-        showFlashMessage('User approved! They can now use the app.');
+        showFlashMessage('Approved. User can sign in.');
         renderUsersList();
         renderUserManagementAdmin();
         return true;
     } catch (e) {
         console.error('Approve user failed:', e?.code || e);
-        showAppAlert('Error', 'Could not approve this user. Please try again.');
+        showAppAlert('Approve Failed', 'Could not approve. Try again.');
         return false;
     } finally {
         busyUserActions.delete(targetUid);
@@ -1247,17 +1247,17 @@ export async function deleteUser(uid, btnEl = null) {
         const open = snap.docs.map(d => d.data()).filter(d => d.dateStr === todayStr
             && (d.openedByUid === targetUid || d.deskId === `personal_${targetUid}`));
         if (open.length > 0) {
-            openSessionNote = `\n\n⚠️ This user has an open desk today. Close the desk first, then delete.`;
+            openSessionNote = `\n\n⚠️ Open desk today. Close it first.`;
         }
     } catch (_) { /* warning only; delete guard already passed */ }
 
-    if (openSessionNote) { showAppAlert('Close Desk First', `${title} has an open desk today. Close or kick the desk, then delete.`); return false; }
+    if (openSessionNote) { showAppAlert('Close Desk First', `${title} has an open desk. Close or kick first.`); return false; }
     showAppAlert('Delete User?',
-        `${title} (${roleLabel(target.role || 'user')}, ${userStatus(target)}) will be deleted.\n\nSales history stays. If they sign in again, they return as Pending Approval.${openSessionNote}`,
+        `Delete ${title} (${roleLabel(target.role || 'user')}, ${userStatus(target)})?\n\nSales history stays. Sign-in again = Pending Approval.${openSessionNote}`,
         true, async () => {
             if (busyUserActions.has(targetUid)) return;
             busyUserActions.add(targetUid);
-            setButtonLoading(btnEl, true, 'Deleting...');
+            setButtonLoading(btnEl, true, 'Deleting…');
             try {
                 await deleteDoc(doc(db, 'users', targetUid));
                 invalidateUserCaches();
@@ -1277,8 +1277,8 @@ export async function deleteUser(uid, btnEl = null) {
             } catch (e) {
                 console.error('Delete user failed:', e?.code || e);
                 showAppAlert('Delete Failed', e?.code === 'permission-denied'
-                    ? 'Permission denied. Disable the user instead, or publish the latest rules.'
-                    : 'Check the connection and try again.');
+                    ? 'Permission denied. Disable instead, or publish latest rules.'
+                    : 'Check connection and try again.');
                 return false;
             } finally {
                 busyUserActions.delete(targetUid);
@@ -1306,7 +1306,7 @@ export async function saveAdminNickname(uid, inputId) {
     try {
         await updateDoc(doc(db, 'users', uid), { nickname: newNick, updatedByUid: realActor().uid, updatedAt: serverTimestamp() });
         await writeAuditLog('user_nickname_update', { targetUid: uid, nickname: newNick });
-        showFlashMessage("Nickname saved!");
+        showFlashMessage("Nickname saved.");
         
         if (uid === AppState.currentUser.uid) {
             AppState.userNickname = newNick;
@@ -1316,7 +1316,7 @@ export async function saveAdminNickname(uid, inputId) {
         if (AppState.currentDeskId && window.renderDeskDashboard) window.renderDeskDashboard(AppState.currentDeskId);
         if (document.getElementById('tab-floor')?.classList.contains('active') && window.renderLiveFloorTab) window.renderLiveFloorTab();
         renderUserManagementAdmin();
-    } catch(e) { showAppAlert("Error", "Error saving nickname."); }
+    } catch(e) { showAppAlert("Save Failed", "Could not save nickname."); }
 }
 
 export async function renderUserManagementAdmin() {
@@ -1345,7 +1345,7 @@ export async function renderUserManagementAdmin() {
         let html = '';
         let pendingHtml = '';
         let activeCount = 0;
-        let agentSelectHTML = '<option value="">-- Select Agent --</option>';
+        let agentSelectHTML = '<option value="">Select Agent</option>';
 
         users.forEach(u => {
             const uid = u.id;
@@ -1381,7 +1381,7 @@ export async function renderUserManagementAdmin() {
                         </div>
                         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                             <button type="button" class="btn-outline" style="padding: 6px 12px; font-size: 0.8rem; height: 34px; border-color: var(--warning-border); color: var(--warning-text); border-radius: 10px; font-weight: 700;" onclick="kickAgent('${escapeJsSingleQuote(uid)}')">Kick</button>
-                            <button type="button" class="btn-outline" style="padding: 6px 12px; font-size: 0.8rem; height: 34px; border-color: var(--danger-border); color: var(--danger-text); background: var(--danger-bg); border-radius: 10px; font-weight: 700;" onclick="nukeAgent('${escapeJsSingleQuote(uid)}', '${escapeJsSingleQuote(displayName)}')">Nuke & Kick</button>
+                            <button type="button" class="btn-outline" style="padding: 6px 12px; font-size: 0.8rem; height: 34px; border-color: var(--danger-border); color: var(--danger-text); background: var(--danger-bg); border-radius: 10px; font-weight: 700;" onclick="nukeAgent('${escapeJsSingleQuote(uid)}', '${escapeJsSingleQuote(displayName)}')">Kick & Delete</button>
                         </div>
                     </div>
                 `;
@@ -1396,31 +1396,31 @@ export async function renderUserManagementAdmin() {
         container.innerHTML = pendingHtml + (activeCount > 0 ? html : `
             <div class="empty-state" style="padding: 24px 12px; opacity: 0.8;">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 44px; height: 44px; margin-bottom: 8px; color: var(--text-secondary);"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-                <p style="font-size: 0.95rem; font-weight: 700; color: var(--text-secondary);">No agents currently locked to a desk</p>
+                <p style="font-size: 0.95rem; font-weight: 700; color: var(--text-secondary);">No Agents on Desks</p>
             </div>
         `);
-    } catch (e) { container.innerHTML = '<p style="color: var(--danger-text); font-size: 0.85rem; font-weight: 600; text-align: center; padding: 20px;">Offline: Cannot fetch active floor locks.</p>'; }
+    } catch (e) { container.innerHTML = '<p style="color: var(--danger-text); font-size: 0.85rem; font-weight: 600; text-align: center; padding: 20px;">Offline · No desk data</p>'; }
 }
 
 export function kickAgent(uid) {
     if (!guardRealRole()) return;
-    if (uid === realActor().uid) { showAppAlert("Not Allowed", "You cannot kick yourself. Use Release Desk instead."); return; }
-    showAppAlert("Kick Agent", "Kick this agent from their desk? Their sales data will remain intact.", true, async () => {
+    if (uid === realActor().uid) { showAppAlert("Not Allowed", "Cannot kick yourself. Use Release Desk."); return; }
+    showAppAlert("Kick Agent", "Kick from desk? Sales data stays.", true, async () => {
         if (!guardRealRole()) return;
         try {
             await setDoc(doc(db, 'users', uid), { assignedDeskId: null, assignedDate: null, lastModifiedByUid: realActor().uid, updatedAt: serverTimestamp() }, { merge: true });
             invalidateDeskCaches();
             await writeAuditLog('agent_kicked', { targetUid: uid });
-            showFlashMessage("Agent Kicked Successfully!");
+            showFlashMessage("Agent kicked.");
             renderUserManagementAdmin();
-        } catch(e) { showAppAlert("Error", "Error kicking agent."); }
+        } catch(e) { showAppAlert("Kick Failed", "Could not kick agent."); }
     });
 }
 
 export function nukeAgent(uid, agentName) {
     if (!guardRealRole()) return;
-    if (uid === realActor().uid) { showAppAlert("Not Allowed", "You cannot nuke your own account's data."); return; }
-    showAppAlert("Burn Notice", `WARNING: You are about to kick ${agentName} AND permanently delete EVERY transaction they made today. Proceed?`, true, async () => {
+    if (uid === realActor().uid) { showAppAlert("Not Allowed", "Cannot delete your own data."); return; }
+    showAppAlert("Kick & Delete Today", `Kick ${agentName} and delete ALL their transactions today? Permanent.`, true, async () => {
         if (!guardRealRole()) return;
         try {
             await setDoc(doc(db, 'users', uid), { assignedDeskId: null, assignedDate: null, lastModifiedByUid: realActor().uid, updatedAt: serverTimestamp() }, { merge: true });
@@ -1429,10 +1429,10 @@ export function nukeAgent(uid, agentName) {
             const deleted = await deleteTxDocsWithTombstones(txSnap.docs, 'nuke_agent_today');
             invalidateDeskCaches();
             await writeAuditLog('agent_nuked', { targetUid: uid, targetName: String(agentName || ''), dateStr: targetDateStr, deletedCount: deleted });
-            showFlashMessage(`Agent Nixed & Data Erased!`);
+            showFlashMessage(`Kicked · Today's data deleted.`);
             renderUserManagementAdmin();
-        } catch(e) { showAppAlert("Error", "Error executing Burn Notice."); }
-    }, "Nuke Data");
+        } catch(e) { showAppAlert("Delete Failed", "Could not complete. Try again."); }
+    }, "Kick & Delete");
 }
 
 export function deleteAgentDateData() {
@@ -1445,12 +1445,12 @@ export function deleteAgentDateData() {
     
     if (!agentSelect || !agentSelect.value) {
         markInputError(agentSelect);
-        showAppAlert("Invalid Input", "Please select an agent.");
+        showAppAlert("Invalid Input", "Select an agent.");
         return;
     }
     if (!dateInput || !dateInput.value) {
         markInputError(dateInput);
-        showAppAlert("Invalid Input", "Please select a date.");
+        showAppAlert("Invalid Input", "Select a date.");
         return;
     }
 
@@ -1460,8 +1460,8 @@ export function deleteAgentDateData() {
     const dateStr = formatToGBDate(rawDate);
 
     showAppAlert(
-        "Confirm Delete Data", 
-        `Are you sure you want to permanently delete all transactions for ${agentName} on ${dateStr}? This cannot be undone!`, 
+        "Delete Data", 
+        `Delete all transactions for ${agentName} on ${dateStr}? Permanent.`, 
         true, 
         async () => {
             if (isSaving) return;
@@ -1474,21 +1474,21 @@ export function deleteAgentDateData() {
                 ));
 
                 if (txSnap.empty) {
-                    showAppAlert("No Data Found", `No transactions found for ${agentName} on ${dateStr}.`);
+                    showAppAlert("No Data", `No transactions for ${agentName} on ${dateStr}.`);
                     return;
                 }
 
                 const deleted = await deleteTxDocsWithTombstones(txSnap.docs, 'delete_agent_date_data');
                 await writeAuditLog('agent_date_data_deleted', { targetUid: uid, targetName: agentName, dateStr, deletedCount: deleted });
                 ReadCache.invalidate(`historical_txs:${dateStr}`);
-                showFlashMessage(`Deleted ${txSnap.size} transaction(s) for ${agentName} on ${dateStr}!`);
+                showFlashMessage(`Deleted ${txSnap.size} transactions · ${agentName} · ${dateStr}`);
                 
                 // Reset fields
                 dateInput.value = '';
                 agentSelect.value = '';
                 refreshCustomDropdowns(agentSelect);
             } catch(e) { 
-                showAppAlert("Error", "Error executing delete request."); 
+                showAppAlert("Delete Failed", "Could not delete. Try again."); 
                 console.error(e);
             } finally {
                 isSaving = false;
@@ -1500,17 +1500,17 @@ export function deleteAgentDateData() {
 
 export function resetMyDeskLock() {
     if (!AppState.currentUser) return;
-    showAppAlert("Release Desk", "Release your desk assignment? You will be sent back to the floor map.", true, async () => {
+    showAppAlert("Release Desk", "Release desk? Back to Floor Map.", true, async () => {
         try {
             await setDoc(doc(db, 'users', AppState.currentUser.uid), { assignedDeskId: null, assignedDate: null, lastModifiedByUid: realActor().uid, updatedAt: serverTimestamp() }, { merge: true });
             window.location.reload();
-        } catch(e) { showAppAlert("Error", "Could not release desk lock."); }
+        } catch(e) { showAppAlert("Release Failed", "Could not release desk."); }
     });
 }
 
 export function forceCloseAllDesks() {
     if (!guardRealRole()) return;
-    showAppAlert("Force Close All", "FORCE CLOSE ALL DESKS? This will instantly log out every agent on the floor.", true, async () => {
+    showAppAlert("Force Close All", "Close all desks? Every agent is signed out.", true, async () => {
         if (!guardRealRole()) return;
         try {
             const snap = await getDocs(collection(db, 'desks'));
@@ -1519,13 +1519,13 @@ export function forceCloseAllDesks() {
             await commitChunked(sSnap.docs.map(sess => batch => batch.update(doc(db, 'sessions', sess.id), { status: 'closed', closedBy: 'Admin Override', closedByUid: realActor().uid })));
             await writeAuditLog('force_close_all_desks', { deskCount: snap.size, sessionCount: sSnap.size });
             window.location.reload();
-        } catch(e) { showAppAlert("Error", "Could not force close desks."); }
+        } catch(e) { showAppAlert("Close Failed", "Could not force-close desks."); }
     }, "Force Close");
 }
 
 export function nukeTodaysLedger() {
     if (!guardRealRole()) return;
-    showAppAlert("Delete Ledger", "PERMANENTLY DELETE TODAY'S LEDGER? This cannot be undone!", true, async () => {
+    showAppAlert("Delete Ledger", "Delete today's ledger permanently? Cannot be undone.", true, async () => {
         if (!guardRealRole()) return;
         try {
             const targetDateStr = getStrictDate();
@@ -1533,13 +1533,13 @@ export function nukeTodaysLedger() {
             const deleted = await deleteTxDocsWithTombstones(snap.docs, 'nuke_todays_ledger');
             await writeAuditLog('todays_ledger_nuked', { dateStr: targetDateStr, deletedCount: deleted });
             window.location.reload();
-        } catch(e) { showAppAlert("Error", "Could not delete the ledger."); }
+        } catch(e) { showAppAlert("Delete Failed", "Could not delete ledger."); }
     }, "Delete Entire Ledger");
 }
 
 export function fixPastManagerDrops() {
     if (!guardRealRole()) return;
-    showAppAlert("Fix Drops", "Fix past 0 Tk Manager Drops in the database?", true, async () => {
+    showAppAlert("Fix Drops", "Fix past ৳0 Manager Drops?", true, async () => {
         if (!guardRealRole()) return;
         try {
             const q = query(collection(db, 'transactions'), where('type', '==', 'adjustment'));
@@ -1554,13 +1554,13 @@ export function fixPastManagerDrops() {
             await commitChunked(ops);
             const count = ops.length;
             await writeAuditLog('fix_past_manager_drops', { fixedCount: count });
-            showAppAlert("Success", `Successfully fixed ${count} past manager drop(s)! Reloading...`, false, () => {
+            showAppAlert("Fixed", `Fixed ${count} manager drops. Reloading…`, false, () => {
                 window.location.reload();
             }, "Got it");
         } catch (e) {
-            showAppAlert("Error", "Error fixing drops: " + e.message);
+            showAppAlert("Fix Failed", e.message);
         }
-    }, "Run Fix");
+    }, "Fix");
 }
 
 // ==========================================
@@ -1587,8 +1587,8 @@ export async function fetchAuditLogs() {
     const emptyAuditHtml = `
         <div class="empty-state" style="padding: 40px 20px;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-            <p>No closed sessions on this date</p>
-            <span>Try picking another date above to review closing reports and cash variance.</span>
+            <p>No Closed Sessions</p>
+            <span>Pick another date.</span>
         </div>
     `;
 
@@ -1614,11 +1614,11 @@ export async function fetchAuditLogs() {
             let vText = 'Balanced';
             if (varianceNum < 0) {
                 badgeClass = 'is-shortage';
-                vText = `Shortage: ${varianceNum} Tk`;
+                vText = `Shortage -৳${Math.abs(varianceNum)}`;
                 varianceCount++;
             } else if (varianceNum > 0) {
                 badgeClass = 'is-overage';
-                vText = `Overage: +${varianceNum} Tk`;
+                vText = `Overage +৳${varianceNum}`;
                 varianceCount++;
             } else {
                 balancedCount++;
@@ -1628,13 +1628,13 @@ export async function fetchAuditLogs() {
                 <div class="admin-form-card" style="padding: 16px; margin-bottom: 0;">
                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom: 12px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
                         <h4 style="margin:0; color:var(--text-primary); font-size: 1.05rem; font-weight: 800; min-width: 0; overflow-wrap: anywhere;">${escapeHtml(String(s.deskId || 'Unknown').replace('_',' ').toUpperCase())}</h4>
-                        <span style="font-size:0.78rem; color:var(--text-secondary); font-weight: 600; min-width: 0; overflow-wrap: anywhere;">Closed by: ${escapeHtml(s.closedBy || 'Unknown')}</span>
+                        <span style="font-size:0.78rem; color:var(--text-secondary); font-weight: 600; min-width: 0; overflow-wrap: anywhere;">Closed by ${escapeHtml(s.closedBy || 'Unknown')}</span>
                     </div>
                     <div class="tabular-nums" style="display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 12px;">
-                        <div style="min-width: 0; overflow-wrap: anywhere;">Morning Open: <strong style="color: var(--text-primary);">${num(s.openingBalances?.cash)} Tk</strong></div>
-                        <div style="min-width: 0; overflow-wrap: anywhere;">Mid-Day Drop: <strong style="color: var(--accent-color);">${num(s.managerDrop)} Tk</strong></div>
-                        <div style="min-width: 0; overflow-wrap: anywhere;">Expected Cash: <strong style="color: var(--success-text);">${num(s.expectedClosing?.cash)} Tk</strong></div>
-                        <div style="min-width: 0; overflow-wrap: anywhere;">Actual Count: <strong style="color: var(--text-primary);">${num(s.actualClosing?.cash)} Tk</strong></div>
+                        <div style="min-width: 0; overflow-wrap: anywhere;">Morning Open <strong style="color: var(--text-primary);">৳${num(s.openingBalances?.cash)}</strong></div>
+                        <div style="min-width: 0; overflow-wrap: anywhere;">Mid-Day Drop <strong style="color: var(--accent-color);">৳${num(s.managerDrop)}</strong></div>
+                        <div style="min-width: 0; overflow-wrap: anywhere;">Expected Cash <strong style="color: var(--success-text);">৳${num(s.expectedClosing?.cash)}</strong></div>
+                        <div style="min-width: 0; overflow-wrap: anywhere;">Actual Count <strong style="color: var(--text-primary);">৳${num(s.actualClosing?.cash)}</strong></div>
                     </div>
                     <div style="padding-top: 10px; border-top: 1px dashed var(--border-color); display: flex; justify-content: center;">
                         <span class="audit-status-badge ${badgeClass}">${vText}</span>
@@ -1667,17 +1667,17 @@ export async function fetchAuditLogs() {
 
         container.innerHTML = summaryHtml + cardsHtml;
     } catch(e) {
-        container.innerHTML = `<p style="color: var(--danger-text); font-weight: 600; text-align: center; padding: 20px;">Error loading logs.</p>`;
+        container.innerHTML = `<p style="color: var(--danger-text); font-weight: 600; text-align: center; padding: 20px;">Could not load logs.</p>`;
     }
 }
 
 export async function healTodaysOpeningStock() {
     if (!guardRealRole()) return;
-    if (!navigator.onLine) { showAppAlert("Offline", "You must be online to heal the database."); return; }
+    if (!navigator.onLine) { showAppAlert("Offline", "Internet required for fixes."); return; }
 
-    showAppAlert("Sync Today's Stock", "This will securely recalculate today's starting stock from your last open day (e.g., Thursday) WITHOUT deleting any live transactions. Proceed?", true, async () => {
+    showAppAlert("Fix Opening Stock", "Recalculate today's opening stock from last open day? Live transactions stay.", true, async () => {
         const todayStr = getStrictDate();
-        showFlashMessage("Recalculating stock... Please wait.");
+        showFlashMessage("Recalculating stock…");
         
         try {
             // 1. Get all of today's active sessions
@@ -1756,12 +1756,12 @@ export async function healTodaysOpeningStock() {
             }
             
             await writeAuditLog('heal_todays_opening_stock', { dateStr: todayStr, sessionCount: todaysSessionsSnap.size });
-            showFlashMessage("Stock Recalculated Successfully!");
+            showFlashMessage("Opening stock fixed.");
             setTimeout(() => window.location.reload(), 1500);
             
         } catch (e) {
             console.error(e);
-            showAppAlert("Error", "Could not recalculate stock. Check console.");
+            showAppAlert("Fix Failed", "Could not recalculate stock. Try again.");
         }
     }, "Heal Stock");
 }
@@ -1769,11 +1769,11 @@ export async function healTodaysOpeningStock() {
 export async function runLedgerDiagnostic() {
     if (!guardRealRole()) return;
     if (!AppState.currentDeskId || AppState.currentDeskId === 'sandbox') {
-        showAppAlert("Error", "Please join a live desk first to run its diagnostic.");
+        showAppAlert("No Active Desk", "Join a desk first.");
         return;
     }
 
-    showFlashMessage("Running diagnostic engine...");
+    showFlashMessage("Running diagnostic…");
     let log = `=== LEDGER DIAGNOSTIC ===\n`;
     log += `Date: ${getStrictDate()}\n`;
     log += `Desk: ${AppState.currentDeskId} (${AppState.currentDeskName})\n`;
@@ -1815,7 +1815,7 @@ export async function runLedgerDiagnostic() {
         document.execCommand("copy");
         document.body.removeChild(textArea);
 
-        showAppAlert("Diagnostic Complete", "A raw data log has been copied to your clipboard. Please paste it to your developer.", false, null, "Got it");
+        showAppAlert("Diagnostic Copied", "Send the copied log to the developer.", false, null, "Got it");
 
     } catch (e) {
         console.error(e);
@@ -1825,11 +1825,11 @@ export async function runLedgerDiagnostic() {
 
 export async function healDeskTransfers() {
     if (!guardRealRole()) return;
-    if (!navigator.onLine) { showAppAlert("Offline", "You must be online to heal the database."); return; }
+    if (!navigator.onLine) { showAppAlert("Offline", "Internet required for fixes."); return; }
 
-    showAppAlert("Heal Transfers", "This will search today's transactions and re-align any desk-to-desk transfers that were sent to outdated or ghost sessions. Proceed?", true, async () => {
+    showAppAlert("Fix Transfers", "Re-link today's transfers sent to stale sessions? Continue?", true, async () => {
         const todayStr = getStrictDate();
-        showFlashMessage("Scanning transfers...");
+        showFlashMessage("Scanning transfers…");
         
         try {
             // 1. Fetch all of today's sessions
@@ -1881,26 +1881,26 @@ export async function healDeskTransfers() {
             if (fixedCount > 0) {
                 await commitChunked(ops);
                 await writeAuditLog('heal_desk_transfers', { dateStr: todayStr, fixedCount });
-                showFlashMessage(`Healed ${fixedCount} transfer(s)!`);
+                showFlashMessage(`Fixed ${fixedCount} transfers.`);
                 setTimeout(() => window.location.reload(), 1500);
             } else {
-                showAppAlert("No Errors Found", "All of today's desk transfers are correctly linked to active sessions.", false, null, "Great");
+                showAppAlert("All Clear", "All transfers linked correctly.", false, null, "Great");
             }
             
         } catch (e) {
             console.error(e);
-            showAppAlert("Error", "Could not complete healing process. Check console.");
+            showAppAlert("Fix Failed", "Could not complete fix. Try again.");
         }
     }, "Heal Transfers");
 }
 
 export async function healDuplicateSessions() {
     if (!guardRealRole()) return;
-    if (!navigator.onLine) { showAppAlert("Offline", "You must be online to heal the database."); return; }
+    if (!navigator.onLine) { showAppAlert("Offline", "Internet required for fixes."); return; }
 
-    showAppAlert("Heal Sessions & Orphaned Transactions", "This will merge duplicate sessions and re-link any of today's transactions that were stamped with a stale or mismatched session ID back to their desk's active drawer. Proceed?", true, async () => {
+    showAppAlert("Fix Sessions", "Merge duplicate sessions and re-link today's transactions to active drawers? Continue?", true, async () => {
         const todayStr = getStrictDate();
-        showFlashMessage("Scanning sessions & transactions...");
+        showFlashMessage("Scanning sessions…");
 
         try {
             // 1. Fetch all of today's sessions & transactions
@@ -2004,18 +2004,18 @@ export async function healDuplicateSessions() {
             });
 
             if (mergedTxCount === 0 && deletedSessionCount === 0) {
-                showAppAlert("All Clear", "All desks have clean sessions and every transaction is properly linked to its drawer.", false, null, "Great");
+                showAppAlert("All Clear", "All sessions clean. Transactions linked.", false, null, "Great");
                 return;
             }
 
             await commitChunked(ops);
             await writeAuditLog('heal_duplicate_sessions', { dateStr: todayStr, mergedTxCount, deletedSessionCount });
-            showFlashMessage(`Healed ${mergedTxCount} orphaned tx(s) & ${deletedSessionCount} duplicate session(s)!`);
+            showFlashMessage(`Fixed ${mergedTxCount} transactions · ${deletedSessionCount} duplicate sessions`);
             setTimeout(() => window.location.reload(), 1500);
 
         } catch (e) {
             console.error(e);
-            showAppAlert("Error", "Could not complete healing process. Check console.");
+            showAppAlert("Fix Failed", "Could not complete fix. Try again.");
         }
     }, "Heal Now");
 }
@@ -2027,8 +2027,8 @@ export async function populateAdminTransferSection() {
     const itemSelect = document.getElementById('admin-transfer-item');
     if (!srcSelect || !destSelect || !itemSelect) return;
 
-    srcSelect.innerHTML = '<option value="">Loading...</option>';
-    destSelect.innerHTML = '<option value="">Loading...</option>';
+    srcSelect.innerHTML = '<option value="">Loading…</option>';
+    destSelect.innerHTML = '<option value="">Loading…</option>';
     itemSelect.innerHTML = '';
 
     // Populate items
@@ -2101,8 +2101,8 @@ export async function populateAdminTransferSection() {
         refreshCustomDropdowns([srcSelect, destSelect, itemSelect]);
     } catch (e) {
         console.error("Error populating admin transfers:", e);
-        srcSelect.innerHTML = '<option value="">Error loading</option>';
-        destSelect.innerHTML = '<option value="">Error loading</option>';
+        srcSelect.innerHTML = '<option value="">Load Failed</option>';
+        destSelect.innerHTML = '<option value="">Load Failed</option>';
         refreshCustomDropdowns([srcSelect, destSelect, itemSelect]);
     }
 }
@@ -2147,7 +2147,7 @@ export async function getDeskSessionStock(deskId, sessionId, itemName) {
 
 export async function executeAdminDrawerTransfer() {
     if (!AppState.currentUser) {
-        showAppAlert("Session Expired", "Please sign in again.");
+        showAppAlert("Session Expired", "Sign in again.");
         return;
     }
     if (!guardRealRole()) return;
@@ -2170,19 +2170,19 @@ export async function executeAdminDrawerTransfer() {
     const itemName = itemSelect.value;
     const qty = parseInt(qtyInput.value, 10);
 
-    if (!srcVal) { markInputError(srcSelect); showAppAlert("Error", "Please select source drawer."); return; }
-    if (!destVal) { markInputError(destSelect); showAppAlert("Error", "Please select destination drawer."); return; }
-    if (srcVal === destVal) { markInputError(destSelect); showAppAlert("Error", "Source and destination drawers cannot be the same."); return; }
-    if (!Number.isFinite(qty) || qty <= 0 || qty > 10000) { markInputError(qtyInput); showAppAlert("Error", "Please enter a valid quantity (1-10000)."); return; }
-    if (!itemName || !getPhysicalItems().includes(itemName)) { markInputError(itemSelect); showAppAlert("Error", "Please select a valid physical item."); return; }
+    if (!srcVal) { markInputError(srcSelect); showAppAlert("Invalid Selection", "Select From Drawer."); return; }
+    if (!destVal) { markInputError(destSelect); showAppAlert("Invalid Selection", "Select To Drawer."); return; }
+    if (srcVal === destVal) { markInputError(destSelect); showAppAlert("Invalid Selection", "From and To drawers must differ."); return; }
+    if (!Number.isFinite(qty) || qty <= 0 || qty > 10000) { markInputError(qtyInput); showAppAlert("Invalid Input", "Enter qty 1–10,000."); return; }
+    if (!itemName || !getPhysicalItems().includes(itemName)) { markInputError(itemSelect); showAppAlert("Invalid Selection", "Select a valid item."); return; }
 
     let [srcDeskId, srcSessionId, srcAgentId] = srcVal.split('|');
     let [destDeskId, destSessionId, destAgentId] = destVal.split('|');
     if (srcDeskId && destDeskId && srcDeskId === destDeskId) {
-        markInputError(destSelect); showAppAlert("Error", "Source and destination drawers cannot be the same."); return;
+        markInputError(destSelect); showAppAlert("Invalid Selection", "From and To drawers must differ."); return;
     }
     if (!srcDeskId || !srcSessionId || !destDeskId || !destSessionId) {
-        showAppAlert("Error", "Selected source or destination drawer is invalid.");
+        showAppAlert("Invalid Desk", "From or To drawer invalid.");
         return;
     }
     let srcDeskName = (srcSelect.options && srcSelect.selectedIndex >= 0) ? srcSelect.options[srcSelect.selectedIndex].text : srcDeskId;
@@ -2190,10 +2190,10 @@ export async function executeAdminDrawerTransfer() {
 
     isSaving = true;
     try {
-        showFlashMessage("Verifying source stock...");
+        showFlashMessage("Checking stock…");
         let available = await getDeskSessionStock(srcDeskId, srcSessionId, itemName);
         if (available < qty) {
-            showAppAlert("Insufficient Stock", `Source drawer (${srcDeskName}) only has ${num(available)}x ${itemName} available. Transfer aborted.`);
+            showAppAlert("Insufficient Stock", `Only ${num(available)}× ${itemName} in ${srcDeskName}. Nothing transferred.`);
             return;
         }
 
@@ -2228,7 +2228,7 @@ export async function executeAdminDrawerTransfer() {
         srcSelect.value = '';
         destSelect.value = '';
         refreshCustomDropdowns([srcSelect, destSelect]);
-        showFlashMessage(`Transferred ${qty}x ${itemName} from ${srcDeskName} to ${destDeskName}!`);
+        showFlashMessage(`Transferred ${qty}× ${itemName} · ${srcDeskName} → ${destDeskName}`);
         
         // Refresh UI if necessary
         if (typeof window.renderDeskDashboard === 'function' && AppState.currentDeskId) {
@@ -2242,8 +2242,8 @@ export async function executeAdminDrawerTransfer() {
     } catch (e) {
         console.error("Admin transfer failed:", e);
         showAppAlert("Transfer Failed", isStockGuardError(e)
-            ? `Insufficient stock: ${e.message} Nothing was transferred.`
-            : "Could not complete transfer in database.");
+            ? `Insufficient stock: ${e.message} Nothing transferred.`
+            : "Could not complete transfer.");
     } finally {
         isSaving = false;
     }

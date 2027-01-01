@@ -103,11 +103,11 @@ export function filterStoreCatalog(overrideCatId = null, { immediate = false } =
         const hintEl = document.getElementById('store-no-results-hint');
         if (hintEl && matchedCount === 0) {
             if (storeInStockOnly && text.length === 0) {
-                hintEl.innerText = 'No in-stock items in this category right now. Reset filters to view all items.';
+                hintEl.innerText = 'No in-stock items here. Reset filters.';
             } else if (storeInStockOnly && text.length > 0) {
-                hintEl.innerText = 'No in-stock items matched your search. Try resetting filters.';
+                hintEl.innerText = 'No in-stock match. Reset filters.';
             } else {
-                hintEl.innerText = 'Double check your spelling or try another keyword.';
+                hintEl.innerText = 'Check spelling, or try another search.';
             }
         }
     }
@@ -117,9 +117,9 @@ export function filterStoreCatalog(overrideCatId = null, { immediate = false } =
         if (showBar) {
             countBar.style.display = 'flex';
             const scopeText = (text.length > 0 || storeInStockOnly)
-                ? `Showing ${matchedCount} of ${totalInScope} item${totalInScope === 1 ? '' : 's'}${storeInStockOnly ? ' (In Stock)' : ''}`
-                : `${matchedCount} catalog item${matchedCount === 1 ? '' : 's'}`;
-            countBar.innerHTML = `<span>${scopeText}</span>${(text.length > 0 || storeInStockOnly) ? '<button type="button" class="ledger-reset-link" onclick="resetStoreFilters()">Reset</button>' : ''}`;
+                ? `${matchedCount}/${totalInScope} items${storeInStockOnly ? ' · In Stock' : ''}`
+                : `${matchedCount} items`;
+            countBar.innerHTML = `<span>${scopeText}</span>${(text.length > 0 || storeInStockOnly) ? '<button type="button" class="ledger-reset-link" onclick="resetStoreFilters()">Reset Filters</button>' : ''}`;
         } else {
             countBar.style.display = 'none';
         }
@@ -137,7 +137,7 @@ export function clearStoreSearch() {
 
 export function renderAppUI() {
     try {
-        const userCurrency = 'Tk'; 
+        const userCurrency = '৳'; 
         
         // Clear existing items
         document.querySelectorAll('.dynamic-item').forEach(el => el.remove());
@@ -249,7 +249,7 @@ export function renderAppUI() {
                 const stockAriaSuffix = isOutOfStock
                     ? ', Out of stock'
                     : (isLowStock ? `, Low stock, ${currentStockCount} left` : '');
-                row.setAttribute('aria-label', `${item.display || item.name}${safePrice > 0 ? `, ${Number.isInteger(safePrice) ? safePrice : safePrice.toFixed(2)} ${userCurrency}` : ', Free'}${stockAriaSuffix}`);
+                row.setAttribute('aria-label', `${item.display || item.name}${safePrice > 0 ? `, ${userCurrency}${Number.isInteger(safePrice) ? safePrice : safePrice.toFixed(2)}` : ', Free'}${stockAriaSuffix}`);
             }
             
             let pressTimer;
@@ -294,7 +294,7 @@ export function renderAppUI() {
 
                 // Now it's confirmed to be a tap — show OOS alert here, not on pointerdown
                 if (isOutOfStock) {
-                    if (typeof window.showAppAlert === 'function') window.showAppAlert("Stock Alert", `${item.display || item.name} is currently out of stock in your drawer.`);
+                    if (typeof window.showAppAlert === 'function') window.showAppAlert("Stock Alert", `${item.display || item.name}: out of stock.`);
                     return;
                 }
                 if (!isLongPress && !isCancelled) {
@@ -312,7 +312,7 @@ export function renderAppUI() {
                 if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     if (isOutOfStock) {
-                        if (typeof window.showAppAlert === 'function') window.showAppAlert("Stock Alert", `${item.display || item.name} is currently out of stock in your drawer.`);
+                        if (typeof window.showAppAlert === 'function') window.showAppAlert("Stock Alert", `${item.display || item.name}: out of stock.`);
                         return;
                     }
                     instantSaveItem(item.name, safePrice);
@@ -322,7 +322,7 @@ export function renderAppUI() {
             
             const priceText = Number.isInteger(safePrice) ? String(safePrice) : safePrice.toFixed(2);
             let priceDisplay = safePrice > 0
-                ? `<span class="store-item-price">${priceText} <span>${userCurrency}</span></span>`
+                ? `<span class="store-item-price">${userCurrency}${priceText}</span>`
                 : `<span class="store-item-free">FREE</span>`;
             
             const showQtyBtn = !isOutOfStock && canSelectMultiQty(item.name);
@@ -390,7 +390,7 @@ export function renderAppUI() {
     } catch (e) {
         console.error("Critical error in renderAppUI:", e);
         if (typeof window.showAppAlert === 'function') {
-            window.showAppAlert("Display Error", "Could not load the catalog. Please refresh the page or contact support.");
+            window.showAppAlert("Catalog Error", "Could not load catalog. Refresh or contact manager.");
         }
     }
 }

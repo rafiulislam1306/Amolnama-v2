@@ -191,7 +191,7 @@ function hasRecentLogin(user) {
  * the last 5 minutes counts as recent. Never re-auths as an impersonated
  * user — auth.currentUser is always the real account.
  */
-export async function reauthenticateCurrentUser({ force = false, title = 'Confirm Your Identity', message = 'Please confirm it is you to continue.' } = {}) {
+export async function reauthenticateCurrentUser({ force = false, title = 'Confirm Identity', message = 'Confirm it is you to continue.' } = {}) {
     const user = auth.currentUser;
     if (!user) return false;
     if (!force && hasRecentLogin(user)) return true;
@@ -254,7 +254,7 @@ export async function checkImpersonationExpiry() {
     if (!AppState.isImpersonating) return false;
     if (!isImpersonationExpired(AppState.impersonationStartedAt)) return false;
     await exitImpersonation();
-    showAppAlert('Acting Session Expired', 'The 30-minute acting-as session has ended. You are back on your own account.');
+    showAppAlert('Acting Session Ended', '30 minutes ended. Back on your account.');
     return true;
 }
 
@@ -287,8 +287,8 @@ export function signInWithGoogle() {
         // Generic message: raw Firebase errors leak project/config detail (P3-2).
         console.error("Google sign in error:", error?.code || error);
         const msg = error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request'
-            ? "Sign-in was cancelled. Please try again."
-            : "Sign-in failed. Please try again, or use phone & PIN.";
+            ? "Sign-in cancelled. Try again."
+            : "Sign-in failed. Try again, or use phone & PIN.";
         showAppAlert("Sign-In Failed", msg);
         const errorEl = document.getElementById('auth-error');
         if (errorEl) errorEl.innerText = msg;
@@ -340,12 +340,12 @@ export async function signInWithPhoneAndPin() {
     const cleanPhone = rawPhone ? getCleanPhoneNumber(rawPhone) : '';
     if (!cleanPhone || !/^01[3-9]\d{8}$/.test(cleanPhone)) {
         markInputError(phoneInput);
-        showAppAlert("Invalid Phone", "Please enter a valid 11-digit mobile number (e.g. 017XXXXXXXX).");
+        showAppAlert("Invalid Phone", "Enter a valid 11-digit mobile (017XXXXXXXX).");
         return;
     }
     if (!/^\d{6,8}$/.test(pin)) {
         markInputError(pinInput);
-        showAppAlert("Invalid PIN", "Please enter your 6 to 8-digit PIN.");
+        showAppAlert("Invalid PIN", "Enter your 6–8 digit PIN.");
         return;
     }
 
@@ -354,7 +354,7 @@ export async function signInWithPhoneAndPin() {
     const lockoutState = readPinLockoutState();
     if (isPinLockedOut(lockoutState)) {
         const waitMin = Math.max(1, Math.ceil((Number(lockoutState.lockedUntil) - Date.now()) / 60000));
-        const msg = `Too many failed attempts. Please wait ${waitMin} minute${waitMin === 1 ? '' : 's'} before trying again, or sign in with Google.`;
+        const msg = `Too many attempts. Wait ${waitMin} minute${waitMin === 1 ? '' : 's'}, or sign in with Google.`;
         if (errorEl) errorEl.innerText = msg;
         showAppAlert("Sign-In Locked", msg);
         return;
@@ -364,30 +364,30 @@ export async function signInWithPhoneAndPin() {
     const signinBtn = document.getElementById('btn-phone-signin');
     if (signinBtn) {
         signinBtn.disabled = true;
-        signinBtn.innerText = "SIGNING IN...";
+        signinBtn.innerText = "SIGNING IN…";
     }
 
     try {
         await signInWithEmailAndPassword(auth, virtualEmail, pin);
         clearPinLockoutState();
-        showFlashMessage("Signed in successfully!");
+        showFlashMessage("Signed in.");
     } catch (err) {
         console.error("Phone PIN sign in error:", err?.code || err);
         // One generic message for every credential failure: distinguishing
         // "no account" from "wrong PIN" lets anyone probe which phone
         // numbers are registered (audit P1-3), and config errors must not
         // leak Firebase Console detail (P3-2).
-        let msg = "Invalid phone number or PIN. If you have not linked a PIN yet, sign in with Google first and link your phone in Profile Hub.";
+        let msg = "Invalid phone or PIN. No PIN linked yet? Sign in with Google, then link phone in Profile Hub.";
         if (err.code === 'auth/too-many-requests') {
-            msg = "Too many failed attempts. Please wait a few minutes before trying again.";
+            msg = "Too many attempts. Wait a few minutes, then try again.";
             writePinLockoutState({ count: PIN_MAX_FAILED_ATTEMPTS, lockedUntil: Date.now() + PIN_LOCKOUT_MS, lastFailAt: Date.now() });
         } else if (err.code === 'auth/operation-not-allowed' || err.code === 'auth/network-request-failed') {
-            msg = "Phone sign-in is unavailable right now. Please sign in with Google.";
+            msg = "Phone sign-in unavailable. Sign in with Google.";
         } else {
             const next = registerPinFailure(readPinLockoutState());
             writePinLockoutState(next);
             if (isPinLockedOut(next)) {
-                msg = "Too many failed attempts. PIN sign-in is locked for 5 minutes on this device. You can still sign in with Google.";
+                msg = "Too many attempts. PIN sign-in locked 5 minutes on this device. Google sign-in still works.";
             }
         }
         if (errorEl) errorEl.innerText = msg;
@@ -432,7 +432,7 @@ export async function copyActiveSessionId() {
     try {
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
             await navigator.clipboard.writeText(sid);
-            showFlashMessage("Session ID copied!");
+            showFlashMessage("Session ID copied.");
             return;
         }
     } catch (_) {
@@ -447,7 +447,7 @@ export async function copyActiveSessionId() {
         ta.select();
         document.execCommand('copy');
         document.body.removeChild(ta);
-        showFlashMessage("Session ID copied!");
+        showFlashMessage("Session ID copied.");
     } catch (_) {
         showAppAlert("Copy Failed", "Could not copy Session ID.");
     }
@@ -455,7 +455,7 @@ export async function copyActiveSessionId() {
 
 export function openLinkPhoneModal() {
     if (AppState.isImpersonating) {
-        showAppAlert("Unavailable While Acting as User", "Phone & PIN settings can only be changed while signed in directly to your own account. Return to your Admin account first.");
+        showAppAlert("Acting as User", "Return to your Admin account to change Phone & PIN.");
         return;
     }
     closeModal('modal-profile-hub');
@@ -492,11 +492,11 @@ export function openLinkPhoneModal() {
 
 export async function linkPhoneAndPin() {
     if (AppState.isImpersonating) {
-        showAppAlert("Unavailable While Acting as User", "Phone & PIN settings cannot be modified while acting as another user. Return to your Admin account first.");
+        showAppAlert("Acting as User", "Return to your Admin account to change Phone & PIN.");
         return;
     }
     if (!auth.currentUser) {
-        showAppAlert("Not Signed In", "Please sign in first with Google to link your phone.");
+        showAppAlert("Not Signed In", "Sign in with Google first to link your phone.");
         return;
     }
 
@@ -515,22 +515,22 @@ export async function linkPhoneAndPin() {
     const cleanPhone = rawPhone ? getCleanPhoneNumber(rawPhone) : '';
     if (!cleanPhone || !/^01[3-9]\d{8}$/.test(cleanPhone)) {
         markInputError(phoneInput);
-        showAppAlert("Invalid Phone", "Please enter a valid 11-digit mobile number (e.g. 017XXXXXXXX).");
+        showAppAlert("Invalid Phone", "Enter a valid 11-digit mobile (017XXXXXXXX).");
         return;
     }
     if (!/^\d{6,8}$/.test(pin)) {
         markInputError(pinInput);
-        showAppAlert("Invalid PIN", "Please enter a security PIN of 6 to 8 digits.");
+        showAppAlert("Invalid PIN", "Enter a 6–8 digit PIN.");
         return;
     }
     if (isWeakPin(pin, cleanPhone)) {
         markInputError(pinInput);
-        showAppAlert("PIN Too Easy to Guess", "Please choose a less predictable PIN. Avoid sequences (123456), repeats (111111, 121212), and the last digits of your phone number.");
+        showAppAlert("PIN Too Easy", "Choose a harder PIN. Avoid sequences (123456), repeats (111111), and phone digits.");
         return;
     }
     if (pin !== confirmPin) {
         markInputError(confirmInput);
-        showAppAlert("PIN Mismatch", "The PIN and confirmation PIN do not match.");
+        showAppAlert("PIN Mismatch", "PINs do not match.");
         return;
     }
 
@@ -538,7 +538,7 @@ export async function linkPhoneAndPin() {
     const saveBtn = document.getElementById('btn-save-phone-pin');
     if (saveBtn) {
         saveBtn.disabled = true;
-        saveBtn.innerText = "SAVING...";
+        saveBtn.innerText = "SAVING…";
     }
 
     try {
@@ -549,11 +549,11 @@ export async function linkPhoneAndPin() {
         const existingPasswordProvider = auth.currentUser.providerData?.find(p => p.providerId === 'password');
         const reauthed = await reauthenticateCurrentUser({
             force: Boolean(existingPasswordProvider),
-            title: 'Confirm Your Identity',
-            message: existingPasswordProvider ? 'Enter your current PIN (or confirm with Google) to change it.' : 'Confirm it is you before linking a PIN.'
+            title: 'Confirm Identity',
+            message: existingPasswordProvider ? 'Enter current PIN, or confirm with Google.' : 'Confirm it is you before linking a PIN.'
         });
         if (!reauthed) {
-            showAppAlert("Not Confirmed", "Your identity could not be confirmed, so the PIN was not changed.");
+            showAppAlert("Not Confirmed", "Identity not confirmed. PIN not changed.");
             return;
         }
 
@@ -586,19 +586,19 @@ export async function linkPhoneAndPin() {
         }
 
         closeModal('modal-link-phone');
-        showAppAlert("Phone & PIN Linked", `Phone ${cleanPhone} is now linked to your account! You can now sign in using this phone number and PIN anytime.`);
+        showAppAlert("Phone & PIN Linked", `Phone ${cleanPhone} linked. Sign in with phone + PIN anytime.`);
         openProfileHub();
     } catch (err) {
         console.error("Link phone and PIN error:", err?.code || err);
-        let msg = "Failed to link phone & PIN. Please try again.";
+        let msg = "Could not link phone & PIN. Try again.";
         if (err.code === 'auth/email-already-in-use' || err.code === 'auth/credential-already-in-use') {
-            msg = "This phone number is already linked to another account.";
+            msg = "Phone already linked to another account.";
         } else if (err.code === 'auth/requires-recent-login') {
-            msg = "Please log out and sign in again before updating your security PIN.";
+            msg = "Sign out and in again to update your PIN.";
         } else if (err.code === 'auth/weak-password') {
-            msg = "That PIN is too weak. Please choose a less predictable PIN.";
+            msg = "PIN too weak. Choose a harder PIN.";
         } else if (err.code === 'auth/operation-not-allowed' || err.code === 'auth/network-request-failed') {
-            msg = "Phone & PIN linking is unavailable right now. Please try again later.";
+            msg = "Phone & PIN linking unavailable. Try later.";
         }
         if (errorEl) errorEl.innerText = msg;
         showAppAlert("Linking Failed", msg);
@@ -677,7 +677,7 @@ export async function impersonateUser(targetUid) {
     if (!canStartImpersonation({ realUserRole: effectiveAdminRole, realUid, targetUid: cleanTarget })
         || !requireRealRole(AppState, ['admin'])) {
         if (effectiveAdminRole !== 'admin') {
-            showAppAlert("Access Denied", "Only Center Admins can log in to another user's account.");
+            showAppAlert("Access Denied", "Only Center Admins can act as another user.");
         }
         return false;
     }
@@ -690,11 +690,11 @@ export async function impersonateUser(targetUid) {
         // unattended admin session must not be enough. A sign-in within
         // the last 5 minutes counts as recent.
         const reauthed = await reauthenticateCurrentUser({
-            title: 'Confirm Your Identity',
-            message: 'Confirm it is you before acting as another user. This session will expire after 30 minutes.'
+            title: 'Confirm Identity',
+            message: 'Confirm it is you. Acting session: 30 minutes.'
         });
         if (!reauthed) {
-            showAppAlert("Not Confirmed", "Your identity could not be confirmed, so acting-as was not started.");
+            showAppAlert("Not Confirmed", "Identity not confirmed. Acting session not started.");
             return false;
         }
 
@@ -755,7 +755,7 @@ export async function exitImpersonation() {
         if (!['manager', 'owner'].includes(AppState.currentUserRole) && typeof window !== 'undefined' && typeof window.switchTab === 'function') {
             window.switchTab('ers', AppState.currentDeskName || AppState.userNickname || AppState.userDisplayName);
         }
-        showFlashMessage("Returned to Admin account");
+        showFlashMessage("Back on Admin account.");
         return true;
     } finally {
         isSwitchingAccount = false;
@@ -814,10 +814,10 @@ async function performLogout(force = false) {
             isLoggingOut = false;
             showAppAlert(
                 "Unsynced Changes",
-                "Some changes have not reached the server yet (you may be offline). Logging out now could lose them. Stay signed in until you are back online, or log out anyway?",
+                "Changes not synced yet (maybe offline). Signing out could lose them. Stay signed in, or sign out anyway?",
                 true,
                 () => { performLogout(true); },
-                "Log Out Anyway"
+                "Sign Out Anyway"
             );
             return;
         }
@@ -861,11 +861,11 @@ export function logout() {
         + partitionOfflineQueue(queuedSessions, uid).own.length;
     if (ownCount > 0) {
         showAppAlert(
-            "Unsynced Sales on This Device",
-            `You have ${ownCount} unsynced offline entr${ownCount === 1 ? 'y' : 'ies'} that will stay on this device and only sync when you sign back in. Log out anyway?`,
+            "Unsynced Sales",
+            `${ownCount} unsynced offline entr${ownCount === 1 ? 'y' : 'ies'} stay on this device and sync when you sign back in. Sign out anyway?`,
             true,
             () => { performLogout(); },
-            "Log Out"
+            "Sign Out"
         );
         return;
     }
@@ -907,7 +907,7 @@ export function openProfileHub() {
         if (passwordProvider && passwordProvider.email && passwordProvider.email.startsWith('phone_')) {
             const phoneNum = passwordProvider.email.replace('phone_', '').replace('@amolnama.internal', '');
             linkPhoneTitle.innerText = "Linked: " + phoneNum;
-            linkPhoneDesc.innerText = "Phone & PIN linked. Tap to update PIN or number";
+            linkPhoneDesc.innerText = "Phone & PIN linked. Tap to update.";
         } else {
             linkPhoneTitle.innerText = "Set Up Phone & PIN";
             linkPhoneDesc.innerText = "Connect phone & PIN to sign in without Google";
@@ -945,7 +945,7 @@ export function openProfileHub() {
     if (recycleBadge) {
         const attentionCount = getRecycleAttentionCount();
         if (attentionCount > 0) {
-            recycleBadge.innerText = `${attentionCount} action`;
+            recycleBadge.innerText = `${attentionCount} Ready`;
             recycleBadge.style.display = 'inline-flex';
         } else {
             recycleBadge.style.display = 'none';
@@ -970,14 +970,14 @@ export function openProfileHub() {
         }
         if (isOfflineSession) {
             const errMsg = AppState.lastError ? ` (${AppState.lastError})` : '';
-            dbStatusEl.innerText = 'Offline Fallback' + errMsg;
+            dbStatusEl.innerText = 'Offline' + errMsg;
             dbStatusEl.style.color = 'var(--warning-text)';
         } else {
             dbStatusEl.innerText = 'Online';
             dbStatusEl.style.color = 'var(--success-text)';
         }
     } else {
-        dbStatusEl.innerText = 'Offline (Device)';
+        dbStatusEl.innerText = 'Offline';
         dbStatusEl.style.color = 'var(--danger-text)';
     }
 
@@ -1072,7 +1072,7 @@ export function applyTheme(mode, { persist = true } = {}) {
 export function toggleDarkMode() {
     const nextMode = isDarkModeActive() ? 'light' : 'dark';
     applyTheme(nextMode, { persist: true });
-    showFlashMessage(nextMode === 'dark' ? 'Dark Mode enabled' : 'Light Mode enabled');
+    showFlashMessage(nextMode === 'dark' ? 'Dark Mode on.' : 'Light Mode on.');
     return nextMode;
 }
 

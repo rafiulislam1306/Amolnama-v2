@@ -34,6 +34,6 @@ export function endpointConfig(state = {}) {
         secret: configured ? secret : '',
         configured,
         error: configured ? ''
-            : 'Sheet endpoint is not configured. Admin: add the Apps Script URL and secret in Settings.'
+            : 'Sheet not set up. Admin: add URL + secret in Settings.'
     };
 }

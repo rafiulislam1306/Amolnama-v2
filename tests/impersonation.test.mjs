@@ -265,7 +265,7 @@ test('openProfileHub shows Return to Admin controls and hides Phone & PIN while 
     // Calling openLinkPhoneModal directly must be blocked while impersonating
     openLinkPhoneModal();
     assert.equal(document.getElementById('modal-link-phone').classList.contains('active'), false);
-    assert.match(document.getElementById('app-alert-title').innerText, /Unavailable While Acting as User/);
+    assert.match(document.getElementById('app-alert-title').innerText, /Acting as User/);
 });
 
 test('renderUsersList renders Log In As only for verified Center Admins and shows Active Now / Return to Admin during impersonation', () => {
@@ -346,8 +346,8 @@ test('showAuditTrail displays Logged by Admin when actedByAdminName is recorded'
 
     showAuditTrail(777123);
     const alertMsg = document.getElementById('app-alert-message').innerText;
-    assert.match(alertMsg, /Created by: Raju at 14:25/);
-    assert.match(alertMsg, /Logged by Admin: Boss Admin/);
+    assert.match(alertMsg, /By Raju · 14:25/);
+    assert.match(alertMsg, /Admin Boss Admin/);
 });
 
 test('index.html contains impersonation banner, Profile Hub switch/return card, and Phone & PIN button ID', () => {

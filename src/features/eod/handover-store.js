@@ -108,14 +108,14 @@ export async function declareHandover(dateStr, { uid, name, expectedCash, expect
     const targetUid = clean(uid) || a.uid;
     const managerEntry = targetUid !== a.uid;
     if (managerEntry && !canApproveHandover(a.role)) {
-        throw new Error('Only Admin, Manager or Owner can enter for another agent.');
+        throw new Error('Admin, Manager or Owner only.');
     }
     const ref = agentRef(dateStr, targetUid);
     return runTransaction(db, async (txn) => {
         const snap = await txn.get(ref);
         const old = snap.exists() ? snap.data() : null;
         if (old && ['approved', 'corrected'].includes(old.status) && !canApproveHandover(a.role)) {
-            throw new Error('Already approved. Ask the manager to correct it.');
+            throw new Error('Already Approved. Manager can correct.');
         }
         const before = old ? { cash: old.declaredCash, mfs: old.declaredMfs, status: old.status } : null;
         const record = {
@@ -139,12 +139,12 @@ export async function approveHandover(dateStr, uid, input = {}) {
     const a = actor();
     requireOnline();
     if (!canApproveHandover(a.role)) {
-        throw new Error('Only Admin, Manager or Owner can approve.');
+        throw new Error('Admin, Manager or Owner only.');
     }
     const ref = agentRef(dateStr, clean(uid));
     return runTransaction(db, async (txn) => {
         const snap = await txn.get(ref);
-        if (!snap.exists()) throw new Error('No declaration for this agent yet.');
+        if (!snap.exists()) throw new Error('No declaration yet.');
         const old = snap.data();
         // Idempotent re-approve with same received amounts.
         if (['approved', 'corrected'].includes(old.status)
@@ -177,7 +177,7 @@ export async function saveFinalCount(dateStr, summary, input) {
     const a = actor();
     requireOnline();
     if (!canApproveHandover(a.role)) {
-        throw new Error('Only Admin, Manager or Owner can enter the final count.');
+        throw new Error('Admin, Manager or Owner only.');
     }
     const check = validateFinalCount(summary, input);
     if (!check.ok) throw new Error(check.errors[0]);

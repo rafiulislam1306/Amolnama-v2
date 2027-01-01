@@ -41,7 +41,7 @@ test('ready only when all approved + final count; sheet rows from final count', 
     records[1] = { ...records[1], status: 'approved', receivedCash: 0, receivedMfs: 500 };
     s = handoverSummary(records, ['a1', 'a2'], null);
     assert.equal(s.ready, false);
-    assert.match(s.detail, /Final cash count/);
+    assert.match(s.detail, /Final count missing/);
     assert.equal(validateFinalCount(s, { finalCashCount: 335 }).ok, false);
     s = handoverSummary(records, ['a1', 'a2'],
         { finalCashCount: 335, finalMfsCount: 500 });

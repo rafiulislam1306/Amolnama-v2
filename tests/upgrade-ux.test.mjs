@@ -499,7 +499,7 @@ test('Upgrade Suite: POS UX, Accessibility & Visual Discipline', async (t) => {
         assert.equal(sim1.style.display, 'flex');
         assert.equal(sim2.style.display, 'none');
         assert.equal(card1.style.display, 'flex');
-        assert.match(countBar.innerHTML, /Showing 2 of 3 items \(In Stock\)/);
+        assert.match(countBar.innerHTML, /2\/3 items · In Stock/);
 
         // Multi-field search by price matches 50 Tk Scratch Card across stock
         storeSearch.value = '50';
@@ -729,7 +729,7 @@ test('Upgrade Suite: POS UX, Accessibility & Visual Discipline', async (t) => {
         // 5. Unauthorized agent cannot edit peer agent's transaction
         assert.equal(isTransactionModifiable(peerTx, 'edit'), false);
         assert.equal(modalAlert.classList.contains('active'), true);
-        assert.match(alertMsg.innerText, /only edit transactions that you created/i);
+        assert.match(alertMsg.innerText, /Only your own transactions can be edited/i);
         modalAlert.classList.remove('active');
 
         // Manager IS allowed to edit peer agent's transaction

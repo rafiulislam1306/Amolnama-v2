@@ -79,7 +79,7 @@ function showUpdateBanner() {
     banner.setAttribute('aria-live', 'polite');
 
     const text = document.createElement('span');
-    text.textContent = 'New version ready. Tap Refresh.';
+    text.textContent = 'Update Ready · Tap Refresh';
     const reloadBtn = document.createElement('button');
     reloadBtn.type = 'button';
     reloadBtn.className = 'pwa-update-reload';
@@ -88,10 +88,10 @@ function showUpdateBanner() {
         if (hasDirtyInput()) {
             showAppAlert(
                 'Unsaved Work',
-                'You have an amount or form in progress. Reloading now will discard it. Reload anyway?',
+                'Reload will discard unsaved work. Reload anyway?',
                 true,
                 applyUpdate,
-                'Reload Anyway'
+                'Reload'
             );
         } else {
             applyUpdate();
@@ -208,7 +208,7 @@ export async function installPWA() {
         } else if (isStandalone()) {
             showFlashMessage('Amolnama is already installed.');
         } else {
-            showFlashMessage('Install is not available in this browser yet.');
+            showFlashMessage('Install not available in this browser.');
         }
         return;
     }

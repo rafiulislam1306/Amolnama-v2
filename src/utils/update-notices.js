@@ -5,6 +5,14 @@
 // No Firestore reads/writes (Spark free tier).
 export const UPDATE_NOTICES = [
     {
+        id: '2027-01-01-amounts-labels',
+        date: '2027-01-01',
+        lines: [
+            'Amounts now show ৳.',
+            'Labels are shorter. Entry steps are unchanged.'
+        ]
+    },
+    {
         id: '2026-12-31-gp-shield-51',
         date: '2026-12-31',
         lines: [
@@ -34,7 +42,7 @@ export const UPDATE_NOTICES = [
         date: '2026-12-31',
         lines: [
             'Cash actions, stock transfer and Stock In need internet.',
-            'Offline they will not save. Connect and try again.'
+            'Offline, they will not save. Connect and try again.'
         ]
     },
     {

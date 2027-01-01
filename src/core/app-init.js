@@ -22,7 +22,7 @@ import {
 import { ReadCache, CACHE_TTL } from '../utils/read-cache.js';
 
 export function updateCurrencyUI() { 
-    const userCurrency = 'Tk';
+    const userCurrency = '৳';
     document.querySelectorAll('.ers-currency').forEach(el => { 
         if(!el.innerText.includes('Qty')) el.innerText = userCurrency; 
     }); 
@@ -45,14 +45,14 @@ export function showPendingApprovalScreen(userData = {}) {
     overlay.style.cssText = 'z-index:10001;display:flex;align-items:center;justify-content:center;background:var(--bg-color,#0e1621);';
     overlay.innerHTML = `
         <div style="text-align:center;padding:32px 24px;max-width:360px;width:calc(100% - 40px);color:var(--text-primary,#fff);">
-            <h2 style="margin:0 0 10px;font-size:1.35rem;font-weight:800;">${disabled ? 'Account Disabled' : 'Waiting for Approval'}</h2>
+            <h2 style="margin:0 0 10px;font-size:1.35rem;font-weight:800;">${disabled ? 'Account Disabled' : 'Pending Approval'}</h2>
             <p style="margin:0 0 24px;font-size:0.95rem;line-height:1.55;color:var(--text-secondary,#aaa);">
                 ${disabled
-                    ? 'This account has been disabled by the shop admin. Please contact the Center Admin if this is a mistake.'
-                    : 'Your account has been created. A Center Admin needs to approve it before you can use the shop system. Please ask the admin to approve you, then check again.'}
+                    ? 'Account disabled. Contact Center Admin.'
+                    : 'Waiting for a Center Admin to approve this account. Then tap Check Again.'}
             </p>
             <button type="button" data-pending-recheck style="width:100%;padding:14px;border-radius:14px;border:none;background:var(--accent-color,#007bff);color:#fff;font-weight:800;font-size:1rem;cursor:pointer;margin-bottom:12px;">Check Again</button>
-            <button type="button" data-pending-logout style="width:100%;padding:14px;border-radius:14px;border:1px solid var(--border-color,#444);background:transparent;color:var(--text-primary,#fff);font-weight:700;cursor:pointer;">Log Out</button>
+            <button type="button" data-pending-logout style="width:100%;padding:14px;border-radius:14px;border:1px solid var(--border-color,#444);background:transparent;color:var(--text-primary,#fff);font-weight:700;cursor:pointer;">Sign Out</button>
         </div>`;
     overlay.querySelector('[data-pending-recheck]').addEventListener('click', () => window.location.reload());
     overlay.querySelector('[data-pending-logout]').addEventListener('click', () => {
@@ -200,7 +200,7 @@ export async function initUserData(onComplete) {
                 AppState.userNickname = AppState.realUserNickname;
                 AppState.currentUserRole = AppState.realUserRole;
                 AppState.canPerformCashActions = Boolean(realUserData.canPerformCashActions);
-                showAppAlert("Account Not Approved", "That account is pending approval or disabled, so you cannot act as it. Approve it in user management first.");
+                showAppAlert("Pending Approval", "Account is Pending Approval or disabled. Approve it in User Management first.");
             } else if (targetUserData) {
                 const profile = buildImpersonatedUserProfile(requestedTargetUid, targetUserData);
                 AppState.isImpersonating = true;
@@ -222,7 +222,7 @@ export async function initUserData(onComplete) {
                 AppState.userNickname = AppState.realUserNickname;
                 AppState.currentUserRole = AppState.realUserRole;
                 AppState.canPerformCashActions = Boolean(realUserData.canPerformCashActions);
-                showAppAlert("Account Unavailable", "The selected user account could not be found. Returned to your Admin account.");
+                showAppAlert("Account Unavailable", "Account not found. Back on your Admin account.");
             }
         } else {
             AppState.isImpersonating = false;
@@ -366,7 +366,7 @@ export async function initUserData(onComplete) {
             document.getElementById('header-title').innerText = viewName;
             
             setTimeout(() => {
-                if (window.switchTab) window.switchTab('floor', 'Live Floor Map');
+                if (window.switchTab) window.switchTab('floor', 'Floor Map');
                 fetchTransactionsForDate(); 
             }, 150);
             
@@ -447,7 +447,7 @@ export async function initUserData(onComplete) {
         }
     } catch(e) {
         console.error("App Initialization Error:", e);
-        showAppAlert("Connection Problem", "Your account data could not load. Check your internet and tap Retry. If it keeps happening, tell the manager — do not keep retrying sales.");
+        showAppAlert("Connection Problem", "Account could not load. Check internet, tap Retry. If it repeats, tell the manager — do not keep retrying sales.");
         // Fallback: Safely attempt to load map, but swallow errors if offline
         try {
             await loadFloorMap();

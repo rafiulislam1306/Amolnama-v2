@@ -24,9 +24,11 @@ import {
     shouldReuseActiveTxListener
 } from '../utils/read-cache.js';
 
-const userCurrency = 'Tk';
+const userCurrency = '৳';
 // Coerce type-confused stored values (audit P0-3) and cap at paisa precision.
 const fmt = (val) => num(val).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+// Display standard: ৳ prefix, sign before symbol (+৳500 / -৳500).
+const moneyText = (val) => { const s = String(val ?? '0').trim().replace('৳', ''); return /^[+-]/.test(s) ? `${s[0]}৳${s.slice(1).trim()}` : `৳${s}`; };
 const getTsMillis = (ts, fallback = 0) => {
     if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
     if (ts && typeof ts.seconds === 'number') return ts.seconds * 1000;
@@ -577,12 +579,12 @@ export async function renderPersonalReport() {
         let badges = '';
         
         if (tx.isPending) badges += '<span style="font-size: 0.7rem; background: rgba(245, 158, 11, 0.15); color: var(--warning-text, #b45309); padding: 2px 8px; border-radius: 10px; margin-left: 8px; font-weight: 700;">Pending</span>';
-        if (isDesklessTransaction(tx)) badges += '<span style="font-size: 0.68rem; background: var(--info-bg); color: var(--info-text); padding: 2px 7px; border-radius: 8px; margin-left: 6px; font-weight: 700;" title="Center-level cash action recorded without an agent drawer">No Drawer</span>';
+        if (isDesklessTransaction(tx)) badges += '<span style="font-size: 0.68rem; background: var(--info-bg); color: var(--info-text); padding: 2px 7px; border-radius: 8px; margin-left: 6px; font-weight: 700;" title="Center cash action, no drawer">No Drawer</span>';
         if (tx.isEdited) badges += `<span role="button" tabindex="0" style="font-size: 0.7rem; background: rgba(139, 92, 246, 0.15); color: var(--purple-text, #6d28d9); padding: 2px 8px; border-radius: 10px; margin-left: 8px; font-weight: 700; cursor: pointer;" onclick="event.stopPropagation(); showAuditTrail('${escapeJsSingleQuote(String(tx.id))}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();showAuditTrail('${escapeJsSingleQuote(String(tx.id))}');}">Edited</span>`;
         
         let detailsHTML = '';
         if (tx.deviceModel || tx.handsetModel) {
-            detailsHTML += `<div style="font-size: 0.8rem; color: var(--accent-color); font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><span>Model: ${escapeHtml(tx.deviceModel || tx.handsetModel)}</span></div>`;
+            detailsHTML += `<div style="font-size: 0.8rem; color: var(--accent-color); font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><span>${escapeHtml(tx.deviceModel || tx.handsetModel)}</span></div>`;
         }
         if (tx.notes) {
             detailsHTML += `<div style="font-size: 0.78rem; color: var(--text-secondary); font-weight: 600; margin-top: 2px; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;" title="${escapeHtml(tx.notes)}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>${escapeHtml(tx.notes)}</span></div>`;
@@ -647,8 +649,7 @@ export async function renderPersonalReport() {
                     </div>
                     <div style="display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 4px; flex-shrink: 0;">
                         <div class="tabular-nums" style="font-size: 1.25rem; font-weight: 900; color: ${amtColor}; text-align: right; font-family: monospace; display: flex; align-items: baseline; gap: 2px;">
-                            <span>${amtPrefix}${fmt(Math.abs(num(tx.amount)))}</span>
-                            <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary); font-family: inherit;">Tk</span>
+                            <span>${amtPrefix}৳${fmt(Math.abs(num(tx.amount)))}</span>
                         </div>
                         <div class="tx-chevron" style="color: var(--text-secondary); opacity: 0.6; display: flex; align-items: center; justify-content: center;">
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="transition: transform 0.2s ease;"><path d="m6 9 6 6 6-6"/></svg>
@@ -669,10 +670,10 @@ export async function renderPersonalReport() {
         { key: 'receive_float', title: 'Receive Cash from Manager' }
     ];
 
-    function formatSignedTk(val) {
-        if (val === 0) return '0 Tk';
+    function formatSignedMoney(val) {
+        if (val === 0) return '৳0';
         const sign = val > 0 ? '+' : '-';
-        return `${sign}${fmt(Math.abs(val))} Tk`;
+        return `${sign}৳${fmt(Math.abs(val))}`;
     }
 
     const categoriesHTML = catConfigs.map(cfg => {
@@ -686,7 +687,7 @@ export async function renderPersonalReport() {
         if (txList.length === 0) {
             drillHTML = `
                 <div style="font-size: 0.75rem; color: var(--text-secondary); font-style: italic; padding: 8px 12px; text-align: center; background: var(--surface-color); border: 1px dashed var(--border-color); border-radius: 8px;">
-                    No transactions in this category today
+                    No transactions today
                 </div>
             `;
         } else {
@@ -694,31 +695,31 @@ export async function renderPersonalReport() {
                 let safeCash = tx.cashAmt != null ? num(tx.cashAmt) : (tx.payment === 'Cash' ? num(tx.amount) : 0);
                 let safeMfs = tx.mfsAmt != null ? num(tx.mfsAmt) : (tx.payment === 'MFS' ? num(tx.amount) : 0);
                 let signedAmount = cfg.key === 'mfs_handover' ? safeMfs : cfg.key === 'device_sale' ? safeCash + safeMfs : safeCash;
-                let signedCashText = signedAmount >= 0 ? `+${fmt(signedAmount)} Tk` : `-${fmt(Math.abs(signedAmount))} Tk`;
+                let signedCashText = signedAmount >= 0 ? `+৳${fmt(signedAmount)}` : `-৳${fmt(Math.abs(signedAmount))}`;
                 let signedCashColor = signedAmount >= 0 ? 'var(--success-text)' : 'var(--danger-text)';
 
                 if (cfg.key === 'device_sale') {
-                    let splitText = tx.payment === 'Split' ? `<span style="opacity: 0.85; margin-left: 4px;">(Cash: ${fmt(safeCash)}, MFS: ${fmt(safeMfs)})</span>` : '';
+                    let splitText = tx.payment === 'Split' ? `<span style="opacity: 0.85; margin-left: 4px;">(Cash ৳${fmt(safeCash)} · MFS ৳${fmt(safeMfs)})</span>` : '';
                     return `
                         <div style="background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.02);">
                             <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; min-width: 0;">
                                 <div style="font-weight: 800; font-size: 0.85rem; color: var(--accent-color); overflow-wrap: anywhere; display: flex; align-items: center; gap: 4px; min-width: 0;">
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
-                                    <span>Model: ${escapeHtml(tx.deviceModel || tx.handsetModel || 'Device')}</span>
+                                    <span>${escapeHtml(tx.deviceModel || tx.handsetModel || 'Device')}</span>
                                 </div>
                                 <div class="tabular-nums" style="font-weight: 800; font-size: 0.85rem; color: ${signedCashColor}; white-space: nowrap; flex-shrink: 0;">
                                     ${signedCashText}
                                 </div>
                             </div>
                             <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; color: var(--text-secondary); flex-wrap: wrap; gap: 4px;">
-                                <div>Method: <strong>${escapeHtml(tx.payment || 'Cash')}</strong> ${splitText}</div>
+                                <div><strong>${escapeHtml(tx.payment || 'Cash')}</strong> ${splitText}</div>
                                 <div style="font-weight: 600;">${escapeHtml(tx.time || '')}</div>
                             </div>
                             <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 0.7rem; color: var(--text-secondary); opacity: 0.85; border-top: 1px dashed var(--border-color); padding-top: 4px; margin-top: 2px;">
                                 <div style="min-width: 0; overflow-wrap: anywhere;">By ${escapeHtml(tx.agentName || 'Staff')} ${tx.deskId ? `• ${escapeHtml(tx.deskId)}` : '• Floor'}</div>
                                 <div>${tx.receiptNo ? `#${escapeHtml(tx.receiptNo)}` : ''}</div>
                             </div>
-                            ${tx.notes ? `<div style="font-size: 0.72rem; color: var(--text-secondary); font-style: italic; overflow-wrap: anywhere;">Note: ${escapeHtml(tx.notes)}</div>` : ''}
+                            ${tx.notes ? `<div style="font-size: 0.72rem; color: var(--text-secondary); font-style: italic; overflow-wrap: anywhere;">${escapeHtml(tx.notes)}</div>` : ''}
                         </div>
                     `;
                 } else {
@@ -740,7 +741,7 @@ export async function renderPersonalReport() {
                                 <div>${tx.payment ? `Type: ${escapeHtml(tx.payment)}` : ''}</div>
                                 <div>${tx.receiptNo ? `#${escapeHtml(tx.receiptNo)}` : ''}</div>
                             </div>
-                            ${tx.notes ? `<div style="font-size: 0.72rem; color: var(--text-secondary); font-style: italic; overflow-wrap: anywhere; border-top: 1px dashed var(--border-color); padding-top: 4px; margin-top: 2px;">Note: ${escapeHtml(tx.notes)}</div>` : ''}
+                            ${tx.notes ? `<div style="font-size: 0.72rem; color: var(--text-secondary); font-style: italic; overflow-wrap: anywhere; border-top: 1px dashed var(--border-color); padding-top: 4px; margin-top: 2px;">${escapeHtml(tx.notes)}</div>` : ''}
                         </div>
                     `;
                 }
@@ -755,7 +756,7 @@ export async function renderPersonalReport() {
                         <span style="font-size: 0.7rem; font-weight: 700; background: rgba(99, 102, 241, 0.08); color: #6366f1; padding: 2px 7px; border-radius: 9999px; border: 1px solid rgba(99, 102, 241, 0.2);">${txList.length}</span>
                     </div>
                     <div style="display: flex; align-items: center; gap: 6px;">
-                        <span class="tabular-nums" style="font-size: 0.95rem; font-weight: 800; color: ${catAmtColor};">${formatSignedTk(catTotal)}</span>
+                        <span class="tabular-nums" style="font-size: 0.95rem; font-weight: 800; color: ${catAmtColor};">${formatSignedMoney(catTotal)}</span>
                         <svg id="center-cat-${cfg.key}-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-secondary); transition: transform 0.2s ease; transform: ${isCatExpanded ? 'rotate(180deg)' : 'rotate(0deg)'};"><polyline points="6 9 12 15 18 9"/></svg>
                     </div>
                 </div>
@@ -776,7 +777,7 @@ export async function renderPersonalReport() {
                         <div style="width: 42px; height: 42px; border-radius: 12px; background: rgba(99, 102, 241, 0.08); color: #6366f1; display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-shadow: 0 4px 12px rgba(99, 102, 241, 0.08);">
                             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
                         </div>
-                        <div><h3 style="margin: 0; font-size: 1.25rem; font-weight: 900; color: var(--text-primary); letter-spacing: -0.2px;">Center / Floor Report</h3><div style="font-size: 0.72rem; font-weight: 600; color: var(--text-secondary);">All agents &amp; desks combined</div></div>
+                        <div><h3 style="margin: 0; font-size: 1.25rem; font-weight: 900; color: var(--text-primary); letter-spacing: -0.2px;">Center Report</h3><div style="font-size: 0.72rem; font-weight: 600; color: var(--text-secondary);">All agents · All desks</div></div>
                     </div>
                     <button type="button" onclick="downloadReportAsPDF('tab-report', 'Center_Report')" style="background: rgba(var(--accent-rgb, 51, 144, 236), 0.08); border: 1px solid rgba(var(--accent-rgb, 51, 144, 236), 0.25); border-radius: 12px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; color: var(--accent-color); cursor: pointer; transition: all 0.2s ease;" title="Download PDF" aria-label="Download PDF">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
@@ -788,23 +789,23 @@ export async function renderPersonalReport() {
                     <!-- Opening Cash -->
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <span style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.3px;">Opening Cash</span>
-                        <span id="center-tot-opening" class="tabular-nums" style="font-size: 1.4rem; font-weight: 800; color: var(--text-primary);">${fmt(floorOpeningCash)} <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">Tk</span></span>
+                        <span id="center-tot-opening" class="tabular-nums" style="font-size: 1.4rem; font-weight: 800; color: var(--text-primary);">৳${fmt(floorOpeningCash)}</span>
                     </div>
                     
                     <!-- Cash Sales -->
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <span style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.3px;">Cash Sales</span>
-                        <span class="tabular-nums" style="font-size: 1.4rem; font-weight: 800; color: var(--success-text, #15803d);">${myCash >= 0 ? '+' : ''}${fmt(myCash)} <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">Tk</span></span>
+                        <span class="tabular-nums" style="font-size: 1.4rem; font-weight: 800; color: var(--success-text, #15803d);">${myCash >= 0 ? '+' : '-'}৳${fmt(Math.abs(myCash))}</span>
                     </div>
                     
-                    <!-- +/- Cash Actions (Interactive Accordion) -->
+                    <!-- Cash Actions (Interactive Accordion) -->
                     <div role="button" tabindex="0" aria-expanded="${centerCashActionsExpanded ? 'true' : 'false'}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none; padding: 4px 0;" onclick="toggleCenterCashActions()">
                         <div style="display: flex; align-items: center; gap: 8px;">
-                            <span style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.3px;">+/- Cash Actions</span>
+                            <span style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.3px;">Cash Actions</span>
                             <svg id="center-cash-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-secondary); transition: transform 0.2s ease; transform: ${centerCashActionsExpanded ? 'rotate(180deg)' : 'rotate(0deg)'};"><polyline points="6 9 12 15 18 9"/></svg>
                         </div>
                         <span id="center-tot-drops" class="tabular-nums" style="font-size: 1.4rem; font-weight: 800; color: ${floorManagerDrops >= 0 ? 'var(--success-text, #15803d)' : 'var(--danger-text, #b91c1c)'};">
-                            ${floorManagerDrops >= 0 ? '+' : ''}${fmt(floorManagerDrops)} <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">Tk</span>
+                            ${floorManagerDrops >= 0 ? '+' : '-'}৳${fmt(Math.abs(floorManagerDrops))}
                         </span>
                     </div>
 
@@ -818,7 +819,7 @@ export async function renderPersonalReport() {
                     <!-- Expected Cash Highlight Box -->
                     <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: var(--warning-bg, rgba(245, 158, 11, 0.05)); border: 1.5px solid var(--warning-border); border-radius: 12px;">
                         <span style="font-weight: 900; color: var(--warning-text, #b45309); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.8px; white-space: nowrap; flex-shrink: 0;">Expected Cash</span>
-                        <span id="center-tot-expected" class="tabular-nums" style="font-weight: 900; color: var(--warning-text, #b45309); font-size: 1.4rem; white-space: nowrap; display: inline-flex; align-items: baseline; gap: 4px;">${fmt(expectedCenterCash)} <span style="font-size: 0.9rem; font-weight: 800;">Tk</span></span>
+                        <span id="center-tot-expected" class="tabular-nums" style="font-weight: 900; color: var(--warning-text, #b45309); font-size: 1.4rem; white-space: nowrap; display: inline-flex; align-items: baseline; gap: 4px;">৳${fmt(expectedCenterCash)}</span>
                     </div>
                 </div>
             </div>
@@ -827,13 +828,13 @@ export async function renderPersonalReport() {
 
     // This screen aggregates every agent/desk — label the index heading honestly.
     document.querySelectorAll('#tab-report h3').forEach(h => {
-        if (h.textContent.trim() === 'Sales Dashboard') h.textContent = 'Center Sales Dashboard (All Agents)';
+        if (h.textContent.trim() === 'Sales Dashboard') h.textContent = 'Center Dashboard · All Agents';
     });
     const setLiveTotal = (id, value, color) => {
         const el = document.getElementById(id);
         if (!el) return;
         el.setAttribute('aria-live', 'polite');
-        el.innerText = fmt(value) + ' ' + userCurrency;
+        el.innerText = userCurrency + fmt(value);
         if (color) el.style.color = color;
     };
     setLiveTotal('report-total-all', roundMoney(myCash + myMfs));
@@ -862,7 +863,7 @@ export async function renderPersonalReport() {
         `;
     }
 
-    document.getElementById('inventory-list').innerHTML = invHTML || '<div class="report-row" style="color: var(--text-secondary); font-style: italic; padding: 12px 4px;">No items sold yet</div>';
+    document.getElementById('inventory-list').innerHTML = invHTML || '<div class="report-row" style="color: var(--text-secondary); font-style: italic; padding: 12px 4px;">No Items Sold</div>';
 
     let floorStockSection = document.getElementById('floor-stock-section');
     if (floorStockSection) floorStockSection.style.display = 'block';
@@ -873,7 +874,7 @@ export async function renderPersonalReport() {
                 <div style="text-align: center;">Start</div>
                 <div style="text-align: center;">In/Out</div>
                 <div style="text-align: center;">Sold</div>
-                <div style="text-align: center; color: var(--info-text);">Exp.</div>
+                <div style="text-align: center; color: var(--info-text);">Expected</div>
             </div>
         `;
         
@@ -904,15 +905,15 @@ export async function renderPersonalReport() {
             `;
         }
         
-        if (!hasLiveStock) liveStockHTML += '<div style="color: var(--text-secondary); font-style: italic; padding: 12px 4px;">No physical stock recorded today</div>';
+        if (!hasLiveStock) liveStockHTML += '<div style="color: var(--text-secondary); font-style: italic; padding: 12px 4px;">No stock recorded today</div>';
         
         if (document.getElementById('floor-stock-list')) {
             document.getElementById('floor-stock-list').innerHTML = liveStockHTML;
         }
     
     const personalCountLabel = !personalIsFiltered
-        ? `Showing ${personalShownCount} transaction${personalShownCount === 1 ? '' : 's'} &middot; ${fmt(personalFilteredVolume)} Tk`
-        : `Showing ${personalShownCount} of ${personalTotalCount} &middot; ${fmt(personalFilteredVolume)} Tk`;
+        ? `${personalShownCount} transaction${personalShownCount === 1 ? '' : 's'} &middot; ৳${fmt(personalFilteredVolume)}`
+        : `${personalShownCount} of ${personalTotalCount} &middot; ৳${fmt(personalFilteredVolume)}`;
     const personalCountBar = historyHTML
         ? `<div class="ledger-count-bar" role="status" aria-live="polite"><span>${personalCountLabel}</span>${personalIsFiltered ? '<button type="button" class="ledger-reset-link" onclick="resetPersonalFilter()">Reset Filters</button>' : ''}</div>`
         : '';
@@ -924,8 +925,8 @@ export async function renderPersonalReport() {
                     <polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/>
                     <line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/>
                 </svg>
-                <p>${personalIsFiltered ? 'No matching transactions' : 'No transactions found'}</p>
-                ${personalIsFiltered ? '<button type="button" class="btn-outline" style="margin-top:12px;width:auto;height:auto;padding:8px 16px;font-size:0.82rem;color:var(--accent-color);border-color:var(--accent-color);" onclick="resetPersonalFilter()">Reset All Filters</button>' : ''}
+                <p>${personalIsFiltered ? 'No Matching Transactions' : 'No Transactions'}</p>
+                ${personalIsFiltered ? '<button type="button" class="btn-outline" style="margin-top:12px;width:auto;height:auto;padding:8px 16px;font-size:0.82rem;color:var(--accent-color);border-color:var(--accent-color);" onclick="resetPersonalFilter()">Reset Filters</button>' : ''}
             </div>`;
 
     const historyLogEl = document.getElementById('history-log');
@@ -969,14 +970,14 @@ export function buildLifecycleText(txList, openingInv) {
         else { stats[trackAs].sold += q; stats[trackAs].rem -= q; stats[trackAs].rev += num(tx.amount); }
     });
 
-    if (!hasItems) return "   No physical items tracked.\n";
+    if (!hasItems) return "   No stock tracked.\n";
 
     let text = "";
     for (const [item, data] of Object.entries(stats)) {
         if (data.open === 0 && data.in === 0 && data.sold === 0 && data.out === 0) continue;
         text += `- *${item}*\n`;
-        text += `   Start: ${data.open} | In: +${data.in} | Out: -${data.out}\n`;
-        text += `   Sold: ${data.sold} | Exp. Left: ${data.rem}\n\n`;
+        text += `   Start ${data.open} · In +${data.in} · Out -${data.out}\n`;
+        text += `   Sold ${data.sold} · Expected ${data.rem}\n\n`;
     }
     return text;
 }
@@ -990,16 +991,16 @@ export async function fallbackCopy(text) {
             textArea.value = text; document.body.appendChild(textArea); textArea.select();
             document.execCommand("copy"); document.body.removeChild(textArea);
         }
-        showFlashMessage("Report Copied to Clipboard!");
+        showFlashMessage("Report copied.");
     } catch (err) { 
         console.error("Clipboard error:", err);
-        showAppAlert("Error", "Could not copy report."); 
+        showAppAlert("Copy Failed", "Could not copy report."); 
     }
 }
 
 // === NEW: INVOICE PDF GENERATOR (CONTINUOUS FIXED-WIDTH LAYOUT) ===
 export function downloadReportAsPDF(mode, prefix) {
-    showAppAlert("Download PDF", "Generate and download the official PDF ledger?", true, () => {
+    showAppAlert("Download PDF", "Download PDF ledger?", true, () => {
         executeDownloadReportAsPDF(mode, prefix);
     }, "Download");
 }
@@ -1013,7 +1014,7 @@ async function executeDownloadReportAsPDF(mode, prefix) {
         if (typeof html2pdf !== 'function') throw new Error('html2pdf export missing');
     } catch (e) {
         console.error('PDF library failed to load', e);
-        showAppAlert("Error", "PDF library could not be loaded. Check your connection and try again.");
+        showAppAlert("PDF Failed", "PDF tool could not load. Check connection.");
         return;
     }
 
@@ -1040,7 +1041,7 @@ async function executeDownloadReportAsPDF(mode, prefix) {
         <div style="background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 24px; padding: 40px; display: flex; flex-direction: column; align-items: center; box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37); max-width: 90%; width: 340px; text-align: center;">
             <div class="pdf-spinner" style="width: 50px; height: 50px; border: 4px solid rgba(255, 255, 255, 0.1); border-left-color: #0ea5e9; border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 20px;"></div>
             <h3 style="margin: 0 0 8px 0; font-size: 1.25rem; font-weight: 700; color: #ffffff;">Generating Ledger</h3>
-            <p style="margin: 0; font-size: 0.9rem; color: rgba(255, 255, 255, 0.7); line-height: 1.4;">Preparing continuous PDF ledger... Please wait.</p>
+            <p style="margin: 0; font-size: 0.9rem; color: rgba(255, 255, 255, 0.7); line-height: 1.4;">Preparing PDF…</p>
         </div>
     `;
     document.body.appendChild(loader);
@@ -1061,28 +1062,28 @@ async function executeDownloadReportAsPDF(mode, prefix) {
         let mfsTotal = "0", ersTotal = "0";
 
         if (mode === 'tab-desk') {
-            let rawDeskName = document.getElementById('desk-dashboard-title')?.innerText || 'My Active Desk';
+            let rawDeskName = document.getElementById('desk-dashboard-title')?.innerText || 'My Desk';
             deskName = rawDeskName.replace(/\(My Drawer\)/i, '').trim();
             agents = document.getElementById('desk-logged-agents')?.innerText || 'None';        
-            opening = document.getElementById('desk-tot-opening')?.innerText?.replace(' Tk', '') || "0";
-            cashSales = document.getElementById('desk-tot-cash-sales')?.innerText?.replace('+ ', '')?.replace(' Tk', '') || "0";
-            mgrDrops = document.getElementById('desk-tot-manager')?.innerText?.replace(' Tk', '') || "0";
-            expected = document.getElementById('desk-tot-expected-cash')?.innerText?.replace(' Tk', '') || "0";
+            opening = document.getElementById('desk-tot-opening')?.innerText?.replace('৳', '') || "0";
+            cashSales = document.getElementById('desk-tot-cash-sales')?.innerText?.replace('+ ', '')?.replace('৳', '') || "0";
+            mgrDrops = document.getElementById('desk-tot-manager')?.innerText?.replace('৳', '') || "0";
+            expected = document.getElementById('desk-tot-expected-cash')?.innerText?.replace('৳', '') || "0";
             
             const mfsCard = document.getElementById('desk-tot-mfs');
             const ersCard = document.getElementById('desk-tot-ers');
-            mfsTotal = mfsCard ? mfsCard.innerText.replace(' Tk', '') : "0";
-            ersTotal = ersCard ? ersCard.innerText.replace(' Tk', '') : "0";
+            mfsTotal = mfsCard ? mfsCard.innerText.replace('৳', '') : "0";
+            ersTotal = ersCard ? ersCard.innerText.replace('৳', '') : "0";
         } else {
-            deskName = "Consolidated Center Ledger";
+            deskName = "Center Ledger";
             
-            opening = document.getElementById('center-tot-opening')?.innerText || "0";
-            mgrDrops = document.getElementById('center-tot-drops')?.innerText || "0";
-            expected = document.getElementById('center-tot-expected')?.innerText || "0";
+            opening = document.getElementById('center-tot-opening')?.innerText?.replace('৳', '') || "0";
+            mgrDrops = document.getElementById('center-tot-drops')?.innerText?.replace('৳', '') || "0";
+            expected = document.getElementById('center-tot-expected')?.innerText?.replace('৳', '') || "0";
             
-            cashSales = document.getElementById('tot-cash-sales')?.innerText?.replace(' Tk', '') || "0";
-            mfsTotal = document.getElementById('tot-mfs')?.innerText?.replace(' Tk', '') || "0";
-            ersTotal = document.getElementById('tot-ers')?.innerText?.replace(' Tk', '') || "0";
+            cashSales = document.getElementById('tot-cash-sales')?.innerText?.replace('৳', '') || "0";
+            mfsTotal = document.getElementById('tot-mfs')?.innerText?.replace('৳', '') || "0";
+            ersTotal = document.getElementById('tot-ers')?.innerText?.replace('৳', '') || "0";
         }
 
         let safeDeskName = deskName.replace(/[^a-zA-Z0-9_-]+/g, '_');
@@ -1109,7 +1110,7 @@ async function executeDownloadReportAsPDF(mode, prefix) {
                 }
             });
         } else {
-            inventoryRowsText = `<tr><td colspan="5" style="padding: 16px; text-align: center; color: #94a3b8; font-style: italic;">No physical stock recorded today.</td></tr>`;
+            inventoryRowsText = `<tr><td colspan="5" style="padding: 16px; text-align: center; color: #94a3b8; font-style: italic;">No stock recorded today.</td></tr>`;
         }
 
         // 3. Build Items Sold Table Rows
@@ -1121,7 +1122,7 @@ async function executeDownloadReportAsPDF(mode, prefix) {
             soldRows.forEach((row, index) => {
                 let name = row.children[0]?.innerText;
                 let qty = row.children[1]?.innerText;
-                if (name && qty && name !== 'No items sold yet' && name !== 'No items or services sold yet') {
+                if (name && qty && name !== 'No Items Sold' && name !== 'No items sold yet') {
                     hasItems = true;
                     let bg = index % 2 === 0 ? '#ffffff' : '#f8fafc';
                     itemsRowsText += `
@@ -1132,7 +1133,7 @@ async function executeDownloadReportAsPDF(mode, prefix) {
                 }
             });
         }
-        if (!hasItems) itemsRowsText = `<tr><td colspan="2" style="padding: 16px; text-align: center; color: #94a3b8; font-style: italic;">No items or services sold.</td></tr>`;
+        if (!hasItems) itemsRowsText = `<tr><td colspan="2" style="padding: 16px; text-align: center; color: #94a3b8; font-style: italic;">No items sold.</td></tr>`;
 
         // 4. Construct Modern HTML Template (Mobile Width: 480px)
         const invoiceContent = `
@@ -1141,35 +1142,35 @@ async function executeDownloadReportAsPDF(mode, prefix) {
                 <div style="border-bottom: 3px solid #0ea5e9; padding-bottom: 16px; margin-bottom: 20px; display: flex; flex-direction: column; gap: 12px;">
                     <div>
                         <h1 style="margin: 0; color: #0ea5e9; font-size: 28px; font-weight: 800; letter-spacing: -0.5px;">AMOLNAMA</h1>
-                        <h2 style="margin: 4px 0 0 0; color: #475569; font-size: 14px; font-weight: 500; text-transform: uppercase; letter-spacing: 1px;">Daily Ledger Report</h2>
+                        <h2 style="margin: 4px 0 0 0; color: #475569; font-size: 14px; font-weight: 500; text-transform: uppercase; letter-spacing: 1px;">Daily Ledger</h2>
                     </div>
                     <div style="font-size: 13px; color: #64748b; line-height: 1.6;">
-                        <strong>Date:</strong> ${escapeHtml(dateStr)} &nbsp;|&nbsp; <strong>Time:</strong> ${escapeHtml(rawTime)}<br>
-                        <strong>Desk:</strong> <span style="color: #0f172a; font-weight: bold;">${escapeHtml(deskName)}</span><br>
-                        <strong>Agent:</strong> ${escapeHtml(agents)}
+                        <strong>Date</strong> ${escapeHtml(dateStr)} &nbsp;|&nbsp; <strong>Time</strong> ${escapeHtml(rawTime)}<br>
+                        <strong>Desk</strong> <span style="color: #0f172a; font-weight: bold;">${escapeHtml(deskName)}</span><br>
+                        <strong>Agent</strong> ${escapeHtml(agents)}
                     </div>
                 </div>
 
                 <div style="display: flex; flex-direction: column; gap: 16px; margin-bottom: 24px;">
                     
                     <div style="border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
-                        <div style="background-color: #f8fafc; padding: 10px 16px; font-weight: bold; color: #334155; border-bottom: 1px solid #e2e8f0; font-size: 13px; text-transform: uppercase;">Cash Reconciliation</div>
+                        <div style="background-color: #f8fafc; padding: 10px 16px; font-weight: bold; color: #334155; border-bottom: 1px solid #e2e8f0; font-size: 13px; text-transform: uppercase;">Cash</div>
                         <div style="padding: 16px; font-size: 14px;">
                             <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-                                <span style="color: #64748b;">Opening Cash:</span>
-                                <strong>${escapeHtml(opening)} Tk</strong>
+                                <span style="color: #64748b;">Opening Cash</span>
+                                <strong>${escapeHtml(moneyText(opening))}</strong>
                             </div>
                             <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-                                <span style="color: #64748b;">(+) Cash Sales:</span>
-                                <strong style="color: #10b981;">${escapeHtml(cashSales)} Tk</strong>
+                                <span style="color: #64748b;">Cash Sales</span>
+                                <strong style="color: #10b981;">${escapeHtml(moneyText(cashSales))}</strong>
                             </div>
                             <div style="display: flex; justify-content: space-between; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px dashed #cbd5e1;">
-                                <span style="color: #64748b;">(+/-) Manager Actions:</span>
-                                <strong style="color: ${String(mgrDrops).includes('-') ? '#ef4444' : '#0f172a'};">${escapeHtml(mgrDrops)} Tk</strong>
+                                <span style="color: #64748b;">Cash Actions</span>
+                                <strong style="color: ${String(mgrDrops).includes('-') ? '#ef4444' : '#0f172a'};">${escapeHtml(moneyText(mgrDrops))}</strong>
                             </div>
                             <div style="display: flex; justify-content: space-between; font-size: 16px;">
-                                <span style="font-weight: bold; color: #0f172a;">Expected Drawer:</span>
-                                <strong style="color: #0ea5e9;">${escapeHtml(expected)} Tk</strong>
+                                <span style="font-weight: bold; color: #0f172a;">Expected Cash</span>
+                                <strong style="color: #0ea5e9;">${escapeHtml(moneyText(expected))}</strong>
                             </div>
                         </div>
                     </div>
@@ -1177,17 +1178,17 @@ async function executeDownloadReportAsPDF(mode, prefix) {
                     <div style="display: flex; gap: 12px;">
                         <div style="flex: 1; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 4px;">
                             <span style="color: #64748b; font-size: 12px; font-weight: bold; text-transform: uppercase;">Total MFS</span>
-                            <strong style="font-size: 18px; color: #8b5cf6;">${escapeHtml(mfsTotal)} Tk</strong>
+                            <strong style="font-size: 18px; color: #8b5cf6;">${escapeHtml(moneyText(mfsTotal))}</strong>
                         </div>
                         <div style="flex: 1; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 4px;">
                             <span style="color: #64748b; font-size: 12px; font-weight: bold; text-transform: uppercase;">ERS Sent</span>
-                            <strong style="font-size: 18px; color: #f59e0b;">${escapeHtml(ersTotal)} Tk</strong>
+                            <strong style="font-size: 18px; color: #f59e0b;">${escapeHtml(moneyText(ersTotal))}</strong>
                         </div>
                     </div>
                 </div>
 
                 <div style="margin-bottom: 24px; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
-                    <div style="background-color: #f1f5f9; padding: 10px 16px; font-weight: bold; color: #0f172a; border-bottom: 2px solid #cbd5e1; font-size: 13px; text-transform: uppercase;">Physical Stock</div>
+                    <div style="background-color: #f1f5f9; padding: 10px 16px; font-weight: bold; color: #0f172a; border-bottom: 2px solid #cbd5e1; font-size: 13px; text-transform: uppercase;">Stock</div>
                     <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
                         <thead>
                             <tr style="color: #475569; border-bottom: 1px solid #cbd5e1; background: #f8fafc;">
@@ -1195,7 +1196,7 @@ async function executeDownloadReportAsPDF(mode, prefix) {
                                 <th style="padding: 10px; text-align: center;">Start</th>
                                 <th style="padding: 10px; text-align: center;">In/Out</th>
                                 <th style="padding: 10px; text-align: center;">Sold</th>
-                                <th style="padding: 10px; text-align: center;">Exp.</th>
+                                <th style="padding: 10px; text-align: center;">Expected</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -1209,7 +1210,7 @@ async function executeDownloadReportAsPDF(mode, prefix) {
                     <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
                         <thead>
                             <tr style="color: #475569; border-bottom: 1px solid #cbd5e1; background: #f8fafc;">
-                                <th style="padding: 10px 16px; text-align: left;">Product/Service Name</th>
+                                <th style="padding: 10px 16px; text-align: left;">Item</th>
                                 <th style="padding: 10px 16px; text-align: right;">Qty</th>
                             </tr>
                         </thead>
@@ -1220,7 +1221,7 @@ async function executeDownloadReportAsPDF(mode, prefix) {
                 </div>
 
                 <div style="text-align: center; color: #94a3b8; font-size: 11px; padding-top: 16px; border-top: 1px solid #e2e8f0; margin-top: 24px;">
-                    Generated securely by Amolnama POS System
+                    Generated by Amolnama
                 </div>
             </div>
         `;
@@ -1261,10 +1262,10 @@ async function executeDownloadReportAsPDF(mode, prefix) {
             URL.revokeObjectURL(url);
         }, 100);
 
-        showFlashMessage("PDF Saved to Downloads!");
+        showFlashMessage("PDF saved.");
     } catch (error) {
         console.error("PDF Generation Error:", error);
-        showAppAlert("Error", "Failed to generate the PDF ledger.");
+        showAppAlert("PDF Failed", "Could not generate PDF.");
     } finally {
         // Clear the overlay spinner loader
         const spinner = document.getElementById('pdf-generation-loader');
@@ -1309,7 +1310,7 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
         `;
     }
     
-    if (!invRows) invRows = `<div style="padding: 20px; text-align: center; color: var(--text-secondary); font-size: 0.85rem; font-style: italic;">No physical stock recorded today</div>`;
+    if (!invRows) invRows = `<div style="padding: 20px; text-align: center; color: var(--text-secondary); font-size: 0.85rem; font-style: italic;">No stock recorded today</div>`;
           
     let itemsHTML = '';
     let itemRowsArray = Object.entries(deskItemsSold).sort((a, b) => {
@@ -1331,9 +1332,9 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
             </div>
         `;
     });
-    if (!itemsHTML) itemsHTML = '<div style="color: var(--text-secondary); font-style: italic; padding: 14px; font-size: 0.85rem; text-align: center;">No items or services sold yet</div>';
+    if (!itemsHTML) itemsHTML = '<div style="color: var(--text-secondary); font-style: italic; padding: 14px; font-size: 0.85rem; text-align: center;">No items sold yet</div>';
 
-    let formattedAdjustments = adjustments !== 0 ? (adjustments > 0 ? `+${fmt(adjustments)}` : fmt(adjustments)) : '0';
+    let formattedAdjustments = adjustments !== 0 ? (adjustments > 0 ? `+৳${fmt(adjustments)}` : `-৳${fmt(Math.abs(adjustments))}`) : '৳0';
           
     let adjBreakdownHTML = '';
     if (Object.keys(adjustmentLog).length > 0) {
@@ -1341,7 +1342,7 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
             adjBreakdownHTML += `
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; padding-left: 12px; font-size: 0.85rem;">
                     <span style="color: var(--text-secondary);">${escapeHtml(name)}</span>
-                    <strong style="color: ${num(val) < 0 ? 'var(--danger-text)' : 'var(--success-text)'}; font-weight: 500;">${num(val) > 0 ? '+' : ''}${fmt(val)} Tk</strong>
+                    <strong style="color: ${num(val) < 0 ? 'var(--danger-text)' : 'var(--success-text)'}; font-weight: 500;">${num(val) > 0 ? '+' : num(val) < 0 ? '-' : ''}৳${fmt(Math.abs(num(val)))}</strong>
                 </div>
             `;
         }
@@ -1358,28 +1359,28 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
         <div class="admin-form-card" style="padding: 0; margin-bottom: 16px; background: var(--surface-strong); border: 1px solid var(--hairline); box-shadow: var(--shadow-card); overflow: hidden; border-radius: var(--radius-card);">
             <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--hairline);">
                 <span style="font-size: 0.9rem; color: var(--text-secondary); font-weight: 600;">Opening Cash</span>
-                <span id="desk-tot-opening" class="tabular-nums" style="font-size: 1rem; color: var(--text-primary); font-weight: 800;">${fmt(opening)} <span style="font-size: 0.75rem; color: var(--text-secondary);">Tk</span></span>
+                <span id="desk-tot-opening" class="tabular-nums" style="font-size: 1rem; color: var(--text-primary); font-weight: 800;">৳${fmt(opening)}</span>
             </div>
             <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--hairline);">
                 <span style="font-size: 0.9rem; color: var(--text-secondary); font-weight: 600;">+ Cash Sales</span>
-                <span id="desk-tot-cash-sales" class="tabular-nums" style="font-size: 1rem; color: var(--success-text); font-weight: 800;">${sales >= 0 ? '+' : ''}${fmt(sales)} <span style="font-size: 0.75rem; color: var(--text-secondary);">Tk</span></span>
+                <span id="desk-tot-cash-sales" class="tabular-nums" style="font-size: 1rem; color: var(--success-text); font-weight: 800;">${sales >= 0 ? '+' : '-'}৳${fmt(Math.abs(sales))}</span>
             </div>
             <div style="padding: 12px 18px; border-bottom: 1px solid var(--hairline);">
                 <div role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;" onclick="const breakdown = this.nextElementSibling; const icon = this.querySelector('svg'); const expand = breakdown.style.display === 'none'; breakdown.style.display = expand ? 'block' : 'none'; icon.style.transform = expand ? 'rotate(180deg)' : 'rotate(0deg)'; this.setAttribute('aria-expanded', expand ? 'true' : 'false');">
                     <span style="font-size: 0.9rem; color: var(--text-secondary); font-weight: 600; display: flex; align-items: center; gap: 6px;">
-                        +/- Cash Actions
+                        Cash Actions
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="transition: transform 0.2s;"><polyline points="6 9 12 15 18 9"/></svg>
                     </span>
-                    <span id="desk-tot-manager" class="tabular-nums" style="font-size: 1rem; font-weight: 800; color: ${adjustments < 0 ? 'var(--danger-text)' : 'var(--text-primary)'};">${formattedAdjustments} <span style="font-size: 0.75rem; color: var(--text-secondary);">Tk</span></span>
+                    <span id="desk-tot-manager" class="tabular-nums" style="font-size: 1rem; font-weight: 800; color: ${adjustments < 0 ? 'var(--danger-text)' : 'var(--text-primary)'};">${formattedAdjustments}</span>
                 </div>
                 <div style="display: none; padding-top: 8px; border-top: 1px dashed var(--hairline); margin-top: 8px;">
-                    ${adjBreakdownHTML || '<div style="font-size: 0.85rem; color: var(--text-secondary); text-align: right; font-style: italic;">No actions recorded</div>'}
+                    ${adjBreakdownHTML || '<div style="font-size: 0.85rem; color: var(--text-secondary); text-align: right; font-style: italic;">No Actions</div>'}
                 </div>
             </div>
             <div style="display: flex; flex-direction: column; padding: 14px 18px; background: linear-gradient(135deg, rgba(124, 58, 237, 0.05), rgba(124, 58, 237, 0.12));">
                 <div style="display: flex; justify-content: space-between; align-items: center;">
                     <span style="font-size: 0.75rem; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px;">Expected Cash</span>
-                    <span id="desk-tot-expected-cash" aria-live="polite" class="tabular-nums" style="font-size: 1.55rem; font-weight: 900; color: var(--accent-color); letter-spacing: -0.5px;">${fmt(expected)} <span style="font-size: 1rem; font-weight: 700;">Tk</span></span>
+                    <span id="desk-tot-expected-cash" aria-live="polite" class="tabular-nums" style="font-size: 1.55rem; font-weight: 900; color: var(--accent-color); letter-spacing: -0.5px;">৳${fmt(expected)}</span>
                 </div>
                 <div style="width: 100%; height: 6px; background: var(--border-color); border-radius: 99px; overflow: hidden; margin-top: 10px;">
                     <div style="width: ${pct}%; height: 100%; background: ${barColor}; border-radius: 99px; transition: width 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275);"></div>
@@ -1392,11 +1393,11 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; border: none !important; box-shadow: none !important; background: transparent !important;">
             <div style="min-width: 0; background: var(--surface-strong); border: 1px solid var(--hairline); box-shadow: var(--shadow-soft); padding: 16px; border-radius: var(--radius-card); text-align: left;">
                 <div style="font-size: 0.75rem; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">Total MFS</div>
-                <div id="desk-tot-mfs" class="tabular-nums" style="font-size: 1.35rem; font-weight: 900; color: var(--text-primary); overflow-wrap: anywhere;">${fmt(mfsTotal)} <span style="font-size: 0.85rem; color: var(--text-secondary); font-weight: 700;">Tk</span></div>
+                <div id="desk-tot-mfs" class="tabular-nums" style="font-size: 1.35rem; font-weight: 900; color: var(--text-primary); overflow-wrap: anywhere;">৳${fmt(mfsTotal)}</div>
             </div>
             <div style="min-width: 0; background: var(--surface-strong); border: 1px solid var(--hairline); box-shadow: var(--shadow-soft); padding: 16px; border-radius: var(--radius-card); text-align: left;">
-                <div style="font-size: 0.75rem; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">ERS Sent (${fmt(ersData.count)}x)</div>
-                <div id="desk-tot-ers" class="tabular-nums" style="font-size: 1.35rem; font-weight: 900; color: var(--text-primary); overflow-wrap: anywhere;">${fmt(ersData.total)} <span style="font-size: 0.85rem; color: var(--text-secondary); font-weight: 700;">Tk</span></div>
+                <div style="font-size: 0.75rem; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">ERS Sent · ${fmt(ersData.count)}×</div>
+                <div id="desk-tot-ers" class="tabular-nums" style="font-size: 1.35rem; font-weight: 900; color: var(--text-primary); overflow-wrap: anywhere;">৳${fmt(ersData.total)}</div>
             </div>
         </div>
 
@@ -1405,7 +1406,7 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
                 <div style="display: flex; align-items: flex-start; gap: 10px;">
                     <div style="width: 8px; height: 8px; border-radius: 50%; background: #10b981; margin-top: 6px; flex-shrink: 0; box-shadow: 0 0 8px rgba(16, 185, 129, 0.4);"></div>
                     <div style="display: flex; flex-direction: column;">
-                        <span style="font-size: 0.9rem; font-weight: 800; color: var(--text-primary); line-height: 1.2;">Physical Stock</span>
+                        <span style="font-size: 0.9rem; font-weight: 800; color: var(--text-primary); line-height: 1.2;">Stock</span>
                         <span style="font-size: 0.75rem; color: var(--text-secondary); line-height: 1.2; margin-top: 3px; font-weight: 600;">${activeItemCount} active items</span>
                     </div>
                 </div>
@@ -1418,7 +1419,7 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
                         <div style="text-align: center;">Start</div>
                         <div style="text-align: center;">In/Out</div>
                         <div style="text-align: center;">Sold</div>
-                        <div style="text-align: center; color: var(--accent-color);">Exp.</div>
+                        <div style="text-align: center; color: var(--accent-color);">Expected</div>
                     </div>
                     ${invRows}
                 </div>
@@ -1427,7 +1428,7 @@ export function generateDashboardHTML(cashMath, mfsTotal, ersData, invStats, des
 
         <div style="background: var(--surface-strong); border-radius: var(--radius-card); border: 1px solid var(--hairline); box-shadow: var(--shadow-soft); overflow: hidden; margin-bottom: 24px;">
             <div style="display: flex; justify-content: space-between; padding: 12px 18px; border-bottom: 1px solid var(--hairline); background: var(--surface-soft);">
-                <span style="font-size: 0.72rem; font-weight: 800; text-transform: uppercase; color: var(--text-secondary); letter-spacing: 0.5px;">Items & services sold</span>
+                <span style="font-size: 0.72rem; font-weight: 800; text-transform: uppercase; color: var(--text-secondary); letter-spacing: 0.5px;">Items Sold</span>
                 <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">Today</span>
             </div>
             ${itemsHTML}
@@ -1566,7 +1567,7 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
 
         let detailsHTML = '';
         if (tx.deviceModel || tx.handsetModel) {
-            detailsHTML += `<div style="font-size: 0.8rem; color: var(--accent-color); font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><span>Model: ${escapeHtml(tx.deviceModel || tx.handsetModel)}</span></div>`;
+            detailsHTML += `<div style="font-size: 0.8rem; color: var(--accent-color); font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><span>${escapeHtml(tx.deviceModel || tx.handsetModel)}</span></div>`;
         }
         if (tx.notes) {
             detailsHTML += `<div style="font-size: 0.78rem; color: var(--text-secondary); font-weight: 600; margin-top: 2px; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;" title="${escapeHtml(tx.notes)}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>${escapeHtml(tx.notes)}</span></div>`;
@@ -1634,8 +1635,7 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
                     </div>
                     <div style="display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 4px; flex-shrink: 0;">
                         <div class="tabular-nums" style="font-size: 1.25rem; font-weight: 900; color: ${amtColor}; text-align: right; font-family: monospace; display: flex; align-items: baseline; gap: 2px;">
-                            <span>${amtPrefix}${fmt(Math.abs(num(tx.amount)))}</span>
-                            <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary); font-family: inherit;">Tk</span>
+                            <span>${amtPrefix}৳${fmt(Math.abs(num(tx.amount)))}</span>
                         </div>
                         <div class="tx-chevron" style="color: var(--text-secondary); opacity: 0.6; display: flex; align-items: center; justify-content: center;">
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="transition: transform 0.2s ease;"><path d="m6 9 6 6 6-6"/></svg>
@@ -1653,8 +1653,8 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
     document.getElementById('live-dashboard-wrapper').innerHTML = generateDashboardHTML(cashMath, deskMfs, ersData, invStats, deskItemsSold);
     
     const deskCountLabel = !deskIsFiltered
-        ? `Showing ${deskShownCount} transaction${deskShownCount === 1 ? '' : 's'} &middot; ${fmt(deskFilteredVolume)} Tk`
-        : `Showing ${deskShownCount} of ${deskTotalCount} &middot; ${fmt(deskFilteredVolume)} Tk`;
+        ? `${deskShownCount} transaction${deskShownCount === 1 ? '' : 's'} &middot; ৳${fmt(deskFilteredVolume)}`
+        : `${deskShownCount} of ${deskTotalCount} &middot; ৳${fmt(deskFilteredVolume)}`;
     const deskCountBar = historyHTML
         ? `<div class="ledger-count-bar" role="status" aria-live="polite"><span>${deskCountLabel}</span>${deskIsFiltered ? '<button type="button" class="ledger-reset-link" onclick="resetDeskFilter()">Reset Filters</button>' : ''}</div>`
         : '';
@@ -1662,8 +1662,8 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
     let emptyState = `
         <div class="empty-state">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
-            <p>${deskIsFiltered ? 'No matching transactions' : 'No transactions yet'}</p>
-            ${deskIsFiltered ? '<button type="button" class="btn-outline" style="margin-top:12px;width:auto;height:auto;padding:8px 16px;font-size:0.82rem;color:var(--accent-color);border-color:var(--accent-color);" onclick="resetDeskFilter()">Reset All Filters</button>' : ''}
+            <p>${deskIsFiltered ? 'No Matching Transactions' : 'No Transactions Yet'}</p>
+            ${deskIsFiltered ? '<button type="button" class="btn-outline" style="margin-top:12px;width:auto;height:auto;padding:8px 16px;font-size:0.82rem;color:var(--accent-color);border-color:var(--accent-color);" onclick="resetDeskFilter()">Reset Filters</button>' : ''}
         </div>`;
 
     document.getElementById('desk-history-log').innerHTML = historyHTML ? (deskCountBar + historyHTML) : emptyState;
@@ -1708,7 +1708,7 @@ export function syncHistoricalDateBanner() {
         banner.setAttribute?.('aria-live', 'polite');
     }
     if (bannerText && isHistorical) {
-        bannerText.innerText = `Viewing past date (${formatToGBDate(picker.value)}) — Read-only`;
+        bannerText.innerText = `Past date · ${formatToGBDate(picker.value)} · Read-only`;
     }
     if (todayBtn) {
         todayBtn.style.display = isHistorical ? 'inline-flex' : 'none';
@@ -1726,7 +1726,7 @@ export function returnToToday() {
         ensureFreshTodaySession({ silent: true }).catch(() => {});
     }
     fetchTransactionsForDate();
-    showFlashMessage("Switched to Today");
+    showFlashMessage("Today.");
 }
 
 export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
@@ -1836,7 +1836,7 @@ export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
                 applyRawTransactions(rawList);
             },
             (error) => {
-                console.warn("Offline Mode Active: Fetching transactions from local storage", error);
+                console.warn("Offline · Local transactions", error);
                 // FALLBACK FOR QUOTA EXCEEDED / NO INTERNET: queued txs only,
                 // with the same dedupe + trash-visibility rules.
                 applyRawTransactions([], { synced: false });
@@ -1859,7 +1859,7 @@ export async function openHistoricalSession(sessionId) {
     try {
         const sessionSnap = await getDoc(doc(db, 'sessions', sessionId));
         if (!sessionSnap.exists()) {
-            container.innerHTML = '<p class="placeholder-text" style="color: var(--danger-text);">Session not found.</p>';
+            container.innerHTML = '<p class="placeholder-text" style="color: var(--danger-text);">Session Not Found</p>';
             return;
         }
 
@@ -1956,7 +1956,7 @@ export async function openHistoricalSession(sessionId) {
 
             let detailsHTML = '';
             if (tx.deviceModel || tx.handsetModel) {
-                detailsHTML += `<div style="font-size: 0.8rem; color: var(--accent-color); font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><span>Model: ${escapeHtml(tx.deviceModel || tx.handsetModel)}</span></div>`;
+                detailsHTML += `<div style="font-size: 0.8rem; color: var(--accent-color); font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><span>${escapeHtml(tx.deviceModel || tx.handsetModel)}</span></div>`;
             }
             if (tx.notes) {
                 detailsHTML += `<div style="font-size: 0.78rem; color: var(--text-secondary); font-weight: 600; margin-top: 2px; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px;" title="${escapeHtml(tx.notes)}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>${escapeHtml(tx.notes)}</span></div>`;
@@ -2011,8 +2011,7 @@ export async function openHistoricalSession(sessionId) {
 
                         <!-- Right: Amount -->
                         <div class="tabular-nums" style="font-size: 1.25rem; font-weight: 900; color: ${amtColor}; flex-shrink: 0; text-align: right; font-family: monospace; display: flex; align-items: baseline; gap: 2px;">
-                            <span>${amtPrefix}${fmt(Math.abs(num(tx.amount)))}</span>
-                            <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary); font-family: inherit;">Tk</span>
+                            <span>${amtPrefix}৳${fmt(Math.abs(num(tx.amount)))}</span>
                         </div>
                     </div>
                 </div>
@@ -2033,7 +2032,7 @@ export async function openHistoricalSession(sessionId) {
                 let eodData = pickLatestEodReport(eodSnap.docs) || {};
                 const variance = num(eodData.variance);
                 let varianceColor = variance < 0 ? 'var(--danger-text)' : (variance > 0 ? 'var(--success-text)' : 'var(--text-secondary)');
-                let variancePrefix = variance > 0 ? '+' : '';
+                let variancePrefix = variance > 0 ? '+' : variance < 0 ? '-' : '';
 
                 let invDiffHTML = '';
                 for (const [item, actualRaw] of Object.entries(eodData.actualClosing?.inventory || {})) {
@@ -2043,7 +2042,7 @@ export async function openHistoricalSession(sessionId) {
                     if (diff !== 0) {
                         let dColor = diff < 0 ? 'var(--danger-text)' : 'var(--success-text)';
                         let dPref = diff > 0 ? '+' : '';
-                        invDiffHTML += `<div style="display:flex; justify-content:space-between; gap: 8px; min-width: 0; font-size:0.8rem; padding:4px 0; border-bottom: 1px dashed var(--border-color);"><span style="min-width: 0; overflow-wrap: anywhere;">${escapeHtml(item)}</span> <span style="color: var(--text-secondary); flex-shrink: 0;">Exp: ${fmt(expected)} | Act: ${fmt(actual)} <strong style="color:${dColor}; margin-left: 4px;">(${dPref}${fmt(diff)})</strong></span></div>`;
+                        invDiffHTML += `<div style="display:flex; justify-content:space-between; gap: 8px; min-width: 0; font-size:0.8rem; padding:4px 0; border-bottom: 1px dashed var(--border-color);"><span style="min-width: 0; overflow-wrap: anywhere;">${escapeHtml(item)}</span> <span style="color: var(--text-secondary); flex-shrink: 0;">Expected ${fmt(expected)} · Actual ${fmt(actual)} <strong style="color:${dColor}; margin-left: 4px;">(${dPref}${fmt(diff)})</strong></span></div>`;
                     }
                 }
 
@@ -2051,27 +2050,27 @@ export async function openHistoricalSession(sessionId) {
                     <div style="background: var(--bg-color); border: 2px solid var(--border-color); border-radius: 12px; padding: 16px; margin-bottom: 24px;">
                         <h4 style="margin: 0 0 12px 0; font-size: 1rem; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--success-text)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                            Official EOD Snapshot
+                            EOD Snapshot
                         </h4>
                         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px;">
                             <div style="min-width: 0; background: var(--surface-color); padding: 10px; border-radius: 8px; border: 1px solid var(--border-color);">
-                                <div style="font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">System Expected</div>
-                                <div class="tabular-nums" style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); overflow-wrap: anywhere;">${fmt(eodData.expectedClosing?.cash)} Tk</div>
+                                <div style="font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">Expected</div>
+                                <div class="tabular-nums" style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); overflow-wrap: anywhere;">৳${fmt(eodData.expectedClosing?.cash)}</div>
                             </div>
                             <div style="min-width: 0; background: var(--surface-color); padding: 10px; border-radius: 8px; border: 1px solid var(--border-color);">
-                                <div style="font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">Actual Counted</div>
-                                <div class="tabular-nums" style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); overflow-wrap: anywhere;">${fmt(eodData.actualClosing?.cash)} Tk</div>
+                                <div style="font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">Actual</div>
+                                <div class="tabular-nums" style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); overflow-wrap: anywhere;">৳${fmt(eodData.actualClosing?.cash)}</div>
                             </div>
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background: var(--surface-color); border-radius: 8px; border: 1px solid var(--border-color); margin-bottom: 12px;">
                             <span style="font-weight: 700; font-size: 0.85rem; color: var(--text-secondary); text-transform: uppercase;">Cash Handover</span>
-                            <span class="tabular-nums" style="font-weight: 800; font-size: 1.1rem; color: var(--purple-text);">${fmt(eodData.managerDrop)} Tk</span>
+                            <span class="tabular-nums" style="font-weight: 800; font-size: 1.1rem; color: var(--purple-text);">৳${fmt(eodData.managerDrop)}</span>
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background: var(--surface-color); border-radius: 8px; border: 1px solid var(--border-color); margin-bottom: ${invDiffHTML ? '12px' : '0'};">
                             <span style="font-weight: 700; font-size: 0.85rem; color: var(--text-secondary); text-transform: uppercase;">Cash Variance</span>
-                            <span class="tabular-nums" style="font-weight: 800; font-size: 1.1rem; color: ${varianceColor};">${variancePrefix}${fmt(variance)} Tk</span>
+                            <span class="tabular-nums" style="font-weight: 800; font-size: 1.1rem; color: ${varianceColor};">${variancePrefix}৳${fmt(Math.abs(variance))}</span>
                         </div>
-                        ${invDiffHTML ? `<div style="background: var(--surface-color); padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-color);"><div style="font-size: 0.75rem; font-weight: 800; color: var(--text-primary); margin-bottom: 8px;">STOCK VARIANCES</div>${invDiffHTML}</div>` : ''}
+                        ${invDiffHTML ? `<div style="background: var(--surface-color); padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-color);"><div style="font-size: 0.75rem; font-weight: 800; color: var(--text-primary); margin-bottom: 8px;">Stock Variances</div>${invDiffHTML}</div>` : ''}
                     </div>
                 `;
             }
@@ -2080,17 +2079,17 @@ export async function openHistoricalSession(sessionId) {
         container.innerHTML = `
             <div style="margin-bottom: 20px; text-align: center;">
                 <h2 style="margin: 0 0 4px 0; font-size: 1.4rem; color: var(--text-primary);">${escapeHtml(deskName)}</h2>
-                <div style="color: var(--text-secondary); font-size: 0.9rem; font-weight: 600;">Agent: ${escapeHtml(agentName)} &bull; ${escapeHtml(session.dateStr)}</div>
+                <div style="color: var(--text-secondary); font-size: 0.9rem; font-weight: 600;">${escapeHtml(agentName)} · ${escapeHtml(session.dateStr)}</div>
             </div>
             ${eodHTML}
             ${dashboardHTML}
             <h3 style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); margin: 24px 0 12px 0;">Shift Ledger</h3>
             <div style="display: flex; flex-direction: column;">
-                ${historyHTML || '<div class="placeholder-text">No transactions recorded during this shift.</div>'}
+                ${historyHTML || '<div class="placeholder-text">No transactions this shift.</div>'}
             </div>
         `;
     } catch (error) {
         console.error(error);
-        container.innerHTML = '<p class="placeholder-text" style="color: var(--danger-text);">Error loading session data.</p>';
+        container.innerHTML = '<p class="placeholder-text" style="color: var(--danger-text);">Could not load session.</p>';
     }
 }

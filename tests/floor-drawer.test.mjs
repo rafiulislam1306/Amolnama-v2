@@ -212,7 +212,7 @@ test('Suite: Floor Agent Personal Drawer Visibility & Functionality', async (t) 
             assert.match(html, />My Drawer<\/div>/, 'Card must render "My Drawer" upper-right badge');
             assert.match(html, /Open My Drawer<\/button>/, 'Card must render primary action button "Open My Drawer"');
             assert.match(html, /onclick="openMyDeskDashboard\(\)"/, 'Card button must trigger openMyDeskDashboard()');
-            assert.match(html, /0 <span style="font-size: 0\.9rem; opacity: 0\.8;">Tk<\/span>/, 'Card must show live cash amount');
+            assert.match(html, /৳0/, 'Card must show live cash amount');
             assert.match(html, /No physical stock tracked\./, 'Card must display fallback inventory text when 0 stock');
             assert.match(html, /Hasan/, 'Card must show agent first name');
         });
@@ -234,7 +234,7 @@ test('Suite: Floor Agent Personal Drawer Visibility & Functionality', async (t) 
             assert.match(html, /View Details<\/button>/, 'Peer drawer must render "View Details" button');
             assert.match(html, /onclick="peekAtDesk\('personal_agent_2', 'Rahim\\x27s Drawer'\)"/, 'Peer button must trigger peekAtDesk with properly escaped name');
             assert.match(html, /Rahim&#39;s Drawer\s*<\/h4>/, 'Peer drawer must display proper drawer title (apostrophe HTML-escaped)');
-            assert.match(html, /1250 <span style="font-size: 0\.9rem; opacity: 0\.8;">Tk<\/span>/, 'Peer drawer must display live cash');
+            assert.match(html, /৳1,250|৳1250/, 'Peer drawer must display live cash');
             assert.match(html, /SIM: 10/, 'Peer drawer must display physical stock items');
         });
     });

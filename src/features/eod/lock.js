@@ -30,9 +30,9 @@ export function round2(value) {
 }
 export function validateReason(reason) {
     const text = String(reason || '').trim().replace(/\s+/g, ' ');
-    if (!text) return { ok: false, error: 'Reason is required.' };
-    if (text.length < 3) return { ok: false, error: 'Reason is too short (minimum 3 characters).' };
-    if (text.length > 120) return { ok: false, error: 'Reason is too long (maximum 120 characters).' };
+    if (!text) return { ok: false, error: 'Reason required.' };
+    if (text.length < 3) return { ok: false, error: 'Reason too short (min 3).' };
+    if (text.length > 120) return { ok: false, error: 'Reason too long (max 120).' };
     return { ok: true, reason: text };
 }
 
@@ -89,24 +89,24 @@ export function lockChecklist({ match, proof, unmappedItems = [], variances = []
     const unresolved = unresolvedDifferences(match, variances);
     const items = [
         {
-            id: 'proof', label: 'Report balanced',
+            id: 'proof', label: 'Report Balanced',
             ok: Boolean(proof && proof.balanced),
             detail: proof && proof.balanced ? '' : 'File check failed. Re-upload the report.'
         },
         {
-            id: 'differences', label: 'Differences resolved',
+            id: 'differences', label: 'Differences Resolved',
             ok: unresolved.length === 0,
             detail: unresolved.length
                 ? `${unresolved.length} unresolved. Fix or accept each with a reason.` : ''
         },
         {
-            id: 'unmapped', label: 'Items mapped',
+            id: 'unmapped', label: 'Items Mapped',
             ok: !(unmappedItems || []).length,
             detail: (unmappedItems || []).length
                 ? `Unmapped: ${unmappedItems.join(', ')}` : ''
         },
         {
-            id: 'snapshot', label: 'Final snapshot on lock',
+            id: 'snapshot', label: 'Final Snapshot on Lock',
             ok: true, detail: ''
         }
     ];
@@ -200,24 +200,24 @@ export function buildLockAudit({ dateStr, act, reason, actor, at, key, before, a
 // --- Plans ----------------------------------------------------------------------
 export function planLock({ role, checklist, dayState } = {}) {
     if (!canLockDay(role)) {
-        return { ok: false, error: 'Only Admin, Manager or Owner can lock the day.' };
+        return { ok: false, error: 'Admin, Manager or Owner only.' };
     }
     if (isLockedState(dayState && dayState.state)) {
-        return { ok: false, error: 'Day is already locked.', alreadyLocked: true };
+        return { ok: false, error: 'Day already locked.', alreadyLocked: true };
     }
     if (!checklist || !checklist.ok) {
         const failed = ((checklist && checklist.items) || []).find(i => !i.ok);
-        return { ok: false, error: (failed && failed.detail) || 'Checklist is not complete. Day cannot lock yet.' };
+        return { ok: false, error: (failed && failed.detail) || 'Checklist incomplete. Cannot lock yet.' };
     }
     return { ok: true, version: num(dayState && dayState.version) + 1 };
 }
 
 export function planReopen({ role, dayState, reason } = {}) {
     if (!canReopenDay(role)) {
-        return { ok: false, error: 'Only Admin can reopen a locked day.' };
+        return { ok: false, error: 'Admin only.' };
     }
     if (!isLockedState(dayState && dayState.state)) {
-        return { ok: false, error: 'Day is not locked.' };
+        return { ok: false, error: 'Day not locked.' };
     }
     const check = validateReason(reason);
     if (!check.ok) return { ok: false, error: check.error };
@@ -226,13 +226,13 @@ export function planReopen({ role, dayState, reason } = {}) {
 
 export function planAcceptVariance({ role, row, reason, dayState } = {}) {
     if (!canLockDay(role)) {
-        return { ok: false, error: 'Only Admin, Manager or Owner can accept a variance.' };
+        return { ok: false, error: 'Admin, Manager or Owner only.' };
     }
     if (isLockedState(dayState && dayState.state)) {
-        return { ok: false, error: 'Day is locked. Admin must reopen it first.' };
+        return { ok: false, error: 'Day locked. Admin must reopen first.' };
     }
     if (!row || !['missing-entry', 'extra-entry', 'qty-diff', 'amount-diff', 'unmapped-agent'].includes(row.status)) {
-        return { ok: false, error: 'Accept is not available for this row.' };
+        return { ok: false, error: 'Accept not available for this row.' };
     }
     const check = validateReason(reason);
     if (!check.ok) return { ok: false, error: check.error };

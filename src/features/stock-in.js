@@ -56,14 +56,14 @@ export function validateStockIn(input = {}, { todayStr = '' } = {}) {
             errors.push('Date cannot be in the future.');
         }
     }
-    if (!item || item.length > 80 || /^[=+\-@\t]/.test(item)) errors.push('Select an item or model.');
+    if (!item || item.length > 80 || /^[=+\-@\t]/.test(item)) errors.push('Select item or model.');
     if (!Number.isInteger(qty) || qty < 1 || qty > 100000) {
-        errors.push('Quantity must be a whole number from 1 to 100,000.');
+        errors.push('Qty must be 1–100,000.');
     }
     if (!(liftingPrice > 0) || liftingPrice > 10000000) {
         errors.push('Enter a valid lifting price.');
     }
-    if (!invoice || /^[=+\-@\t]/.test(invoice)) errors.push('Enter the invoice number.');
+    if (!invoice || /^[=+\-@\t]/.test(invoice)) errors.push('Enter invoice number.');
     return {
         ok: errors.length === 0,
         errors,
@@ -135,8 +135,8 @@ export async function postStockIn(config, payload, {
     fetchImpl = (typeof fetch !== 'undefined' ? fetch : null),
     timeoutMs = 30000
 } = {}) {
-    if (!config?.configured) throw new Error(config?.error || 'Sheet endpoint is not configured.');
-    if (!fetchImpl) throw new Error('Network is not available on this device.');
+    if (!config?.configured) throw new Error(config?.error || 'Sheet endpoint not configured.');
+    if (!fetchImpl) throw new Error('Network unavailable.');
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     let response;
@@ -149,22 +149,22 @@ export async function postStockIn(config, payload, {
         });
     } catch (error) {
         if (error?.name === 'AbortError') {
-            throw new Error('Sheet endpoint timed out. Save again — the same Stock In will not duplicate.');
+            throw new Error('Sheet timed out. Save again — no duplicate.');
         }
-        throw new Error('Sheet endpoint could not be reached. Check connection, then save again.');
+        throw new Error('Sheet unreachable. Check connection, save again.');
     } finally {
         if (timer) clearTimeout(timer);
     }
     let data = null;
     try { data = await response.json(); } catch (_) { data = null; }
     if (!data || typeof data !== 'object') {
-        throw new Error('Sheet endpoint returned an unreadable response. Save again — it is safe to repeat.');
+        throw new Error('Sheet reply unreadable. Save again — safe to repeat.');
     }
     if (data.ok !== true) {
-        throw new Error(`Sheet endpoint rejected Stock In: ${String(data.error || 'unknown error').slice(0, 200)}`);
+        throw new Error(`Sheet rejected Stock In: ${String(data.error || 'unknown error').slice(0, 200)}`);
     }
     if (data.stockInId !== payload.stockInId || data.hash !== payload.hash) {
-        throw new Error('Sheet proof does not match this Stock In. Save again to re-check.');
+        throw new Error('Sheet proof mismatch. Save again to re-check.');
     }
     return data;
 }
@@ -212,11 +212,11 @@ function gbToIso(dateStr) {
 
 export function openStockInModal() {
     if (!canStockIn(AppState.currentUserRole)) {
-        showAppAlert('Access Denied', 'Only Admin, Manager or Owner can add Stock In.');
+        showAppAlert('Access Denied', 'Admin, Manager or Owner only.');
         return;
     }
     if (AppState.isImpersonating) {
-        showAppAlert('Access Denied', 'Stop impersonation first, so the audit names the real actor.');
+        showAppAlert('Acting as User', 'Return to your Admin account first.');
         return;
     }
     const itemEl = document.getElementById('stock-in-item');
@@ -244,11 +244,11 @@ export async function saveStockIn() {
     const offlineMsg = offlineBlock('Stock In');
     if (offlineMsg) { showAppAlert('Connection Required', offlineMsg); return; }
     if (!canStockIn(AppState.currentUserRole)) {
-        showAppAlert('Access Denied', 'Only Admin, Manager or Owner can add Stock In.');
+        showAppAlert('Access Denied', 'Admin, Manager or Owner only.');
         return;
     }
     if (AppState.isImpersonating || !AppState.currentUser) {
-        showAppAlert('Access Denied', 'Sign in as yourself before adding Stock In.');
+        showAppAlert('Access Denied', 'Sign in as yourself first.');
         return;
     }
     const actor = {
@@ -277,7 +277,7 @@ export async function saveStockIn() {
     }
     const config = endpointConfig(AppState);
     if (!config.configured) {
-        showAppAlert('Stock In Not Ready', 'Sheet endpoint is not configured. Admin: add the Apps Script URL and secret in Settings.');
+        showAppAlert('Sheet Not Set Up', 'Admin: add Sheet endpoint URL and secret in Settings.');
         return;
     }
     const payload = built.payload;
@@ -290,8 +290,8 @@ export async function saveStockIn() {
         try {
             await writeAuditOnce(payload, actor, 'verified');
         } catch (_) {
-            showAppAlert('Saved — Audit Pending',
-                'Stock In is saved to the Sheet. Audit could not be recorded. Save again to retry the audit; it will not duplicate.');
+            showAppAlert('Saved · Audit Pending',
+                'Saved to Sheet. Audit not recorded. Save again to retry audit — no duplicate.');
             return;
         }
         closeModal('modal-stock-in');

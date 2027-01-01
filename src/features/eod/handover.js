@@ -143,7 +143,7 @@ export function validateDeclare(input = {}) {
 export function validateApprove(record, input = {}) {
     const errors = [];
     if (!record || record.status !== 'declared') {
-        errors.push('Nothing to approve for this agent.');
+        errors.push('Nothing to approve.');
     }
     const receivedCash = amountCheck(
         input.receivedCash ?? record?.declaredCash, 'Received cash', errors);
@@ -153,7 +153,7 @@ export function validateApprove(record, input = {}) {
         || receivedMfs !== round2(record.declaredMfs));
     const reason = clean(input.reason).slice(0, 120);
     if (corrected && reason.length < 3) {
-        errors.push('Reason is required when the received amount differs.');
+        errors.push('Reason required — amount differs.');
     }
     return {
         ok: !errors.length, errors,
@@ -171,7 +171,7 @@ export function validateFinalCount(summary, input = {}) {
     const mfsDiff = finalMfsCount === null ? 0
         : round2(finalMfsCount - num(summary?.approvedMfs));
     if ((cashDiff !== 0 || mfsDiff !== 0) && reason.length < 3) {
-        errors.push('Reason is required when the final count differs.');
+        errors.push('Reason required — final count differs.');
     }
     return {
         ok: !errors.length, errors,
@@ -298,9 +298,9 @@ export function handoverSummary(records = [], agentUids = [], finalCount = null)
                     ? round2(finalCount.finalMfsCount) : approvedMfs, source: 'Count' }] : [])
         ] : [],
         detail: ready ? ''
-            : expected.length === 0 ? 'No agent handover yet.'
+            : expected.length === 0 ? 'No handover yet.'
             : pending.length ? `Waiting: ${[...new Map(pending.map(r =>
                 [clean(r.name).toLowerCase(), r.name])).values()].join(', ')}`
-            : 'Final cash count is missing.'
+            : 'Final count missing.'
     };
 }

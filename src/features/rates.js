@@ -740,7 +740,7 @@ function canManageRates() {
 
 function requireRatesManager() {
     if (canManageRates()) return true;
-    showAppAlert("Access Denied", "🔒 Only a Center Manager, Admin or System Owner can change call rate packages.");
+    showAppAlert("Access Denied", "Center Manager, Admin or Owner only.");
     return false;
 }
 
@@ -905,8 +905,8 @@ export function renderRatesList() {
         container.innerHTML = `
             <div class="empty-state" style="padding: 48px 20px;">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
-                <p>No data available</p>
-                <span>Call rates for this operator have not been imported yet.</span>
+                <p>No Rates</p>
+                <span>Not imported yet.</span>
             </div>`;
         return;
     }
@@ -952,7 +952,7 @@ export function renderRatesList() {
         } else {
             countBar.style.display = 'flex';
             countBar.innerHTML = isFiltered
-                ? `<span>Showing ${packageNames.length} of ${totalPackages} GP package${totalPackages === 1 ? '' : 's'}</span><button type="button" class="ledger-reset-link" onclick="Amolnama.resetRatesFilters()">Reset</button>`
+                ? `<span>${packageNames.length}/${totalPackages} packages</span><button type="button" class="ledger-reset-link" onclick="Amolnama.resetRatesFilters()">Reset Filters</button>`
                 : `<span>${packageNames.length} GP package${packageNames.length === 1 ? '' : 's'}</span>`;
         }
     }
@@ -962,7 +962,7 @@ export function renderRatesList() {
             <div class="empty-state" style="padding: 48px 20px;">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                 <p>No packages matched</p>
-                <span>Try searching for another keyword or reset the call type filter.</span>
+                <span>Try another search, or reset filter.</span>
                 ${isFiltered ? `<button type="button" class="btn-outline" style="height: auto; padding: 8px 16px; font-size: 0.82rem; margin-top: 12px;" onclick="Amolnama.resetRatesFilters()">Reset Filters</button>` : ''}
             </div>`;
         return;
@@ -1020,8 +1020,8 @@ export function renderRatesList() {
                         ${noteHtml}
                     </div>
                     <div class="rate-price-pill">
-                        <div class="rate-price-main">${roundMoney(num(rate.tariffWithTax)).toFixed(2)} <span style="font-size: 0.72rem; font-weight: 500; opacity: 0.8;">Tk/min</span></div>
-                        <div class="rate-price-base">Base: ${roundMoney(num(rate.tariffExceptTax)).toFixed(2)} Tk</div>
+                        <div class="rate-price-main">৳${roundMoney(num(rate.tariffWithTax)).toFixed(2)} <span style="font-size: 0.72rem; font-weight: 500; opacity: 0.8;">/min</span></div>
+                        <div class="rate-price-base">Base ৳${roundMoney(num(rate.tariffExceptTax)).toFixed(2)}</div>
                     </div>
                 </div>
             `;
@@ -1118,8 +1118,8 @@ export function renderManageRatesDashboard({ immediate = false } = {}) {
     if (uniquePackages.length === 0) {
         listContainer.innerHTML = `
             <div class="empty-state" style="padding: 40px 20px;">
-                <p>No packages registered</p>
-                <span>Tap + New Package above to create your first SIM rate package.</span>
+                <p>No Packages</p>
+                <span>Tap + New Package to add one.</span>
             </div>
         `;
         return;
@@ -1197,7 +1197,7 @@ export function addRateRow(rateData = null) {
     
     row.innerHTML = `
         <div class="editor-rate-row-header">
-            <span style="font-size: 0.8rem; font-weight: 800; color: var(--accent-color); text-transform: uppercase;">Rate configuration</span>
+            <span style="font-size: 0.8rem; font-weight: 800; color: var(--accent-color); text-transform: uppercase;">Rate</span>
             <button class="delete-btn" style="color: var(--danger-text); font-size: 0.85rem; font-weight: 700; padding: 4px 8px; border: 1px solid var(--danger-border); background: var(--danger-bg); border-radius: 8px;" onclick="document.getElementById('${rowId}').remove()">Remove</button>
         </div>
         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px;">
@@ -1205,12 +1205,12 @@ export function addRateRow(rateData = null) {
                 <label class="admin-label" for="${rowId}-calltype" style="font-size: 0.72rem; margin-bottom: 4px;">Call / Rate Type *</label>
                 <select id="${rowId}-calltype" class="pos-select edit-rate-calltype" style="padding: 8px 12px; height: auto; font-size: 0.85rem; border-radius: 10px;">
                     <option value="GP-Any net" ${callType === 'GP-Any net' ? 'selected' : ''}>GP-Any net</option>
-                    <option value="FnF (GP- Any net)" ${callType.includes('FnF') && !callType.includes('SFnF') ? 'selected' : ''}>FnF (GP- Any net)</option>
-                    <option value="SFnF (GP- GP)" ${callType.includes('SFnF') ? 'selected' : ''}>SFnF (GP- GP)</option>
+                    <option value="FnF (GP- Any net)" ${callType.includes('FnF') && !callType.includes('SFnF') ? 'selected' : ''}>FnF (GP-Any net)</option>
+                    <option value="SFnF (GP- GP)" ${callType.includes('SFnF') ? 'selected' : ''}>SFnF (GP-GP)</option>
                     <option value="SMS" ${callType === 'SMS' ? 'selected' : ''}>SMS</option>
-                    <option value="Custom" ${!['GP-Any net', 'SMS'].includes(callType) && !callType.includes('FnF') && callType !== '' ? 'selected' : ''}>Custom (Define Below)</option>
+                    <option value="Custom" ${!['GP-Any net', 'SMS'].includes(callType) && !callType.includes('FnF') && callType !== '' ? 'selected' : ''}>Custom</option>
                 </select>
-                <input type="text" aria-label="Custom call type" class="pos-input edit-rate-custom-calltype" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px; margin-top: 6px; display: ${(!['GP-Any net', 'SMS'].includes(callType) && !callType.includes('FnF') && callType !== '') ? 'block' : 'none'};" placeholder="e.g. SFnF (GP- Any net)" value="${escapeHtml(callType)}">
+                <input type="text" aria-label="Custom call type" class="pos-input edit-rate-custom-calltype" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px; margin-top: 6px; display: ${(!['GP-Any net', 'SMS'].includes(callType) && !callType.includes('FnF') && callType !== '') ? 'block' : 'none'};" placeholder="e.g. SFnF (GP-Any net)" value="${escapeHtml(callType)}">
             </div>
             <div style="min-width: 0;">
                 <label class="admin-label" for="${rowId}-fnf" style="font-size: 0.72rem; margin-bottom: 4px;">FnF Count</label>
@@ -1231,17 +1231,17 @@ export function addRateRow(rateData = null) {
 
         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px;">
             <div style="min-width: 0;">
-                <label class="admin-label" for="${rowId}-pulse" style="font-size: 0.72rem; margin-bottom: 4px;">Pulse (Seconds / Char)</label>
-                <input type="text" id="${rowId}-pulse" class="pos-input edit-rate-pulse" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. 10 or 160 characters" value="${escapeHtml(pulse)}">
+                <label class="admin-label" for="${rowId}-pulse" style="font-size: 0.72rem; margin-bottom: 4px;">Pulse (sec/char)</label>
+                <input type="text" id="${rowId}-pulse" class="pos-input edit-rate-pulse" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. 10 sec / 160 chars" value="${escapeHtml(pulse)}">
             </div>
             <div style="min-width: 0;">
                 <label class="admin-label" for="${rowId}-slot" style="font-size: 0.72rem; margin-bottom: 4px;">Time Slot</label>
-                <input type="text" id="${rowId}-slot" class="pos-input edit-rate-timeslot" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. 24 Hrs" value="${escapeHtml(slot)}">
+                <input type="text" id="${rowId}-slot" class="pos-input edit-rate-timeslot" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. 24 hrs" value="${escapeHtml(slot)}">
             </div>
         </div>
 
         <div>
-            <label class="admin-label" for="${rowId}-note" style="font-size: 0.72rem; margin-bottom: 4px;">Rate Specific Note (Optional)</label>
+            <label class="admin-label" for="${rowId}-note" style="font-size: 0.72rem; margin-bottom: 4px;">Note (Optional)</label>
             <input type="text" id="${rowId}-note" class="pos-input edit-rate-note" style="padding: 8px 12px; font-size: 0.85rem; border-radius: 10px;" placeholder="e.g. Tariff changed from 10 Jan 2025" value="${escapeHtml(note)}">
         </div>
     `;
@@ -1319,13 +1319,13 @@ export async function savePackageData() {
     const packageName = nameInput.value.trim();
     if (!packageName || packageName.length > MAX_PACKAGE_NAME_LENGTH) {
         markInputError(nameInput);
-        showAppAlert("Input Required", `Please enter a package name (${MAX_PACKAGE_NAME_LENGTH} characters or fewer).`);
+        showAppAlert("Input Required", `Package name required (max ${MAX_PACKAGE_NAME_LENGTH} characters).`);
         return;
     }
 
     const rateRows = document.querySelectorAll('.editor-rate-row');
     if (rateRows.length === 0) {
-        showAppAlert("Rates Required", "Please add at least one rate configuration.");
+        showAppAlert("Rates Required", "Add at least one rate.");
         return;
     }
 
@@ -1388,13 +1388,13 @@ export async function savePackageData() {
     });
 
     if (!isValid) {
-        showAppAlert("Validation Error", `Please enter a valid Call Type, FnF count (0-${MAX_FNF_COUNT}) and tariffs between 0 and ${MAX_RATE_VALUE}.`);
+        showAppAlert("Check Rates", `Check Call Type, FnF count (0–${MAX_FNF_COUNT}), tariffs (0–${MAX_RATE_VALUE}).`);
         return;
     }
 
     const saveBtn = document.querySelector('#modal-package-form button[onclick*="savePackageData"]');
     isSavingPackage = true;
-    setButtonLoading(saveBtn, true, 'Saving...');
+    setButtonLoading(saveBtn, true, 'Saving…');
 
     try {
         const ratesRef = doc(db, 'global', 'rates');
@@ -1418,11 +1418,11 @@ export async function savePackageData() {
         activeRatesList = mergedRates;
         safeStorageSet('amolnama_cache_rates', activeRatesList);
         writeRatesAuditLog('rates_package_saved', packageName, newRates.length);
-        showFlashMessage("Package saved successfully!");
+        showFlashMessage("Package saved.");
         closePackageForm();
     } catch (err) {
         console.error("Error saving call rates to Firestore", err);
-        showAppAlert("Database Error", "Could not save package rates to the database. Check connection.");
+        showAppAlert("Save Failed", "Could not save rates. Check connection.");
     } finally {
         isSavingPackage = false;
         setButtonLoading(saveBtn, false);
@@ -1441,14 +1441,14 @@ export async function deletePackage() {
 
     showAppAlert(
         "Confirm Delete",
-        `Are you sure you want to permanently delete the package "${packageName}" and all its call rates?`,
+        `Delete package "${packageName}" and all its rates? Permanent.`,
         true,
         async () => {
             if (isSavingPackage) return;
             if (!requireRatesManager()) return;
             isSavingPackage = true;
             const deleteBtn = document.getElementById('btn-delete-package');
-            setButtonLoading(deleteBtn, true, 'Deleting...');
+            setButtonLoading(deleteBtn, true, 'Deleting…');
 
             try {
                 const ratesRef = doc(db, 'global', 'rates');
@@ -1471,11 +1471,11 @@ export async function deletePackage() {
                 activeRatesList = mergedRates;
                 safeStorageSet('amolnama_cache_rates', activeRatesList);
                 writeRatesAuditLog('rates_package_deleted', packageName, removedCount);
-                showFlashMessage("Package deleted successfully!");
+                showFlashMessage("Package deleted.");
                 closePackageForm();
             } catch (err) {
                 console.error("Error deleting call rates from Firestore", err);
-                showAppAlert("Database Error", "Could not delete package. Check connection.");
+                showAppAlert("Delete Failed", "Could not delete package. Check connection.");
             } finally {
                 isSavingPackage = false;
                 setButtonLoading(deleteBtn, false);

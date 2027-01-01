@@ -51,7 +51,7 @@ test('recycle guards, archive warning, debounce, Dhaka dates, tel sanitize', () 
     assert.match(recycle, /RECYCLE_DELETE_ROLES = \['admin', 'owner'\]/); // old rule restored
     assert.match(recycle, /requireApprovedLoggedIn\(\)/);
     assert.match(recycle, /limit\(101\)/);
-    assert.match(recycle, /Archive shows latest 100/);
+    assert.match(recycle, /Archive: latest 100/);
     assert.match(recycle, /debounce\(\(\) => renderRecycleList\(\), 150\)/);
     assert.match(recycle, /getBusinessTomorrowISODate\(\)/);
     assert.match(recycle, /sanitizePhoneForTel\(sim\.alternativeNumber\)/);

@@ -66,7 +66,7 @@ export function currentActor() {
 function assertActor(actor) {
     if (!actor.uid) throw new EodSubmitError('Not signed in.');
     if (AppState.isImpersonating) {
-        throw new EodSubmitError('Stop impersonation first, so the audit names the real actor.');
+        throw new EodSubmitError('Return to your Admin account first.');
     }
 }
 
@@ -74,16 +74,16 @@ function wrap(error, fallback) {
     if (error instanceof EodSubmitError) return error;
     const code = String(error?.code || '');
     if (code.includes('permission-denied')) {
-        return new EodSubmitError('Permission denied by Firestore rules. Nothing was changed.', code);
+        return new EodSubmitError('Blocked by rules. Nothing changed.', code);
     }
     if (code.includes('unavailable') || code.includes('network')) {
-        return new EodSubmitError('Connection problem. Nothing was changed. Try again.', code);
+        return new EodSubmitError('Connection problem. Nothing changed.', code);
     }
-    return new EodSubmitError(fallback || 'Could not save. Nothing was changed. Try again.', code);
+    return new EodSubmitError(fallback || 'Could not save. Nothing changed.', code);
 }
 
 async function guard(key, fn) {
-    if (inFlight.has(key)) throw new EodSubmitError('Saving… please wait.');
+    if (inFlight.has(key)) throw new EodSubmitError('Saving…');
     inFlight.add(key);
     try { return await fn(); } finally { inFlight.delete(key); }
 }
@@ -95,7 +95,7 @@ export async function postEndpoint(config, payload, {
     fetchImpl = (typeof fetch !== 'undefined' ? fetch : null),
     timeoutMs = 30000
 } = {}) {
-    if (!fetchImpl) throw new EodSubmitError('Network is not available on this device.');
+    if (!fetchImpl) throw new EodSubmitError('Network unavailable.');
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     let response;
@@ -109,10 +109,10 @@ export async function postEndpoint(config, payload, {
     } catch (error) {
         if (error && error.name === 'AbortError') {
             throw new EodSubmitError(
-                'Sheet endpoint timed out. The write may or may not have happened; retry Final Submit — it is safe to repeat.');
+                'Sheet timed out. Retry Final Submit — safe to repeat.');
         }
         throw new EodSubmitError(
-            'Sheet endpoint could not be reached. Check connection, then retry Final Submit — it is safe to repeat.');
+            'Sheet unreachable. Check connection, retry — safe to repeat.');
     } finally {
         if (timer) clearTimeout(timer);
     }
@@ -120,7 +120,7 @@ export async function postEndpoint(config, payload, {
     try { data = await response.json(); } catch (_) { data = null; }
     if (!data || typeof data !== 'object') {
         throw new EodSubmitError(
-            'Sheet endpoint returned an unreadable response. Retry Final Submit — it is safe to repeat.');
+            'Sheet reply unreadable. Retry — safe to repeat.');
     }
     if (data.ok !== true) {
         // Surface the endpoint's specific reason, never the secret.
@@ -159,7 +159,7 @@ export async function finalSubmit(ctx) {
     const actor = ctx.actor || currentActor();
     assertActor(actor);
     if (!canSubmitDay(actor.role)) {
-        throw new EodSubmitError('Only Admin, Manager or Owner can Final Submit.');
+        throw new EodSubmitError('Admin, Manager or Owner only.');
     }
     const config = ctx.config || endpointConfig(AppState);
     const version = submitVersion(ctx.dayState);
@@ -181,7 +181,7 @@ export async function finalSubmit(ctx) {
     if (!checklist.ok) {
         const failed = checklist.items.find(i => !i.ok);
         throw new EodSubmitError(
-            (failed && failed.detail) || 'Checklist is not complete. Day cannot submit yet.');
+            (failed && failed.detail) || 'Checklist incomplete. Cannot submit yet.');
     }
 
     return guard(`submit_${payload.submitId}`, async () => {
@@ -218,26 +218,26 @@ export async function finalSubmit(ctx) {
                     if (existing.submitId === payload.submitId) {
                         return { alreadySubmitted: true, dayState: normalizeDayState(existing) };
                     }
-                    throw new EodSubmitError('Day is already submitted. Admin can reopen it.');
+                    throw new EodSubmitError('Already submitted. Admin can reopen.');
                 }
                 if (isLockedState(existing && existing.state)
                     && existing.submitId && existing.submitId !== payload.submitId) {
                     throw new EodSubmitError(
-                        'Day is locked with a pending submit. Retry that submit, or Admin reopen first.');
+                        'Locked · Pending Submit. Retry, or Admin reopen.');
                 }
                 const existingVersion = Number(existing && existing.version) || 0;
                 const expected = isLockedState(existing && existing.state)
                     ? Math.max(1, existingVersion) : existingVersion + 1;
                 if (expected !== version) {
-                    throw new EodSubmitError('Day state changed. Re-upload the report and try again.');
+                    throw new EodSubmitError('Day state changed. Re-upload report.');
                 }
                 if (subSnap.exists()) {
                     const sub = subSnap.data();
                     if (sub.quantitiesHash !== payload.quantitiesHash) {
-                        throw new EodSubmitError('Submit record exists with different quantities.');
+                        throw new EodSubmitError('Submit record differs. Admin check needed.');
                     }
                     if (sub.status === 'reversed') {
-                        throw new EodSubmitError('This submit was reversed. Re-upload the report and submit again.');
+                        throw new EodSubmitError('Submit reversed. Re-upload report, submit again.');
                     }
                     if (sub.status === 'verified') {
                         return { alreadySubmitted: true, dayState: normalizeDayState(existing) };
@@ -282,7 +282,7 @@ export async function finalSubmit(ctx) {
             if (!verification.ok) {
                 throw new EodSubmitError(
                     `Sheet read-back does not match: ${verification.mismatches[0]} `
-                    + 'Day stays locked. Retry Final Submit, or Admin reopen to reverse.');
+                    + 'Day locked. Retry, or Admin reopen.');
             }
         } catch (error) {
             // Record the failed attempt; day stays locked. Recording
@@ -348,8 +348,8 @@ export async function finalSubmit(ctx) {
             return { submitted: true, duplicate: Boolean(proof.duplicate), dayState, payload, proof };
         } catch (error) {
             throw wrap(error,
-                'Sheet was written and verified, but the submitted state could not be saved. '
-                + 'Day stays locked; retry Final Submit — it is safe to repeat.');
+                'Sheet verified, state not saved. '
+                + 'Day locked; retry — safe to repeat.');
         }
     });
 }
@@ -390,7 +390,7 @@ export async function reopenSubmittedDay(ctx, reasonInput) {
     const actor = ctx.actor || currentActor();
     assertActor(actor);
     if (!canReopenDay(actor.role)) {
-        throw new EodSubmitError('Only Admin can reopen a submitted day.');
+        throw new EodSubmitError('Admin only.');
     }
     const reasonCheck = validateReason(reasonInput);
     if (!reasonCheck.ok) throw new EodSubmitError(reasonCheck.error);
@@ -403,9 +403,9 @@ export async function reopenSubmittedDay(ctx, reasonInput) {
         try {
             const snap = await getDoc(dayRef);
             existing = snap.exists() ? snap.data() : null;
-        } catch (error) { throw wrap(error, 'Day state could not be loaded.'); }
+        } catch (error) { throw wrap(error, 'Could not load day state.'); }
         if (!isLockedState(existing && existing.state) || !existing.submitId) {
-            throw new EodSubmitError('Day has no Sheet submit to reverse.');
+            throw new EodSubmitError('No Sheet submit to reverse.');
         }
         const submitId = existing.submitId;
         const reversal = buildReversalPayload({
@@ -416,7 +416,7 @@ export async function reopenSubmittedDay(ctx, reasonInput) {
             { fetchImpl: ctx.fetchImpl });
         if (proof.submitId !== submitId) {
             throw new EodSubmitError(
-                'Sheet reversal proof does not match. Day stays locked.');
+                'Reversal proof mismatch. Day locked.');
         }
 
         const at = new Date().toISOString();
@@ -434,7 +434,7 @@ export async function reopenSubmittedDay(ctx, reasonInput) {
                 const current = daySnap.exists() ? daySnap.data() : null;
                 if (!isLockedState(current && current.state)
                     || current.submitId !== submitId) {
-                    throw new EodSubmitError('Day state changed. Reload and try again.');
+                    throw new EodSubmitError('Day state changed. Reload.');
                 }
                 if (subSnap.exists() && subSnap.data().status !== 'reversed') {
                     txn.update(submissionRef, {
@@ -475,8 +475,8 @@ export async function reopenSubmittedDay(ctx, reasonInput) {
             return { reopened: true, version, dayState, proof };
         } catch (error) {
             throw wrap(error,
-                'Sheet values were restored, but the day could not be unlocked. '
-                + 'Retry Reopen — it is safe to repeat.');
+                'Sheet restored, day still locked. '
+                + 'Retry Reopen — safe to repeat.');
         }
     });
 }

@@ -43,9 +43,9 @@ test('decision: offline cash/stock blocked with Connection required, never queue
     assert.equal(offlineBlock('Cash actions', { onLine: true }), null);
     assert.equal(offlineBlock('Cash actions', null), null);
     assert.match(offlineBlock('Stock In', { onLine: false }),
-        /Stock In needs an internet connection\. Nothing was saved\./);
+        /Stock In needs internet\. Nothing saved\./);
     assert.equal(connectionRequiredMessage('Cash Handover'),
-        'Cash Handover needs an internet connection. Nothing was saved. Connect and try again.');
+        'Cash Handover needs internet. Nothing saved. Connect and try again.');
     const transfers = readFileSync('src/features/transfers.js', 'utf8');
     for (const action of ['Cash actions', 'Main stock entry', 'Stock return',
         'Desk-to-desk transfer', 'Force transfer']) {
@@ -80,8 +80,8 @@ test('decision: self-approve handover allowed for Admin/Manager/Owner', () => {
 
 test('decision: duplicate accounts use Disable/Delete guidance, no merge tool', () => {
     const admin = readFileSync('src/features/admin.js', 'utf8');
-    assert.ok(admin.includes('Duplicate accounts:'));
+    assert.ok(admin.includes('⚠ Duplicates:'));
     assert.ok(admin.includes('Disable or Delete the other'));
-    assert.ok(admin.includes('History is never merged or deleted automatically.'));
+    assert.ok(admin.includes('History never merges automatically.'));
     assert.doesNotMatch(admin, /mergeDuplicate|mergeAccounts|Merge accounts/);
 });

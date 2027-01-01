@@ -53,9 +53,9 @@ export const STATUS_META = {
     'qty-diff': { label: 'Qty', severity: 'warn' },
     'amount-diff': { label: 'Amount', severity: 'warn' },
     'report-only': { label: 'To Sheet', severity: 'info' },
-    'app-only': { label: 'App only', severity: 'info' },
+    'app-only': { label: 'App Only', severity: 'info' },
     'excluded-info': { label: 'Excluded', severity: 'muted' },
-    'unmapped-agent': { label: 'Unknown agent', severity: 'bad' }
+    'unmapped-agent': { label: 'Unknown Agent', severity: 'bad' }
 };
 export const severityOf = (status) => (STATUS_META[status] || {}).severity || 'muted';
 export const isDifference = (row) => ['bad', 'warn'].includes(severityOf(row && row.status));
@@ -340,14 +340,14 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         <div class="eod-tiles">
             <div class="eod-tile"><strong class="${diffs.length ? 'eod-bad' : 'eod-ok'}">${diffs.length}</strong><span>Differences</span></div>
             <div class="eod-tile"><strong>${fmt(state.match.totals?.matchedCount)}</strong><span>Matched</span></div>
-            <div class="eod-tile"><strong>৳${fmt(aggregate.recon?.reportGross)}</strong><span>Report gross</span></div>
+            <div class="eod-tile"><strong>৳${fmt(aggregate.recon?.reportGross)}</strong><span>Report Gross</span></div>
         </div>
         ${state.dayState?.state === 'submitted' ? `<div class="eod-submitted" role="status">✓ Submitted
             <span class="muted">Sheet tab ${escapeHtml(state.dayState.sheet?.tab || '')} · ${escapeHtml(state.dayState.by?.name || '')} · ${escapeHtml(String(state.dayState.at || '').slice(0, 16).replace('T', ' '))}</span>
             ${canReopenDay(AppState.currentUserRole)
                 ? `<button type="button" class="eod-undo" data-eod-reopen ${state.busy ? 'disabled' : ''}>Reopen</button>`
                 : '<span class="muted">Admin can reopen</span>'}
-        </div>` : locked() ? `<div class="eod-locked" role="status">🔒 Locked${state.dayState.submitId ? ' · Submit pending' : ''}
+        </div>` : locked() ? `<div class="eod-locked" role="status">🔒 Locked${state.dayState.submitId ? ' · Pending Submit' : ''}
             <span class="muted">${escapeHtml(state.dayState.by?.name || '')} · ${escapeHtml(String(state.dayState.at || '').slice(0, 16).replace('T', ' '))}</span>
             ${canReopenDay(AppState.currentUserRole)
                 ? `<button type="button" class="eod-undo" data-eod-reopen ${state.busy ? 'disabled' : ''}>Reopen</button>`
@@ -358,14 +358,14 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         ${(aggregate.unmappedItems || []).length
             ? `<div class="eod-error" role="alert">⚠ Unmapped: ${(aggregate.unmappedItems || []).map(escapeHtml).join(', ')}</div>` : ''}
         <details class="eod-fold">
-            <summary>File check <span class="${proof.balanced ? 'eod-ok' : 'eod-bad'}">${proof.balanced ? '✓' : '⚠'}</span>
+            <summary>File Check <span class="${proof.balanced ? 'eod-ok' : 'eod-bad'}">${proof.balanced ? '✓' : '⚠'}</span>
                 <span class="muted">${fmt(proof.source)} rows</span><span class="chev">▾</span></summary>
             <div class="eod-proof">
                 <div>Rows<strong>${fmt(proof.source)}</strong></div>
                 <div>Counted<strong>${fmt(proof.counted)}</strong></div>
                 <div>Duplicates<strong>${fmt(proof.dup)}</strong></div>
                 <div>Skipped<strong>${fmt(proof.skipped)}</strong></div>
-                <div>App sales<strong>৳${fmt(state.match.totals?.appSalesAmount)}</strong></div>
+                <div>App Sales<strong>৳${fmt(state.match.totals?.appSalesAmount)}</strong></div>
             </div>
         </details>
         <div class="eod-tools">
@@ -383,7 +383,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         ${canModify && !locked() ? `<div class="eod-check" aria-label="Lock checklist">
             ${checklist.items.map(i => `<div><span class="${i.ok ? 'eod-ok' : 'eod-bad'}">${i.ok ? '✓' : '⚠'}</span>
                 ${escapeHtml(i.label)}${i.detail ? `<span class="detail">${escapeHtml(i.detail)}</span>` : ''}</div>`).join('')}
-            ${checklist.accepted ? `<div><span class="eod-ok">✓</span>Accepted variances<span class="detail" style="color:var(--text-secondary)">${checklist.accepted}</span></div>` : ''}
+            ${checklist.accepted ? `<div><span class="eod-ok">✓</span>Accepted Variances<span class="detail" style="color:var(--text-secondary)">${checklist.accepted}</span></div>` : ''}
         </div>` : ''}
         <div class="eod-actions">
             ${canModify && !locked()
@@ -406,7 +406,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                 if (state.busy) return;
                 try {
                     const row = (state.match.rows || [])[Number(btn.dataset.eodRow)];
-                    if (!row) throw new Error('Row not found. Re-upload the report.');
+                    if (!row) throw new Error('Row not found. Re-upload report.');
                     if (btn.dataset.eodAction === 'accept') openAcceptSheet(row);
                     else openSheet(btn.dataset.eodAction, row);
                 } catch (err) {
@@ -430,7 +430,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                 if (state.busy) return;
                 try {
                     const audit = (state.history || []).find(h => h.key === btn.dataset.eodUndo);
-                    if (!audit) throw new Error('History entry not found. Reload History.');
+                    if (!audit) throw new Error('Entry not found. Reload History.');
                     openUndoSheet(audit);
                 } catch (err) {
                     state.error = err.message || 'Could not open. Try again.';
@@ -467,8 +467,8 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                 } catch (err) {
                     state.history = [];
                     state.historyError = String(err?.code || '').includes('permission-denied')
-                        ? 'History blocked by Firestore rules (reconciliations collection not allowed yet).'
-                        : 'History could not be loaded.';
+                        ? 'History blocked by rules. Admin: publish updated rules.'
+                        : 'Could not load History.';
                 }
                 render();
             });
@@ -536,7 +536,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         const isErs = row.item === 'ERS';
         const candidates = action === 'add' ? [] : M.candidateTxs(row, state.transactions, dateStr);
         if (action !== 'add' && !candidates.length) {
-            state.error = 'No app entry found for this row. Re-upload the report to re-check.';
+            state.error = 'No app entry. Re-upload report.';
             state.notice = '';
             render();
             return;
@@ -557,7 +557,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
             : candidates.length === 1
                 ? `<div class="sub">Entry: ${escapeHtml(selected.time || '')} · ${fmt(selected.qty)} × ${escapeHtml(selected.name || row.item)} · ৳${fmt(selected.amount)} · ${escapeHtml(selected.payment || '')}</div>`
                 : '';
-        const qtyField = action === 'delete' || isErs ? '' : `<label class="eod-field">Quantity
+        const qtyField = action === 'delete' || isErs ? '' : `<label class="eod-field">Qty
             <input type="number" data-sheet-qty inputmode="numeric" min="1" step="1" value="${escapeHtml(prefill.qty)}"></label>`;
         const amountField = action === 'delete' ? '' : `<label class="eod-field">Amount (৳)
             <input type="number" data-sheet-amount inputmode="decimal" min="0" step="0.01" value="${escapeHtml(prefill.amount)}"></label>`;
@@ -567,7 +567,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                 <button type="button" data-sheet-pay="MFS" aria-pressed="false">MFS</button>
             </div></div>` : '';
         const warn = action === 'delete'
-            ? '<div class="sub">Moves the entry to Trash. Undo stays available in History.</div>' : '';
+            ? '<div class="sub">Moves to Trash. Undo in History.</div>' : '';
         const { back, close, showError, confirmBtn } = sheetShell(title, sub,
             `${entryPicker}${warn}${qtyField}${amountField}${payField}
             <label class="eod-field">Reason (required)
@@ -632,7 +632,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
             `${audit.item} · ${fmt(audit.before?.q)} · ৳${fmt(audit.before?.a)} → ${audit.after?.del ? 'Trash' : `${fmt(audit.after?.q)} · ৳${fmt(audit.after?.a)}`}`,
             `<label class="eod-field">Reason (optional)
                 <input type="text" data-sheet-reason maxlength="120" placeholder="Undo" autocomplete="off"></label>`,
-            'Undo change', false);
+            'Undo', false);
         confirmBtn.addEventListener('click', async () => {
             if (state.busy) return;
             const reason = back.querySelector('[data-sheet-reason]').value;
@@ -652,7 +652,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
             } catch (err) {
                 state.busy = false;
                 confirmBtn.disabled = false;
-                confirmBtn.textContent = 'Undo change';
+                confirmBtn.textContent = 'Undo';
                 showError(err.message || String(err));
             }
         });
@@ -664,7 +664,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
             `${row.item} · Report ${fmt(row.reportQty)} · ৳${fmt(row.reportAmount)} | App ${fmt(row.appQty)} · ৳${fmt(row.appAmount)}`,
             `<label class="eod-field">Reason (required)
                 <input type="text" data-sheet-reason maxlength="120" placeholder="Short reason" autocomplete="off"></label>`,
-            'Accept variance', false);
+            'Accept', false);
         confirmBtn.addEventListener('click', async () => {
             if (state.busy) return;
             const reason = back.querySelector('[data-sheet-reason]').value;
@@ -676,11 +676,11 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                 state.variances = result.variances;
                 if (state.dayState) state.dayState = { ...state.dayState, variances: result.variances };
                 state.busy = false; close();
-                state.notice = 'Variance accepted'; state.error = '';
+                state.notice = 'Variance Accepted'; state.error = '';
                 render();
             } catch (err) {
                 state.busy = false; confirmBtn.disabled = false;
-                confirmBtn.textContent = 'Accept variance';
+                confirmBtn.textContent = 'Accept';
                 showError(err.message || String(err));
             }
         });
@@ -692,11 +692,11 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
             variances: state.variances, dayState: state.dayState
         });
         if (!checklist.ok) {
-            state.error = checklist.items.find(i => !i.ok)?.detail || 'Checklist is not complete.';
+            state.error = checklist.items.find(i => !i.ok)?.detail || 'Checklist incomplete.';
             render(); return;
         }
         const { close, showError, confirmBtn } = sheetShell(
-            'Lock Day', `${dateStr} · Entries cannot change after lock. Admin can reopen.`,
+            'Lock Day', `${dateStr} · Entries locked after this. Admin can reopen.`,
             `<div class="eod-check">${checklist.items.map(i =>
                 `<div><span class="eod-ok">✓</span>${escapeHtml(i.label)}</div>`).join('')}</div>`,
             '🔒 Lock Day', false);
@@ -712,7 +712,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                 });
                 setDayState(result.dayState);
                 state.busy = false; close();
-                state.notice = result.alreadyLocked ? 'Already locked' : 'Day locked';
+                state.notice = result.alreadyLocked ? 'Already Locked' : 'Day Locked';
                 state.error = '';
                 render();
             } catch (err) {
@@ -728,7 +728,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         const { back, close, showError, confirmBtn } = sheetShell(
             'Reopen Day',
             hasSubmit
-                ? `${dateStr} · Sheet values are restored first, then entries can change.`
+                ? `${dateStr} · Sheet restored first, then entries can change.`
                 : `${dateStr} · Entries can change again.`,
             `<label class="eod-field">Reason (required)
                 <input type="text" data-sheet-reason maxlength="120" placeholder="Short reason" autocomplete="off"></label>`,
@@ -750,7 +750,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                 }
                 setDayState(result.dayState);
                 state.busy = false; close();
-                state.notice = hasSubmit ? 'Sheet restored · Day reopened' : 'Day reopened';
+                state.notice = hasSubmit ? 'Sheet Restored · Day Reopened' : 'Day Reopened';
                 state.error = '';
                 render();
             } catch (err) {
@@ -768,7 +768,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         try {
             [submitModule] = await loadSubmit();
         } catch (err) {
-            state.error = 'Final Submit could not load. Check connection and try again.';
+            state.error = 'Final Submit could not load. Check connection.';
             state.notice = '';
             render();
             return;
@@ -785,7 +785,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                 loaded.records, ho.handoverRoster(loaded.rosterUsers || [], [...expected.values()]), loaded.finalCount);
         } catch (err) {
             handoverSummary = { ready: false, sheetHandovers: [],
-                detail: 'Cash handover could not be loaded.' };
+                detail: 'Cash Handover could not load.' };
         }
         const { payload, errors: buildErrors, sheetUnmapped } =
             submitModule.buildSubmitPayload({
@@ -804,7 +804,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         ];
         const unknownDevices = submitModule.unknownDeviceModels(payload, knownModels);
         const unknownWarning = unknownDevices.length
-            ? `<div class="eod-warn" role="alert">⚠ Not in Master: ${unknownDevices.map(escapeHtml).join(', ')} — profit will be wrong until Stock In.</div>`
+            ? `<div class="eod-warn" role="alert">⚠ Unknown model: ${unknownDevices.map(escapeHtml).join(', ')} — profit wrong until Stock In.</div>`
             : '';
         const qtyRows = (items) => items.filter(i => i.qty > 0).map(i =>
             `<div>${escapeHtml(i.name)}<span class="src">${escapeHtml(i.source)}</span><span class="qty">${fmt(i.qty)}</span></div>`).join('')
@@ -817,16 +817,16 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
             <div class="eod-preview" aria-label="Sheet preview">
                 <h5>Products · Sheet tab ${escapeHtml(payload.tab)}</h5>${qtyRows(payload.products)}
                 <h5>Services</h5>${qtyRows(payload.services)}
-                <div>ERS amount<span class="src">Report</span><span class="qty">৳${fmt(payload.ersAmount)}</span></div>
+                <div>ERS Amount<span class="src">Report</span><span class="qty">৳${fmt(payload.ersAmount)}</span></div>
                 ${payload.devices.length ? `<h5>Devices</h5>${payload.devices.map(d =>
                     `<div>${escapeHtml(d.item)}<span class="src">${escapeHtml(d.source)}</span><span class="qty">${fmt(d.qty)} × ৳${fmt(d.price)}</span></div>`).join('')}` : ''}
-                <div><span class="src">Zero rows clear old Sheet values</span></div>
+                <div><span class="src">Zero clears old Sheet values</span></div>
                 <h5>Handovers</h5>${payload.handovers.length ? payload.handovers.map(h =>
                     `<div>${escapeHtml(h.name)}<span class="src">App</span><span class="qty">৳${fmt(h.amount)}</span></div>`).join('')
                     : '<div><span class="src">None</span></div>'}
             </div>`;
         const { back, close, showError, confirmBtn } = sheetShell(
-            'Final Submit', `${dateStr} · Sheet tab ${payload.tab} values will be replaced.`,
+            'Final Submit', `${dateStr} · Sheet tab ${payload.tab} will be replaced.`,
             `<div data-submit-body>${unknownWarning}${preview}</div>`, 'Continue', false);
         confirmBtn.disabled = !checklist.ok;
         let step = 1;
@@ -840,12 +840,12 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                         <div>Services<span class="qty">${fmt(payload.totals.serviceQty)}</span></div>
                         <div>Deactivation<span class="src">Report</span><span class="qty">${fmt(payload.deactivationQty)}</span></div>
                         <div>My SIM<span class="src">App</span><span class="qty">${fmt(payload.mysimQty)}</span></div>
-                        <div>ERS amount<span class="qty">৳${fmt(payload.ersAmount)}</span></div>
+                        <div>ERS Amount<span class="qty">৳${fmt(payload.ersAmount)}</span></div>
                         <div>Devices<span class="src">App</span><span class="qty">${fmt(payload.totals.deviceQty)}</span></div>
                         <div>Handovers<span class="src">App</span><span class="qty">৳${fmt(payload.totals.handoverAmount)}</span></div>
-                        <div>Accepted variances<span class="qty">${fmt(state.variances.length)}</span></div>
+                        <div>Accepted Variances<span class="qty">${fmt(state.variances.length)}</span></div>
                     </div>${unknownWarning}
-                    <div class="sub">Day locks, Sheet is written and read back for proof. Admin can reopen to reverse.</div>`;
+                    <div class="sub">Locks day, writes Sheet, verifies. Admin can reopen.</div>`;
                 confirmBtn.textContent = 'Final Submit';
                 return;
             }
@@ -862,7 +862,7 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
                 setDayState(result.dayState);
                 state.busy = false; close();
                 state.notice = result.alreadySubmitted
-                    ? 'Already submitted' : 'Submitted ✓ Sheet verified';
+                    ? 'Already Submitted' : 'Submitted · Sheet Verified';
                 state.error = '';
                 render();
             } catch (err) {
@@ -941,13 +941,13 @@ export function initEodCard() {
             </ol>
             <div class="eod-controls">
                 <input type="date" id="eod-date" aria-label="Date" value="${escapeHtml(getBusinessISODate())}">
-                <label class="eod-upload">Upload report
+                <label class="eod-upload">Upload Report
                     <input type="file" id="eod-file" accept=".xlsx,.xls,.csv" class="sr-only" style="position:absolute;opacity:0;width:1px;height:1px;">
                 </label>
             </div>
             <div id="eod-day-state"></div>
             <div id="eod-result" aria-live="polite">
-                <div class="eod-empty">No report loaded</div>
+                <div class="eod-empty">No Report Loaded</div>
             </div>
         </div>`;
     const fileInput = root.querySelector('#eod-file');
@@ -983,7 +983,7 @@ export function initEodCard() {
             showDayState(dateStr, dayState);
             return dayState;
         } catch (err) {
-            dayStateEl.innerHTML = `<div class="eod-error" role="alert">⚠ ${escapeHtml(err.message || 'Day state could not be loaded.')}</div>`;
+            dayStateEl.innerHTML = `<div class="eod-error" role="alert">⚠ ${escapeHtml(err.message || 'Could not load day state.')}</div>`;
             return null;
         }
     };
@@ -1020,7 +1020,7 @@ export function initEodCard() {
                 [{ indices: found.indices, records, sourceRowCount: records.length }], {});
             const otherDates = (aggregate.allDates || []).filter(d => d !== isoDate);
             if (otherDates.length) {
-                throw new Error(`Wrong date in report: ${otherDates.join(', ')}. Selected: ${isoDate}.`);
+                throw new Error(`Report date ${otherDates.join(', ')} · Selected ${isoDate}.`);
             }
             progress(80, 'Matching…');
             const [transactions, dayState] = await Promise.all([

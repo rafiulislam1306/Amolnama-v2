@@ -5,10 +5,10 @@
 
 export const ROLE_LABELS = {
     user: 'Floor Agent',
-    manager: 'Floor Manager (Observer)',
+    manager: 'Floor Manager',
     center_manager: 'Center Manager',
     admin: 'Center Admin',
-    owner: 'System Owner (Observer)'
+    owner: 'System Owner'
 };
 
 export function roleLabel(role) {
@@ -41,13 +41,13 @@ export function validateNickname(rawValue, { uid = '', users = [], currentNickna
     const raw = String(rawValue ?? '');
     const nickname = raw.trim().replace(/\s+/g, ' ').slice(0, 60);
     if (raw.length > 0 && nickname.length === 0) {
-        return { ok: false, nickname: '', reason: 'Nickname cannot be only spaces. Enter a name or leave it empty.' };
+        return { ok: false, nickname: '', reason: 'Nickname blank.' };
     }
     if (nickname && nickname.toLowerCase() !== String(currentNickname || '').trim().toLowerCase()) {
         const clash = (Array.isArray(users) ? users : []).find(u => u && u.id !== uid
             && [u.nickname, u.displayName].some(v => normalizeIdentity(v) === normalizeIdentity(nickname)));
         if (clash) {
-            return { ok: false, nickname, reason: `"${nickname}" is already used by another staff member. Choose a unique nickname.` };
+            return { ok: false, nickname, reason: `"${nickname}" already used. Choose a unique nickname.` };
         }
     }
     return { ok: true, nickname, reason: '' };
@@ -96,17 +96,17 @@ export function countUsersByFilter(users) {
  */
 export function validateUserDelete({ actorUid, actorRole, targetUid, target = null, users = [] } = {}) {
     const fail = (reason) => ({ ok: false, reason });
-    if (actorRole !== 'admin') return fail('Only Center Admins can delete users.');
+    if (actorRole !== 'admin') return fail('Center Admin only.');
     if (!targetUid) return fail('User not found.');
-    if (actorUid && actorUid === targetUid) return fail('You cannot delete yourself. Ask another Center Admin.');
+    if (actorUid && actorUid === targetUid) return fail('Cannot delete yourself.');
     const list = Array.isArray(users) ? users : [];
     const targetUser = target || list.find(u => u && u.id === targetUid) || null;
-    if (!targetUser) return fail('User not found. Refresh the list and try again.');
+    if (!targetUser) return fail('User not found. Refresh.');
     if ((targetUser.role || 'user') === 'admin' && userStatus(targetUser) === 'approved') {
         const otherAdmins = list.filter(u => u && u.id !== targetUid
             && (u.role || 'user') === 'admin' && userStatus(u) === 'approved').length;
         if (otherAdmins === 0) {
-            return fail('This is the last Center Admin. Promote someone else first.');
+            return fail('Last Center Admin. Promote someone first.');
         }
     }
     return { ok: true, reason: '' };
@@ -218,7 +218,7 @@ export function validateApprovalIdentity(user, users = []) {
         && userStatus(u) === 'approved'
         && [u.nickname, u.displayName].some(v => names.includes(normalizeIdentity(v))));
     if (clash) {
-        return { ok: false, reason: `"${userDisplayTitle(user)}" already exists as approved staff. Set a unique nickname first, then approve. If this is the same person, Disable or Delete this duplicate account instead.` };
+        return { ok: false, reason: `"${userDisplayTitle(user)}" already Approved. Set unique nickname, then approve. Same person? Disable or Delete this duplicate.` };
     }
     return { ok: true, reason: '' };
 }

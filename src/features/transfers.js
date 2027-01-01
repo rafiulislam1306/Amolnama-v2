@@ -114,17 +114,17 @@ function syncManagerCashFields(action) {
     if (payWrapper) payWrapper.style.display = isDevice ? 'block' : 'none';
     if (amountLabel) {
         amountLabel.textContent = isDevice
-            ? 'Selling Price per Device (Tk) *' : 'Amount (Tk) *';
+            ? 'Selling Price / Device (৳) *' : 'Amount (৳) *';
     }
 }
 
 export function openManagerCashModal() {
     if (AppState.currentUserRole === 'manager' && !AppState.canPerformCashActions) {
-        showAppAlert("Access Denied", "You do not have cash action permissions. Contact a Center Admin.");
+        showAppAlert("Access Denied", "No cash-action permission. Contact a Center Admin.");
         return;
     }
     if (!canUserPerformCashActions()) {
-        showAppAlert("Error", "Desk not open.");
+        showAppAlert("Desk Closed", "Desk not open.");
         return;
     }
     document.getElementById('mgr-cash-amount').value = '';
@@ -176,19 +176,19 @@ export function openManagerCashModal() {
 export async function saveManagerCash() {
     if (blockIfOffline('Cash actions')) return;
     if (AppState.currentUserRole === 'manager' && !AppState.canPerformCashActions) {
-        showAppAlert("Access Denied", "You do not have cash action permissions. Contact a Center Admin.");
+        showAppAlert("Access Denied", "No cash-action permission. Contact a Center Admin.");
         return;
     }
     if (!canUserPerformCashActions()) {
-        showAppAlert("Error", "Desk not open.");
+        showAppAlert("Desk Closed", "Desk not open.");
         return;
     }
     if (isViewingHistoricalDate()) {
-        showAppAlert("Action Blocked", "You cannot record cash actions while viewing a past date. Please return to 'Today'.");
+        showAppAlert("Action Blocked", "Past date is read-only. Return to Today.");
         return;
     }
     if (!AppState.currentUser) {
-        showAppAlert("Session Expired", "Please sign in again before recording cash actions.");
+        showAppAlert("Session Expired", "Sign in again.");
         return;
     }
     if (isSaving) return;
@@ -208,7 +208,7 @@ export async function saveManagerCash() {
         const allowedActions = ['cash_handover', 'mfs_handover', 'receive_float', 'device_sale'];
         if (!action || !allowedActions.includes(action)) {
             markInputError(actionEl);
-            showAppAlert("Invalid Selection", "Please select an action.");
+            showAppAlert("Invalid Selection", "Select an action.");
             return;
         }
 
@@ -218,8 +218,8 @@ export async function saveManagerCash() {
         if (!Number.isFinite(rawAmount) || rawAmount <= 0 || rawAmount > MAX_CASH_AMOUNT) {
             markInputError(amtInput);
             showAppAlert("Invalid Input", action === 'device_sale'
-                ? `Enter a valid selling price up to ${MAX_CASH_AMOUNT} Tk.`
-                : `Enter a valid amount up to ${MAX_CASH_AMOUNT} Tk.`);
+                ? `Enter a selling price up to ৳${MAX_CASH_AMOUNT}.`
+                : `Enter an amount up to ৳${MAX_CASH_AMOUNT}.`);
             return;
         }
         const unitAmount = roundMoney(rawAmount);
@@ -251,7 +251,7 @@ export async function saveManagerCash() {
             deviceModel = modelSelect ? modelSelect.value.trim() : '';
             if (!deviceModel || !deviceModelOptions().includes(deviceModel)) {
                 markInputError(modelSelect);
-                showAppAlert("Missing Input", "Please select a device model.");
+                showAppAlert("Missing Input", "Select a device model.");
                 return;
             }
             const qtyInput = document.getElementById('mgr-cash-device-qty');
@@ -259,13 +259,13 @@ export async function saveManagerCash() {
             qty = Number(qtyInput?.value);
             if (!Number.isInteger(qty) || qty < 1 || qty > MAX_TRANSFER_QTY) {
                 markInputError(qtyInput);
-                showAppAlert("Invalid Input", `Enter a valid quantity (1-${MAX_TRANSFER_QTY}).`);
+                showAppAlert("Invalid Input", `Enter qty 1–${MAX_TRANSFER_QTY}.`);
                 return;
             }
             amount = roundMoney(unitAmount * qty);
             if (amount > MAX_CASH_AMOUNT) {
                 markInputError(amtInput);
-                showAppAlert("Invalid Input", `Total must be up to ${MAX_CASH_AMOUNT} Tk.`);
+                showAppAlert("Invalid Input", `Total must be up to ৳${MAX_CASH_AMOUNT}.`);
                 return;
             }
             const payEl = document.getElementById('mgr-cash-payment');
@@ -273,7 +273,7 @@ export async function saveManagerCash() {
             const method = payEl ? payEl.value : '';
             if (!['Cash', 'MFS'].includes(method)) {
                 markInputError(payEl);
-                showAppAlert("Invalid Selection", "Please select Cash or MFS.");
+                showAppAlert("Invalid Selection", "Select Cash or MFS.");
                 return;
             }
             txName = deviceModel;
@@ -297,11 +297,11 @@ export async function saveManagerCash() {
             if (amount > balance) {
                 const label = isMfs ? 'drawer MFS' : 'drawer cash';
                 const reason = (typeof window !== 'undefined' && typeof window.prompt === 'function')
-                    ? window.prompt(`This ${txName} (${amount} Tk) is more than the ${label} (${balance} Tk). Enter the manager override reason to continue:`)
+                    ? window.prompt(`This ${txName} (৳${amount}) is over ${label} (৳${balance}). Manager override reason:`)
                     : null;
                 if (!reason || !String(reason).trim()) {
                     showAppAlert(isMfs ? "Insufficient Drawer MFS" : "Insufficient Drawer Cash",
-                        `${isMfs ? 'Drawer MFS' : 'Drawer cash'} is ${balance} Tk. A ${txName} of ${amount} Tk needs a manager override reason.`);
+                        `${isMfs ? 'Drawer MFS' : 'Drawer cash'} is ৳${balance}. ${txName} ৳${amount} needs a manager override reason.`);
                     return;
                 }
                 overrideReason = String(reason).trim();
@@ -333,11 +333,11 @@ export async function saveManagerCash() {
         await writeTx(tx);
         invalidateDeskCaches();
         closeModal('modal-manager-cash');
-        showFlashMessage(navigator.onLine ? `${txName} saved.` : "Offline: Action queued.");
+        showFlashMessage(navigator.onLine ? `${txName} saved.` : "Offline · Action queued");
     } catch(e) {
         showAppAlert("Save Failed", isStockGuardError(e)
-            ? `Insufficient drawer balance: ${e.message} Nothing was saved. Enter a manager override reason if this must go through.`
-            : "Could not complete cash action. Please try again.");
+            ? `Insufficient balance: ${e.message} Nothing saved. Manager override reason needed.`
+            : "Could not complete cash action. Try again.");
         console.error(e);
     } finally {
         isSaving = false;
@@ -346,13 +346,13 @@ export async function saveManagerCash() {
 }
 
 export function openMainStockModal() {
-    if(!AppState.currentSessionId) { showAppAlert("Error", "Desk not open."); return; }
+    if(!AppState.currentSessionId) { showAppAlert("Desk Closed", "Desk not open."); return; }
     const qtyInput = document.getElementById('main-stock-qty');
     let selectEl = document.getElementById('main-stock-item');
     clearInputError(qtyInput);
     clearInputError(selectEl);
     qtyInput.value = '';
-    selectEl.innerHTML = '<option value="" disabled selected>Select a product...</option>';
+    selectEl.innerHTML = '<option value="" disabled selected>Select product</option>';
     getPhysicalItems().forEach(itemName => {
         let opt = document.createElement('option'); opt.value = itemName; opt.innerText = itemName;
         selectEl.appendChild(opt);
@@ -367,11 +367,11 @@ export function openMainStockModal() {
 export async function saveMainStock() {
     if (blockIfOffline('Main stock entry')) return;
     if (isViewingHistoricalDate()) {
-        showAppAlert("Action Blocked", "You cannot add main stock while viewing a past date. Please return to 'Today'.");
+        showAppAlert("Action Blocked", "Past date is read-only. Return to Today.");
         return;
     }
     if (!AppState.currentUser || !AppState.currentSessionId) {
-        showAppAlert("Error", "Desk not open.");
+        showAppAlert("Desk Closed", "Desk not open.");
         return;
     }
     if (isSaving) return;
@@ -390,13 +390,13 @@ export async function saveMainStock() {
         const qty = parseQty(qtyEl);
         if (qty === null) {
             markInputError(qtyEl);
-            showAppAlert("Invalid Input", `Enter a valid quantity (1-${MAX_TRANSFER_QTY}).`);
+            showAppAlert("Invalid Input", `Enter qty 1–${MAX_TRANSFER_QTY}.`);
             return;
         }
         let itemName = itemEl ? itemEl.value : '';
         if (!itemName) {
             markInputError(itemEl);
-            showAppAlert("Invalid Selection", "Please select a product.");
+            showAppAlert("Invalid Selection", "Select a product.");
             return;
         }
 
@@ -408,13 +408,13 @@ export async function saveMainStock() {
             timestamp: serverTimestamp()
         };
 
-        setButtonLoading(submitBtn, true, 'Adding to Drawer...');
+        setButtonLoading(submitBtn, true, 'Adding…');
         await writeTx(tx);
         invalidateDeskCaches();
         closeModal('modal-main-stock');
-        showFlashMessage(navigator.onLine ? `+${qty}x ${itemName} Added!` : "Offline: Stock queued");
+        showFlashMessage(navigator.onLine ? `+${qty}× ${itemName} added.` : "Offline · Stock queued");
     } catch(e) {
-        showAppAlert("Save Failed", "Could not add stock from main inventory.");
+        showAppAlert("Save Failed", "Could not add main stock.");
         console.error(e);
     } finally {
         isSaving = false;
@@ -423,13 +423,13 @@ export async function saveMainStock() {
 }
 
 export function openReturnStockModal() {
-    if(!AppState.currentSessionId) { showAppAlert("Error", "Desk not open."); return; }
+    if(!AppState.currentSessionId) { showAppAlert("Desk Closed", "Desk not open."); return; }
     const qtyInput = document.getElementById('return-stock-qty');
     let selectEl = document.getElementById('return-stock-item');
     clearInputError(qtyInput);
     clearInputError(selectEl);
     qtyInput.value = '';
-    selectEl.innerHTML = '<option value="" disabled selected>Select a product...</option>';
+    selectEl.innerHTML = '<option value="" disabled selected>Select product</option>';
     getPhysicalItems().forEach(itemName => {
         let opt = document.createElement('option'); opt.value = itemName; opt.innerText = itemName;
         selectEl.appendChild(opt);
@@ -444,11 +444,11 @@ export function openReturnStockModal() {
 export async function saveReturnStock() {
     if (blockIfOffline('Stock return')) return;
     if (isViewingHistoricalDate()) {
-        showAppAlert("Action Blocked", "You cannot return stock while viewing a past date. Please return to 'Today'.");
+        showAppAlert("Action Blocked", "Past date is read-only. Return to Today.");
         return;
     }
     if (!AppState.currentUser || !AppState.currentSessionId) {
-        showAppAlert("Error", "Desk not open.");
+        showAppAlert("Desk Closed", "Desk not open.");
         return;
     }
     if (isSaving) return;
@@ -467,13 +467,13 @@ export async function saveReturnStock() {
         const qty = parseQty(qtyEl);
         if (qty === null) {
             markInputError(qtyEl);
-            showAppAlert("Invalid Input", `Enter a valid quantity (1-${MAX_TRANSFER_QTY}).`);
+            showAppAlert("Invalid Input", `Enter qty 1–${MAX_TRANSFER_QTY}.`);
             return;
         }
         let itemName = itemEl ? itemEl.value : '';
         if (!itemName) {
             markInputError(itemEl);
-            showAppAlert("Invalid Selection", "Please select a product.");
+            showAppAlert("Invalid Selection", "Select a product.");
             return;
         }
 
@@ -489,15 +489,15 @@ export async function saveReturnStock() {
             timestamp: serverTimestamp()
         };
 
-        setButtonLoading(submitReturnBtn, true, 'Returning Stock...');
+        setButtonLoading(submitReturnBtn, true, 'Returning…');
         await writeTx(tx);
         invalidateDeskCaches();
         closeModal('modal-return-stock');
-        showFlashMessage(navigator.onLine ? `-${qty}x ${itemName} Returned!` : "Offline: Return queued");
+        showFlashMessage(navigator.onLine ? `-${qty}× ${itemName} returned.` : "Offline · Return queued");
     } catch(e) {
         showAppAlert("Save Failed", isStockGuardError(e)
             ? `Insufficient stock: ${e.message} Nothing was returned.`
-            : "Could not return stock to main inventory.");
+            : "Could not return stock.");
         console.error(e);
     } finally {
         isSaving = false;
@@ -527,7 +527,7 @@ export function shouldIncludeTransferTarget({ deskData, sessionId = null, curren
 }
 
 export async function openDeskTransfer() {
-    if(!AppState.currentSessionId) { showAppAlert("Error", "Desk not open."); return; }
+    if(!AppState.currentSessionId) { showAppAlert("Desk Closed", "Desk not open."); return; }
     const qtyInput = document.getElementById('desk-transfer-qty');
     let itemSelect = document.getElementById('desk-transfer-item');
     let targetSelect = document.getElementById('desk-transfer-target');
@@ -536,13 +536,13 @@ export async function openDeskTransfer() {
     clearInputError(targetSelect);
     qtyInput.value = '';
     
-    itemSelect.innerHTML = '<option value="" disabled selected>Select a product...</option>';
+    itemSelect.innerHTML = '<option value="" disabled selected>Select product</option>';
     getPhysicalItems().forEach(itemName => {
         let opt = document.createElement('option'); opt.value = itemName; opt.innerText = itemName;
         itemSelect.appendChild(opt);
     });
 
-    targetSelect.innerHTML = '<option value="">Loading active desks...</option>';
+    targetSelect.innerHTML = '<option value="">Loading desks…</option>';
 
     if (!itemSelect.dataset.listenerBound) {
         itemSelect.addEventListener('change', updateTransferSuggestion);
@@ -668,21 +668,21 @@ export async function openDeskTransfer() {
         
         destinationOptions.sort((a, b) => a.label.localeCompare(b.label));
         const optionsHTML = destinationOptions.map(o => o.html).join('');
-        targetSelect.innerHTML = (optionsHTML ? '<option value="" disabled selected>Select an agent drawer...</option>' + optionsHTML : '<option value="">No other desks open</option>');
+        targetSelect.innerHTML = (optionsHTML ? '<option value="" disabled selected>Select drawer</option>' + optionsHTML : '<option value="">No other desks open</option>');
         refreshCustomDropdowns(targetSelect);
     } catch(e) {
-        targetSelect.innerHTML = '<option value="">Offline: Cannot fetch desks</option>';
+        targetSelect.innerHTML = '<option value="">Offline · No desks</option>';
         refreshCustomDropdowns(targetSelect);
     }
 }
 export async function executeDeskTransfer() {
     if (isViewingHistoricalDate()) {
-        showAppAlert("Action Blocked", "You cannot transfer stock while viewing a past date. Please return to 'Today'.");
+        showAppAlert("Action Blocked", "Past date is read-only. Return to Today.");
         return;
     }
     if (blockIfOffline('Desk-to-desk transfer')) return;
     if (!AppState.currentUser || !AppState.currentSessionId) {
-        showAppAlert("Error", "Desk not open.");
+        showAppAlert("Desk Closed", "Desk not open.");
         return;
     }
 
@@ -704,27 +704,27 @@ export async function executeDeskTransfer() {
         const qty = parseQty(qtyEl);
         if (qty === null) {
             markInputError(qtyEl);
-            showAppAlert("Invalid Input", `Enter a valid quantity (1-${MAX_TRANSFER_QTY}).`);
+            showAppAlert("Invalid Input", `Enter qty 1–${MAX_TRANSFER_QTY}.`);
             return;
         }
         let itemName = itemEl ? itemEl.value : '';
         if (!itemName) {
             markInputError(itemEl);
-            showAppAlert("Invalid Selection", "Please select a product.");
+            showAppAlert("Invalid Selection", "Select a product.");
             return;
         }
 
         let targetVal = targetSelect ? targetSelect.value : '';
         if (!targetVal) {
             markInputError(targetSelect);
-            showAppAlert("Error", "Please select a desk.");
+            showAppAlert("Invalid Selection", "Select a desk.");
             return;
         }
 
         let [targetDeskId, targetSessionId, targetAgentId, targetAgentName] = targetVal.split('|');
         if (!targetDeskId || !targetSessionId || targetDeskId === AppState.currentDeskId) {
             markInputError(targetSelect);
-            showAppAlert("Error", "Selected desk is invalid or no longer active.");
+            showAppAlert("Invalid Desk", "Desk invalid or no longer active.");
             return;
         }
         const selectedOption = (targetSelect.options && targetSelect.selectedIndex >= 0) ? targetSelect.options[targetSelect.selectedIndex] : null;
@@ -743,7 +743,7 @@ export async function executeDeskTransfer() {
         const targetData = targetSnap.exists() ? targetSnap.data() : null;
         if (!targetData || targetData.status !== 'open' || targetData.dateStr !== dateStr || targetData.deskId !== targetDeskId) {
             invalidateDeskCaches();
-            showAppAlert("Desk No Longer Open", "The receiving desk session is closed or changed. Reopen the transfer list and pick an active desk.");
+            showAppAlert("Desk Closed", "Receiving desk closed or changed. Pick an active desk.");
             return;
         }
         if (!targetAgentId && targetData.openedByUid && targetData.openedByUid !== 'system') {
@@ -767,15 +767,15 @@ export async function executeDeskTransfer() {
         const senderTx = stampTx({ id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${targetDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: AppState.currentDeskId, sessionId: AppState.currentSessionId, agentId: AppState.currentUser.uid, agentName: senderName, sentByUid: realUid(), sentByName: senderName, transferGroupId: transferGroupId, timestamp: serverTimestamp() });
         const receiverTx = stampTx({ id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${AppState.currentDeskName || senderName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: targetDeskId, sessionId: targetSessionId, agentId: targetAgentId || AppState.currentUser.uid, agentName: receiverName, sentByUid: realUid(), sentByName: senderName, isRemoteTransfer: true, transferGroupId: transferGroupId, timestamp: serverTimestamp() });
 
-        setButtonLoading(deskTransferBtn, true, 'Sending to Desk...');
+        setButtonLoading(deskTransferBtn, true, 'Sending…');
         await writeGuardedTransactions([senderTx, receiverTx]);
         invalidateDeskCaches();
         closeModal('modal-desk-transfer');
-        showFlashMessage(`Sent ${qty}x ${itemName} to ${targetDeskName}!`);
+        showFlashMessage(`Sent ${qty}× ${itemName} to ${targetDeskName}.`);
     } catch(e) {
         showAppAlert("Transfer Failed", isStockGuardError(e)
             ? `Insufficient stock: ${e.message} No items were transferred.`
-            : "Could not securely move the stock. No items were transferred.");
+            : "Could not move stock. Nothing transferred.");
         console.error(e);
     } finally {
         isSaving = false;
@@ -798,7 +798,7 @@ export function openTransferModal(targetDesk, targetSession, targetName) {
     clearInputError(transferQtyEl);
     clearInputError(selectEl);
     transferQtyEl.value = '';
-    selectEl.innerHTML = '<option value="" disabled selected>Select a product...</option>';
+    selectEl.innerHTML = '<option value="" disabled selected>Select product</option>';
     getPhysicalItems().forEach(itemName => {
         let opt = document.createElement('option'); opt.value = itemName; opt.innerText = itemName;
         selectEl.appendChild(opt);
@@ -810,15 +810,15 @@ export function openTransferModal(targetDesk, targetSession, targetName) {
 export function executeTransfer() {
     if (blockIfOffline('Force transfer')) return;
     if (isViewingHistoricalDate()) {
-        showAppAlert("Action Blocked", "You cannot force-transfer stock while viewing a past date. Please return to 'Today'.");
+        showAppAlert("Action Blocked", "Past date is read-only. Return to Today.");
         return;
     }
     if (!AppState.currentUser) {
-        showAppAlert("Session Expired", "Please sign in again.");
+        showAppAlert("Session Expired", "Sign in again.");
         return;
     }
     if (!targetTransferDeskId || !targetTransferSessionId) {
-        showAppAlert("Error", "No target desk selected.");
+        showAppAlert("Invalid Selection", "Select a target desk.");
         return;
     }
     const qtyEl = document.getElementById('transfer-qty');
@@ -826,21 +826,21 @@ export function executeTransfer() {
     clearInputError(qtyEl);
     clearInputError(selectEl);
     const qty = parseQty(qtyEl);
-    if (qty === null) { markInputError(qtyEl); showAppAlert("Invalid Input", `Enter a valid quantity (1-${MAX_TRANSFER_QTY}).`); return; }
+    if (qty === null) { markInputError(qtyEl); showAppAlert("Invalid Input", `Enter qty 1–${MAX_TRANSFER_QTY}.`); return; }
     let itemName = selectEl ? selectEl.value : '';
     if (!itemName) {
         markInputError(selectEl);
-        showAppAlert("Invalid Selection", "Please select a product.");
+        showAppAlert("Invalid Selection", "Select a product.");
         return;
     }
 
     // A recorded reason is mandatory; it is also the stock-firewall
     // override justification when the sender drawer is short.
     const reason = (typeof window !== 'undefined' && typeof window.prompt === 'function')
-        ? window.prompt(`Reason for force-transferring ${qty}x ${itemName} to ${targetTransferDeskName} (required):`)
+        ? window.prompt(`Force-transfer ${qty}× ${itemName} to ${targetTransferDeskName}. Reason (required):`)
         : null;
     if (!reason || !String(reason).trim()) {
-        showAppAlert("Reason Required", "Force transfer needs a recorded reason. Nothing was transferred.");
+        showAppAlert("Reason Required", "Force transfer needs a reason. Nothing transferred.");
         return;
     }
     const overrideReason = String(reason).trim();
@@ -862,28 +862,28 @@ export function executeTransfer() {
     const senderTx = stampTx({ id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_out', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Sent to ${targetTransferDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: AppState.currentDeskId || null, sessionId: AppState.currentSessionId || null, agentId: AppState.currentUser.uid, agentName: senderName, sentByUid: realUid(), sentByName: senderName, forceTransfer: true, stockOverride, overrideReason, transferGroupId: transferGroupId, timestamp: serverTimestamp() });
     const receiverTx = stampTx({ id: generateTxId(), receiptNo: generateReceiptNo(), type: 'transfer_in', name: itemName, trackAs: itemName, amount: 0, qty: qty, payment: `Received from ${senderDeskName}`, cashAmt: 0, mfsAmt: 0, isDeleted: false, time: timeStr, dateStr: dateStr, deskId: targetTransferDeskId, sessionId: targetTransferSessionId, agentId: receiverAgentId, agentName: receiverAgentName, sentByUid: realUid(), sentByName: senderName, isRemoteTransfer: true, forceTransfer: true, stockOverride, overrideReason, transferGroupId: transferGroupId, timestamp: serverTimestamp() });
 
-    showAppAlert("Confirm Force Transfer", `You are about to force-transfer ${qty}x ${itemName} to ${targetTransferDeskName}. Reason: ${overrideReason}. Proceed?`, true, async () => {
+    showAppAlert("Confirm Force Transfer", `Force-transfer ${qty}× ${itemName} to ${targetTransferDeskName}. Reason: ${overrideReason}. Continue?`, true, async () => {
         if (isSaving) return;
         isSaving = true;
         const confirmBtn = document.getElementById('app-alert-confirm');
-        setButtonLoading(confirmBtn, true, 'Transferring...');
+        setButtonLoading(confirmBtn, true, 'Transferring…');
         try {
             if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-                showAppAlert("Offline", "Force transfer needs a connection so the target desk can be verified. Nothing was transferred.");
+                showAppAlert("Offline", "Force transfer needs internet. Nothing transferred.");
                 return;
             }
             // Revalidate target session is still open today (review H7).
             const targetSnap = await getDoc(doc(db, 'sessions', targetTransferSessionId));
             if (!targetSnap.exists() || targetSnap.data().status !== 'open' || targetSnap.data().dateStr !== dateStr) {
-                showAppAlert("Target Desk Not Open", "The target desk session is not open today. Nothing was transferred.");
+                showAppAlert("Desk Closed", "Target desk not open today. Nothing transferred.");
                 return;
             }
             await writeGuardedTransactions([senderTx, receiverTx], { allowNegativeStock: true });
             invalidateDeskCaches();
             closeModal('modal-transfer');
-            showFlashMessage(navigator.onLine ? `Sent to ${targetTransferDeskName}!` : "Offline: Queued for sync.");
+            showFlashMessage(navigator.onLine ? `Sent to ${targetTransferDeskName}.` : "Offline · Pending sync");
         } catch(e) {
-            showAppAlert("Transfer Failed", "Could not complete admin transfer.");
+            showAppAlert("Transfer Failed", "Could not complete transfer.");
             console.error(e);
         } finally {
             isSaving = false;

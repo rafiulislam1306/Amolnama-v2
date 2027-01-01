@@ -112,7 +112,7 @@ test('UI/store contract: locked hides modify, checklist gates Lock, lazy store, 
     assert.match(ui, /🔒 Locked/);
     assert.match(ui, /data-eod-lock/);
     assert.match(ui, /data-eod-reopen/);
-    assert.match(ui, /Accept variance/);
+    assert.match(ui, /'Accept', false/);
     assert.match(ui, /import\('\.\/lock-store\.js'\)/);
     assert.match(ui, /if \(!canModify \|\| locked\(\)\) return \[\]/);
     assert.match(ui, /data-eod-submit/); // Phase 4 Final Submit enabled
@@ -124,5 +124,5 @@ test('UI/store contract: locked hides modify, checklist gates Lock, lazy store, 
     assert.match(store, /runTransaction/);
     assert.ok(!store.includes('script.google') && !store.includes('spreadsheets'));
     const modifyStore = fs.readFileSync('src/features/eod/modify-store.js', 'utf8');
-    assert.match(modifyStore, /Day is locked\. Admin must reopen it first\./);
+    assert.match(modifyStore, /Day locked\. Admin must reopen first\./);
 });

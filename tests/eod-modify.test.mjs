@@ -53,7 +53,7 @@ test('actions per row status and direction', () => {
 
 test('reason required, short, bounded; undo defaults', () => {
   assert.equal(validateReason('').ok, false);
-  assert.equal(validateReason('  ').error, 'Reason is required.');
+  assert.equal(validateReason('  ').error, 'Reason required.');
   assert.equal(validateReason('ab').ok, false);
   assert.equal(validateReason('x'.repeat(121)).ok, false);
   assert.deepEqual(validateReason('  missed entry  '), { ok: true, reason: 'missed entry' });
@@ -85,7 +85,7 @@ test('modify plan: prefill closes gap, no-change blocked, split ratio preserved'
   assert.deepEqual(plan.before, { q: 2, a: 800, c: 800, m: 0 });
   assert.deepEqual(plan.after, { q: 3, a: 1200, c: 1200, m: 0 });
   assert.equal(planModify({ row: r, tx: tx(), qty: 2, amount: 800 }).error,
-    'No change. Edit quantity or amount first.');
+    'No change. Edit qty or amount.');
   const splitTx = tx({ payment: 'Split', cashAmt: 300, mfsAmt: 500 });
   assert.deepEqual(splitForModify(splitTx, 1200), { payment: 'Split', cashAmt: 450, mfsAmt: 750 });
   assert.deepEqual(splitForModify(tx({ payment: 'MFS', cashAmt: 0, mfsAmt: 800 }), 900),
@@ -198,7 +198,7 @@ test('snapshot gate: exists or write-ok proceeds, failure hard-blocks', () => {
   assert.ok(snapshotGate({ exists: false, writeOk: true }).ok);
   const denied = snapshotGate({ exists: false, writeOk: false, error: { code: 'permission-denied' } });
   assert.equal(denied.ok, false);
-  assert.match(denied.error, /Nothing was changed/);
+  assert.match(denied.error, /Nothing changed/);
   assert.match(denied.error, /rules/i);
   assert.equal(snapshotGate({}).ok, false);
 });
@@ -242,7 +242,7 @@ test('local apply + re-match closes the difference without refetch', () => {
 test('UI contract: English, reason required, delete confirm, Final Submit disabled, flag-off unchanged', () => {
   const ui = fs.readFileSync('src/features/eod/eod-ui.js', 'utf8');
   for (const label of ['Add entry', 'Modify', 'Delete entry', 'Reason (required)',
-    'Moves the entry to Trash', 'History', 'Undo', 'Saved · re-checked']) {
+    'Moves to Trash', 'History', 'Undo', 'Saved · re-checked']) {
     assert.ok(ui.includes(label), `missing label: ${label}`);
   }
   assert.match(ui, /data-eod-submit/); // Phase 4 Final Submit enabled

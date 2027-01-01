@@ -56,8 +56,8 @@ test('UI copy: professional English only, no Banglish, short labels', () => {
     'korchi', 'milacchi', 'hobe na', 'paoya', 'paoni', 'theke sheet', 'Sudhu',
     'chena jayni', 'Difference nai', 'sob matched', 'Ei item', 'check koro'];
   for (const word of banglish) assert.ok(!ui.includes(word), `Banglish remains: ${word}`);
-  for (const label of ['Day Close', 'Upload report', 'All matched', 'Differences',
-    'File check', 'No report loaded', 'Reading report']) {
+  for (const label of ['Day Close', 'Upload Report', 'All matched', 'Differences',
+    'File Check', 'No Report Loaded', 'Reading report']) {
     assert.ok(ui.includes(label), `missing English label: ${label}`);
   }
 });
@@ -72,6 +72,6 @@ test('regression: modify sheet escapes transformed tab, above app chrome, no sil
   assert.ok(!ui.includes('container.appendChild(back)'), 'sheet must not append inside tab');
   const z = Number(ui.match(/\.eod-sheet-back\{[^}]*z-index:(\d+)/)[1]);
   assert.ok(z > 8500, `sheet z-index ${z} must clear header/bottom-nav 8500`);
-  assert.match(ui, /Row not found\. Re-upload the report\./);
+  assert.match(ui, /Row not found\. Re-upload report\./);
   assert.match(ui, /catch \(err\) \{\s+state\.error = err\.message/);
 });

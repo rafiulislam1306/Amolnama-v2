@@ -130,7 +130,7 @@ test('checklist hard-blocks unresolved / unbalanced / unmapped / missing endpoin
   assert.ok(!submitChecklist({ ...good, sheetUnmapped: ['MNP Check'] }).ok);
   const noConfig = submitChecklist({ ...good, config: endpointConfig({}) });
   assert.ok(!noConfig.ok);
-  assert.match(noConfig.items.find(i => i.id === 'endpoint').detail, /not configured/);
+  assert.match(noConfig.items.find(i => i.id === 'endpoint').detail, /not set up/);
   const diffMatch = fixtureMatch();
   diffMatch.differences = [{ ...row('Djuice', 2, 800, 1, 400), status: 'qty-diff' }];
   assert.ok(!submitChecklist({ ...good, match: diffMatch }).ok);
@@ -371,7 +371,7 @@ test('UI/store contracts: Final Submit enabled path, double-confirm, lazy module
   assert.match(ui, /data-eod-submit/);
   assert.match(ui, /Sheet preview/);
   assert.match(ui, /'Continue'/);
-  assert.match(ui, /Submitted ✓ Sheet verified/);
+  assert.match(ui, /Submitted · Sheet Verified/);
   assert.match(ui, /import\('\.\/submit-store\.js'\)/);
   assert.ok(!ui.includes('disabled title="Phase 4"'));
   const store = fs.readFileSync('src/features/eod/submit-store.js', 'utf8');
@@ -405,6 +405,6 @@ test('unknown device model warns, never blocks submit', () => {
   assert.deepEqual(unknownDeviceModels(payload), ['Nokia 110']);
   assert.deepEqual(unknownDeviceModels(payload, ['nokia 110']), []);
   const ui = fs.readFileSync(new URL('../src/features/eod/eod-ui.js', import.meta.url), 'utf8');
-  assert.match(ui, /Not in Master:.*profit will be wrong until Stock In/);
+  assert.match(ui, /Unknown model:.*profit wrong until Stock In/);
   assert.doesNotMatch(ui, /unknownDevices[^;]*disabled/);
 });

@@ -149,7 +149,7 @@ export function passStockFirewall(itemName, requestedQty) {
 
     let available = getAvailableStock(itemName);
     if (available < safeQty) {
-        showAppAlert("Insufficient Stock", `You only have ${available}x ${trackAs} available in your drawer. You cannot complete this transaction.`);
+        showAppAlert("Insufficient Stock", `Only ${available}× ${trackAs} in drawer.`);
         return false; 
     }
     return true; 

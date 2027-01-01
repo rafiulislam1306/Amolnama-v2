@@ -9,7 +9,7 @@ export function isOnline(nav = typeof navigator !== 'undefined' ? navigator : nu
 }
 
 export function connectionRequiredMessage(action) {
-    return `${action} needs an internet connection. Nothing was saved. Connect and try again.`;
+    return `${action} needs internet. Nothing saved. Connect and try again.`;
 }
 
 // Returns the block message when offline, null when the action may run.

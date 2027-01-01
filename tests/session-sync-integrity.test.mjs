@@ -297,7 +297,7 @@ test('Suite: Overnight Session Guard & Center-to-Drawer Reconciliation', async (
 
         showAuditTrail(777);
         const alertMsg = getOrCreateEl('app-alert-message').innerText;
-        assert.ok(alertMsg.includes('Skitto App Registration: Completed'), `Expected Skitto App Registration label, got: ${alertMsg}`);
+        assert.ok(alertMsg.includes('Skitto App Completed'), `Expected Skitto App label, got: ${alertMsg}`);
         assert.ok(!alertMsg.includes('MyGP Registration'), 'Skitto MNP must not show MyGP Registration');
     });
 

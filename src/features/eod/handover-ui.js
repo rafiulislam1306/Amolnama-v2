@@ -265,8 +265,8 @@ export function initHandoverCard() {
         rosterUsers = loaded.rosterUsers || []; rosterError = loaded.rosterError || ''; render();
     }).catch(err => {
         error = String(err?.code || '').includes('permission-denied')
-            ? 'Cash handover is blocked by Firestore rules. Admin: publish updated rules.'
-            : 'Cash handover could not be loaded.';
+            ? 'Cash Handover blocked by rules. Admin: publish updated rules.'
+            : 'Cash Handover could not load.';
         render();
     });
 }

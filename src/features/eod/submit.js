@@ -366,38 +366,38 @@ export function submitChecklist({
         && payload && dayState.submitId !== payload.submitId;
     const items = [
         {
-            id: 'proof', label: 'Report balanced',
+            id: 'proof', label: 'Report Balanced',
             ok: Boolean(proof && proof.balanced),
             detail: proof && proof.balanced ? '' : 'File check failed. Re-upload the report.'
         },
         {
-            id: 'differences', label: 'Differences resolved',
+            id: 'differences', label: 'Differences Resolved',
             ok: unresolved.length === 0,
             detail: unresolved.length
                 ? `${unresolved.length} unresolved. Fix or accept each with a reason.` : ''
         },
         {
-            id: 'unmapped', label: 'Items mapped',
+            id: 'unmapped', label: 'Items Mapped',
             ok: unmapped.length === 0,
             detail: unmapped.length ? `Unmapped: ${unmapped.join(', ')}` : ''
         },
         {
-            id: 'endpoint', label: 'Sheet endpoint configured',
+            id: 'endpoint', label: 'Sheet Endpoint Ready',
             ok: Boolean(config && config.configured),
             detail: config && config.configured ? '' : (config && config.error) || ''
         },
         {
-            id: 'payload', label: 'Sheet values valid',
+            id: 'payload', label: 'Sheet Values Valid',
             ok: Boolean(payload) && payloadErrors.length === 0,
             detail: payloadErrors[0] || ''
         },
         ...(handoverSummary ? [{
-            id: 'handover', label: 'Cash handover approved + final count',
+            id: 'handover', label: 'Cash Handover Approved + Final Count',
             ok: Boolean(handoverSummary.ready),
             detail: handoverSummary.ready ? '' : handoverSummary.detail
         }] : []),
         {
-            id: 'state', label: 'Day ready to submit',
+            id: 'state', label: 'Ready to Submit',
             ok: !alreadySubmitted && !pendingOther,
             detail: alreadySubmitted ? 'Already submitted.'
                 : pendingOther ? 'Day is locked with a pending submit. Retry that submit, or Admin reopen first.'
@@ -420,7 +420,7 @@ export function submitVersion(dayState) {
 export function verifyProof(payload, proof) {
     const mismatches = [];
     if (!proof || proof.ok !== true) {
-        return { ok: false, mismatches: ['Sheet endpoint did not confirm the write.'] };
+        return { ok: false, mismatches: ['Sheet did not confirm write.'] };
     }
     if (proof.submitId !== payload.submitId) mismatches.push('Submit ID mismatch in Sheet proof.');
     if (proof.quantitiesHash !== payload.quantitiesHash) {

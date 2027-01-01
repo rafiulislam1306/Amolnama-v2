@@ -50,7 +50,7 @@ export function currentActor() {
 function assertActor(actor) {
     if (!actor.uid) throw new EodLockError('Not signed in.');
     if (AppState.isImpersonating) {
-        throw new EodLockError('Stop impersonation first, so the audit names the real actor.');
+        throw new EodLockError('Return to your Admin account first.');
     }
 }
 
@@ -58,12 +58,12 @@ function wrap(error, fallback) {
     if (error instanceof EodLockError) return error;
     const code = String(error?.code || '');
     if (code.includes('permission-denied')) {
-        return new EodLockError('Permission denied by Firestore rules. Nothing was changed.', code);
+        return new EodLockError('Blocked by rules. Nothing changed.', code);
     }
     if (code.includes('unavailable') || code.includes('network')) {
-        return new EodLockError('Connection problem. Nothing was changed. Try again.', code);
+        return new EodLockError('Connection problem. Nothing changed.', code);
     }
-    return new EodLockError(fallback || 'Could not save. Nothing was changed. Try again.', code);
+    return new EodLockError(fallback || 'Could not save. Nothing changed.', code);
 }
 
 // One doc read. Returns normalized state or null (no doc = open, today).
@@ -72,12 +72,12 @@ export async function loadDayState(dateStr) {
         const snap = await getDoc(doc(db, dayPath(dateStr)));
         return snap.exists() ? normalizeDayState(snap.data()) : null;
     } catch (error) {
-        throw wrap(error, 'Day state could not be loaded.');
+        throw wrap(error, 'Could not load day state.');
     }
 }
 
 async function guard(key, fn) {
-    if (inFlight.has(key)) throw new EodLockError('Saving… please wait.');
+    if (inFlight.has(key)) throw new EodLockError('Saving…');
     inFlight.add(key);
     try { return await fn(); } finally { inFlight.delete(key); }
 }
@@ -99,7 +99,7 @@ export async function acceptVariance(ctx, row, reasonInput) {
                 const [daySnap, auditSnap] = await Promise.all([txn.get(dayRef), txn.get(auditRef)]);
                 const existing = daySnap.exists() ? daySnap.data() : null;
                 if (isLockedState(existing && existing.state)) {
-                    throw new EodLockError('Day is locked. Admin must reopen it first.');
+                    throw new EodLockError('Day locked. Admin must reopen first.');
                 }
                 const variance = buildVariance({ row, reason: plan.reason, actor, at });
                 const variances = [...((existing && existing.variances) || [])
@@ -200,7 +200,7 @@ export async function lockDay(ctx) {
                 }
                 return { locked: true, version, dayState: normalizeDayState(dayDoc) };
             });
-        } catch (error) { throw wrap(error, 'Day could not be locked. Nothing was changed. Try again.'); }
+        } catch (error) { throw wrap(error, 'Could not lock day. Nothing changed.'); }
     });
 }
 
@@ -239,6 +239,6 @@ export async function reopenDay(ctx, reasonInput) {
                 }
                 return { reopened: true, version, dayState: normalizeDayState(dayDoc) };
             });
-        } catch (error) { throw wrap(error, 'Day could not be reopened. Nothing was changed. Try again.'); }
+        } catch (error) { throw wrap(error, 'Could not reopen day. Nothing changed.'); }
     });
 }

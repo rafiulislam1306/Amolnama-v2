@@ -476,7 +476,7 @@ export async function loadFloorMap(_hasRetried = false) {
                 
                 personalDeskHTML = `
                     <div style="margin-bottom: 32px;">
-                        <div style="font-size: 0.75rem; font-weight: 800; color: var(--accent-color); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; margin-left: 4px;">My Workspace</div>
+                        <div style="font-size: 0.75rem; font-weight: 800; color: var(--accent-color); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; margin-left: 4px;">My Desk</div>
                         <div class="admin-form-card floor-desk-select-card" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" style="padding: 16px; margin-bottom: 0; cursor: pointer; transition: transform 0.1s; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.04);" onclick="handleDeskSelect('${escapeJsSingleQuote(docSnap.id)}', '${safeDrawerName}', '${escapeJsSingleQuote(desk.status)}', '${escapeJsSingleQuote(desk.currentSessionId)}')">
                             <div style="display: flex; align-items: center; gap: 16px; min-width: 0; flex: 1;">
                                 <div style="width: 48px; height: 48px; flex-shrink: 0; border-radius: 12px; background: rgba(139, 92, 246, 0.12); color: #8b5cf6; display: flex; align-items: center; justify-content: center;">
@@ -528,7 +528,7 @@ export async function loadFloorMap(_hasRetried = false) {
             }
             personalDeskHTML = `
                 <div style="margin-bottom: 32px;">
-                    <div style="font-size: 0.75rem; font-weight: 800; color: var(--accent-color); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; margin-left: 4px;">My Workspace</div>
+                    <div style="font-size: 0.75rem; font-weight: 800; color: var(--accent-color); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; margin-left: 4px;">My Desk</div>
                     <div class="admin-form-card floor-desk-select-card" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" style="padding: 16px; margin-bottom: 0; cursor: pointer; transition: transform 0.1s; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.04);" onclick="handleDeskSelect('${escapeJsSingleQuote(personalDeskId)}', '${safeDrawerName}', 'closed', 'null')">
                         <div style="display: flex; align-items: center; gap: 16px; min-width: 0; flex: 1;">
                             <div style="width: 48px; height: 48px; flex-shrink: 0; border-radius: 12px; background: rgba(139, 92, 246, 0.12); color: #8b5cf6; display: flex; align-items: center; justify-content: center;">
@@ -550,19 +550,19 @@ export async function loadFloorMap(_hasRetried = false) {
         if (sharedDesksHTML) {
             sharedDesksHTML = `
                 <div style="margin-bottom: 24px;">
-                    <div style="font-size: 0.75rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; margin-left: 4px;">Shared Floor Desks</div>
+                    <div style="font-size: 0.75rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; margin-left: 4px;">Floor Desks</div>
                     ${sharedDesksHTML}
                 </div>
             `;
         }
         
         container.innerHTML = personalDeskHTML + sharedDesksHTML;
-    } catch (e) { container.innerHTML = `<div style="color: var(--danger-text); padding:16px;">Error loading map. Refresh app.</div>`; }
+    } catch (e) { container.innerHTML = `<div style="color: var(--danger-text); padding:16px;">Could not load Floor Map. Refresh.</div>`; }
 }
 
 export function handleDeskSelect(deskId, deskName, status, sessionId) {
     let actionText = status === 'open' ? 'join' : 'open';
-    showAppAlert("Confirm Workspace", `Are you sure you want to ${actionText} ${deskName}?`, true, () => {
+    showAppAlert("Confirm Desk", `${actionText === 'join' ? 'Join' : 'Open'} ${deskName}?`, true, () => {
         executeHandleDeskSelect(deskId, deskName, status, sessionId);
     }, "Confirm");
 }
@@ -777,7 +777,7 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
 
         if (window.fetchTransactionsForDate) await window.fetchTransactionsForDate();
         if (!silent) {
-            showFlashMessage(`Joined ${deskName}!`);
+            showFlashMessage(`Joined ${deskName}.`);
             if (window.switchTab) window.switchTab('desk', deskName);
             if (window.renderDeskDashboard) window.renderDeskDashboard(deskId);
         } else {
@@ -790,13 +790,13 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
         const errCode = String(e?.code || '');
         if (errCode.includes('permission-denied')) {
             console.error("Permission denied joining desk:", e);
-            if (!silent) showAppAlert("Access Denied", "You do not have permission to join this desk. Please contact your manager.");
+            if (!silent) showAppAlert("Access Denied", "No permission to join this desk. Contact your manager.");
             return;
         }
         console.error("Network error joining desk, entering Offline Mode fallback:", e); 
         AppState.lastError = "Desk Join: " + (e.message || String(e));
         if (!silent) {
-            showAppAlert("Offline Fallback", "Could not connect workspace to the database. Switched to Offline Mode. Error: " + (e.message || e), false, null, "OK");
+            showAppAlert("Offline", "Could not connect. Offline Mode on. Error: " + (e.message || e), false, null, "OK");
         }
         
         // 1. Generate a deterministic offline session ID matching the online scheme
@@ -851,7 +851,7 @@ export async function executeHandleDeskSelect(deskId, deskName, status, sessionI
         
         if (!silent) {
             if (typeof window.showAppAlert === 'function') {
-                window.showAppAlert("Offline Workspace", "You have joined this workspace offline. Sales will be saved to your device and can be synced later.");
+                window.showAppAlert("Offline Desk", "Joined offline. Sales save on this device and sync later.");
             }
             if (window.switchTab) window.switchTab('desk', deskName);
             if (window.renderDeskDashboard) window.renderDeskDashboard(deskId);
@@ -914,11 +914,11 @@ export function generateFloorDeskCard({ session, isMyDesk, liveCash, invDisplay,
             
             <div style="background: ${isMyDesk ? 'var(--surface-color)' : 'var(--bg-color)'}; border-radius: 12px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border: 1px solid var(--border-color);">
                 <span style="font-size: 0.85rem; font-weight: 700; color: ${isMyDesk ? 'var(--info-text)' : 'var(--text-secondary)'}; text-transform: uppercase; letter-spacing: 0.5px;">Live Cash</span>
-                <span class="tabular-nums" style="font-size: 1.35rem; font-weight: 800; color: var(--success-text); letter-spacing: -0.5px;">${fmtMoney(liveCash)} <span style="font-size: 0.9rem; opacity: 0.8;">Tk</span></span>
+                <span class="tabular-nums" style="font-size: 1.35rem; font-weight: 800; color: var(--success-text); letter-spacing: -0.5px;">৳${fmtMoney(liveCash)}</span>
             </div>
 
             <div style="margin-bottom: ${isMyDesk ? '8px' : '16px'};">
-                <span style="display: block; font-size: 0.75rem; font-weight: 800; color: ${isMyDesk ? 'var(--info-text)' : 'var(--text-secondary)'}; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 0.5px;">Physical Stock</span>
+                <span style="display: block; font-size: 0.75rem; font-weight: 800; color: ${isMyDesk ? 'var(--info-text)' : 'var(--text-secondary)'}; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 0.5px;">Stock</span>
                 <div style="display: flex; flex-wrap: wrap; gap: 8px;">${invDisplay}</div>
             </div>
             
@@ -949,8 +949,8 @@ export async function renderLiveFloorTab() {
             <div class="empty-state-icon">
                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
             </div>
-            <div class="empty-state-title">No Active Desks on Floor</div>
-            <div class="empty-state-desc">Open a desk or personal drawer to begin recording floor sales and activity.</div>
+            <div class="empty-state-title">No Active Desks</div>
+            <div class="empty-state-desc">Open a desk to start selling.</div>
         </div>`;
 
     try {
@@ -1049,7 +1049,7 @@ export async function renderLiveFloorTab() {
                 // Invisible flex-grow spacer to stop the last row from stretching!
                 invDisplay += `<div style="flex-grow: 999;"></div>`;
             } else {
-                invDisplay = '<span style="font-size:0.8rem; color:var(--text-secondary); font-style: italic;">No physical stock tracked.</span>';
+                invDisplay = '<span style="font-size:0.8rem; color:var(--text-secondary); font-style: italic;">No stock tracked.</span>';
             }
 
             // isMyDesk is defined at the beginning of the loop
@@ -1133,11 +1133,11 @@ export async function renderLiveFloorTab() {
                     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l20 20"/><path d="M8.53 8.53A9 9 0 0 1 19.76 12.4"/><path d="M4.68 4.68A13 13 0 0 0 2.08 9.5"/><path d="M12 20h.01"/></svg>
                 </div>
                 <h3 style="color: var(--danger-text); margin-bottom: 8px;">Floor Map Offline</h3>
-                <p style="color: var(--text-secondary); margin-bottom: 24px; font-size: 0.95rem;">Cannot sync with other agents on the floor due to connection issues.</p>
+                <p style="color: var(--text-secondary); margin-bottom: 24px; font-size: 0.95rem;">No connection to other desks.</p>
                 
                 <div style="padding: 20px; background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 16px; text-align: left; box-shadow: 0 4px 12px rgba(0,0,0,0.05);">
-                    <h4 style="margin: 0 0 8px 0; font-size: 1.1rem; color: var(--text-primary);">My Workspace</h4>
-                    <p style="margin: 0 0 16px 0; color: var(--text-secondary); font-size: 0.85rem; line-height: 1.4;">You can still open your personal drawer to record sales offline. Sales will be saved locally.</p>
+                    <h4 style="margin: 0 0 8px 0; font-size: 1.1rem; color: var(--text-primary);">My Desk</h4>
+                    <p style="margin: 0 0 16px 0; color: var(--text-secondary); font-size: 0.85rem; line-height: 1.4;">Open your drawer to sell offline. Sales save on this device.</p>
                     <button type="button" class="btn-primary-full" style="width: 100%; border-radius: 12px; font-weight: 800; padding: 14px;" onpointerdown="this.style.transform='scale(0.96)'" onpointerup="this.style.transform='scale(1)'" onclick="handleDeskSelect('${escapeJsSingleQuote(personalDeskId)}', '${safeDrawerName}', 'closed', 'null')">
                         Open My Drawer
                     </button>
@@ -1187,8 +1187,8 @@ export function handleMyDrawerNav() {
     } else if (canUserPerformCashActions()) {
         openManagerCashModal();
     } else {
-        showAppAlert("No Active Desk", "You are not currently assigned to an open desk. Please open or join one from the Live Floor map first.");
-        if(window.switchTab) window.switchTab('floor', 'Live Floor Map');
+        showAppAlert("No Active Desk", "Open or join a desk on the Floor Map first.");
+        if(window.switchTab) window.switchTab('floor', 'Floor Map');
     }
 }
 
@@ -1200,12 +1200,12 @@ let actualClosingStats = { cash: 0, inventory: {} };
 let isClosingDesk = false;
 
 export async function initiateCloseDesk() {
-    if (!AppState.currentSessionId || !AppState.currentDeskId) { showAppAlert("Error", "You are not assigned to an open desk."); return; }
+    if (!AppState.currentSessionId || !AppState.currentDeskId) { showAppAlert("No Active Desk", "No open desk assigned."); return; }
 
     try {
         const sessionSnap = await getDoc(doc(db, 'sessions', AppState.currentSessionId));
         if (!sessionSnap.exists()) {
-            showAppAlert("Error", "Active desk session could not be found.");
+            showAppAlert("Desk Not Found", "Active desk session not found.");
             return;
         }
 
@@ -1235,14 +1235,14 @@ export async function initiateCloseDesk() {
         const hasNegative = itemsToCount.some(name => fmtQty(expectedInv[name]) < 0);
 
         if (itemsToCount.length === 0) {
-            invHTML = '<p style="text-align:center; color: var(--text-secondary); font-size: 0.9rem;">No physical inventory tracked today.</p>';
+            invHTML = '<p style="text-align:center; color: var(--text-secondary); font-size: 0.9rem;">No stock tracked today.</p>';
         } else {
             itemsToCount.forEach(itemName => {
                 const qty = fmtQty(expectedInv[itemName]);
                 const negative = qty < 0;
                 invHTML += `
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding: 8px 0; border-bottom:1px dashed var(--border-color); font-size: 0.9rem; ${negative ? 'background: var(--danger-bg); border-radius: 8px; padding-left: 8px; padding-right: 8px;' : ''}">
-                        <span style="color:${negative ? 'var(--danger-text)' : 'var(--text-secondary)'}; font-weight: 600;">${escapeHtml(itemName)}${negative ? ' ⚠ negative expected' : ''}<br><span class="tabular-nums" style="font-size:0.75rem; font-weight:700;">Expected: ${qty}</span></span>
+                        <span style="color:${negative ? 'var(--danger-text)' : 'var(--text-secondary)'}; font-weight: 600;">${escapeHtml(itemName)}${negative ? ' ⚠ Negative' : ''}<br><span class="tabular-nums" style="font-size:0.75rem; font-weight:700;">Expected ${qty}</span></span>
                         <input type="number" class="close-count-input" data-item="${escapeHtml(itemName)}" min="0" step="1" inputmode="numeric" placeholder="Counted" aria-label="Counted ${escapeHtml(itemName)}" style="width:110px; padding:10px; border:1px solid ${negative ? 'var(--danger-border)' : 'var(--border-color)'}; border-radius:10px; text-align:right; font-weight:800;">
                     </div>
                 `;
@@ -1256,22 +1256,22 @@ export async function initiateCloseDesk() {
             </div>
 
             <div style="flex: 1; overflow-y: auto; padding: 24px 20px; padding-bottom: calc(24px + env(safe-area-inset-bottom));">
-                <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 24px; line-height: 1.5;">Count the physical cash and stock in the drawer and enter the real numbers. Any difference from expected is recorded as variance. This will permanently seal your shift.</p>
-                ${hasNegative ? '<p style="color: var(--danger-text); background: var(--danger-bg); border:1px solid var(--danger-border); border-radius:12px; padding:12px; font-size:0.85rem; font-weight:700; margin-bottom:16px;">⚠ Some items have negative expected stock. Count carefully — sealing will ask you to confirm.</p>' : ''}
+                <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 24px; line-height: 1.5;">Count cash and stock. Enter actual numbers. Differences record as variance. Sealing is permanent.</p>
+                ${hasNegative ? '<p style="color: var(--danger-text); background: var(--danger-bg); border:1px solid var(--danger-border); border-radius:12px; padding:12px; font-size:0.85rem; font-weight:700; margin-bottom:16px;">⚠ Negative expected stock. Count carefully — confirm at seal.</p>' : ''}
 
                 <div class="admin-form-card" style="margin-bottom: 24px; padding: 20px; border: 2px solid var(--success-border); background: var(--success-bg);">
-                    <label style="display: block; font-size: 0.8rem; font-weight: 800; color: var(--success-text); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;">Expected Cash in Drawer</label>
-                    <div class="tabular-nums" style="font-size: 2rem; font-weight: 900; color: var(--success-text);">${fmtMoney(expectedCash)} Tk</div>
-                    <div class="tabular-nums" style="font-size: 0.85rem; font-weight: 600; color: var(--success-text); margin-top: 4px;">Expected MFS: ${fmtMoney(expectedMfs)} Tk</div>
-                    <label for="close-actual-cash" style="display:block; font-size:0.8rem; font-weight:800; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px; margin:16px 0 6px;">Physical Cash Counted (Tk) *</label>
-                    <input type="number" id="close-actual-cash" min="0" step="0.01" inputmode="decimal" placeholder="Count the drawer cash" oninput="updateCloseDeskVariance()" style="width:100%; box-sizing:border-box; padding:12px; border:1px solid var(--border-color); border-radius:10px; font-weight:800; font-size:1.05rem;">
-                    <label for="close-retained-float" style="display:block; font-size:0.8rem; font-weight:800; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px; margin:14px 0 6px;">Retained Float Left in Drawer (Tk)</label>
+                    <label style="display: block; font-size: 0.8rem; font-weight: 800; color: var(--success-text); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;">Expected Cash</label>
+                    <div class="tabular-nums" style="font-size: 2rem; font-weight: 900; color: var(--success-text);">৳${fmtMoney(expectedCash)}</div>
+                    <div class="tabular-nums" style="font-size: 0.85rem; font-weight: 600; color: var(--success-text); margin-top: 4px;">Expected MFS ৳${fmtMoney(expectedMfs)}</div>
+                    <label for="close-actual-cash" style="display:block; font-size:0.8rem; font-weight:800; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px; margin:16px 0 6px;">Counted Cash (৳) *</label>
+                    <input type="number" id="close-actual-cash" min="0" step="0.01" inputmode="decimal" placeholder="Counted cash" oninput="updateCloseDeskVariance()" style="width:100%; box-sizing:border-box; padding:12px; border:1px solid var(--border-color); border-radius:10px; font-weight:800; font-size:1.05rem;">
+                    <label for="close-retained-float" style="display:block; font-size:0.8rem; font-weight:800; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px; margin:14px 0 6px;">Retained Float (৳)</label>
                     <input type="number" id="close-retained-float" min="0" step="0.01" inputmode="decimal" placeholder="0" value="0" style="width:100%; box-sizing:border-box; padding:12px; border:1px solid var(--border-color); border-radius:10px; font-weight:800;">
-                    <div style="font-size:0.8rem; color: var(--text-secondary); margin-top:8px;">Manager drop = counted cash − retained float.</div>
-                    <div id="close-live-variance" class="close-live-variance" role="status" aria-live="polite">Enter counted cash to see variance.</div>
+                    <div style="font-size:0.8rem; color: var(--text-secondary); margin-top:8px;">Manager drop = counted − retained float.</div>
+                    <div id="close-live-variance" class="close-live-variance" role="status" aria-live="polite">Enter counted cash for variance.</div>
                 </div>
 
-                <div style="font-size: 0.8rem; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 12px;">Count Physical Stock</div>
+                <div style="font-size: 0.8rem; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 12px;">Count Stock</div>
                 <div class="admin-form-card" style="padding: 16px; margin-bottom: 32px; background: var(--surface-strong); border: 1px solid var(--border-color);">
                     ${invHTML}
                 </div>
@@ -1286,7 +1286,7 @@ export async function initiateCloseDesk() {
         openModal('modal-close-desk');
     } catch (e) {
         console.error("Could not load desk closing summary:", e);
-        showAppAlert("Error", "Could not load desk closing summary. Check connection.");
+        showAppAlert("Close Desk", "Could not load closing summary. Check connection.");
     }
 }
 
@@ -1305,7 +1305,7 @@ export function updateCloseDeskVariance() {
 export async function submitClosingReport() {
     if (isClosingDesk) return;
     if (!AppState.currentDeskId || !AppState.currentSessionId || !AppState.currentUser) {
-        showAppAlert("Error", "You are not assigned to an open desk.");
+        showAppAlert("No Active Desk", "No open desk assigned.");
         return;
     }
 
@@ -1315,7 +1315,7 @@ export async function submitClosingReport() {
 
     isClosingDesk = true;
     if (typeof window.setButtonLoading === 'function') {
-        window.setButtonLoading(closeBtn, true, 'Sealing Desk...');
+        window.setButtonLoading(closeBtn, true, 'Sealing Desk…');
     }
 
     try {
@@ -1323,12 +1323,12 @@ export async function submitClosingReport() {
         // must be in the expected figures the variance is measured against.
         const sessionSnap = await getDoc(doc(db, 'sessions', sessionId));
         if (!sessionSnap.exists()) {
-            showAppAlert("Error", "Active desk session could not be found.");
+            showAppAlert("Desk Not Found", "Active desk session not found.");
             return;
         }
         const sessionData = sessionSnap.data();
         if (sessionData.status && sessionData.status !== 'open') {
-            showAppAlert("Already Closed", "This desk session has already been sealed. Refresh the app to see the latest state.");
+            showAppAlert("Already Closed", "Desk already sealed. Refresh to see latest.");
             return;
         }
         const closeDateStr = sessionData.dateStr || getStrictDate();
@@ -1347,7 +1347,7 @@ export async function submitClosingReport() {
         if (cashInput) {
             const raw = String(cashInput.value ?? '').trim();
             if (raw === '' || !Number.isFinite(Number(raw)) || Number(raw) < 0) {
-                showAppAlert("Count Required", "Enter the physical cash you counted in the drawer before sealing.");
+                showAppAlert("Count Required", "Enter counted cash before sealing.");
                 cashInput.focus?.();
                 return;
             }
@@ -1358,7 +1358,7 @@ export async function submitClosingReport() {
         const retainedRaw = floatInput ? String(floatInput.value ?? '').trim() : '';
         const retainedFloat = retainedRaw === '' ? 0 : roundMoney(Math.max(0, num(retainedRaw)));
         if (retainedFloat > actualCash) {
-            showAppAlert("Invalid Float", "Retained float cannot be more than the counted cash.");
+            showAppAlert("Invalid Float", "Retained float cannot exceed counted cash.");
             return;
         }
 
@@ -1369,7 +1369,7 @@ export async function submitClosingReport() {
                 if (!itemName) continue;
                 const raw = String(input.value ?? '').trim();
                 if (raw === '' || !Number.isFinite(Number(raw)) || Number(raw) < 0) {
-                    showAppAlert("Count Required", `Enter the counted quantity for ${itemName} before sealing.`);
+                    showAppAlert("Count Required", `Enter counted qty for ${itemName}.`);
                     input.focus?.();
                     return;
                 }
@@ -1402,9 +1402,9 @@ export async function submitClosingReport() {
         if ((variance !== 0 || hasItemVariance || negativeItems.length > 0) &&
             typeof window !== 'undefined' && typeof window.confirm === 'function') {
             const lines = [];
-            if (variance !== 0) lines.push(`Cash variance: ${variance} Tk (counted ${actualCash}, expected ${expected.cash}).`);
-            if (hasItemVariance) lines.push(`Stock variance: ${Object.entries(itemVariance).map(([k, v]) => `${k} ${v > 0 ? '+' : ''}${v}`).join(', ')}.`);
-            if (negativeItems.length > 0) lines.push(`Negative expected stock: ${negativeItems.join(', ')}.`);
+            if (variance !== 0) lines.push(`Cash variance ৳${variance} (counted ৳${actualCash}, expected ৳${expected.cash}).`);
+            if (hasItemVariance) lines.push(`Stock variance ${Object.entries(itemVariance).map(([k, v]) => `${k} ${v > 0 ? '+' : ''}${v}`).join(', ')}.`);
+            if (negativeItems.length > 0) lines.push(`Negative expected: ${negativeItems.join(', ')}.`);
             if (!window.confirm(`${lines.join('\n')}\n\nSeal the desk with these counts?`)) {
                 return;
             }
@@ -1462,7 +1462,7 @@ export async function submitClosingReport() {
 
         // Only run cleanup if the batch succeeds
         closeModal('modal-close-desk');
-        showFlashMessage(variance === 0 ? "Desk Sealed! Shift complete." : `Desk Sealed with ${variance} Tk variance.`);
+        showFlashMessage(variance === 0 ? "Desk sealed. Shift complete." : `Desk sealed · Variance ৳${variance}.`);
         AppState.currentOpeningCash = retainedFloat;
 
         AppState.currentDeskId = null;
@@ -1473,13 +1473,13 @@ export async function submitClosingReport() {
         if (headerTitle) headerTitle.innerText = 'Floor Map';
 
         if (window.fetchTransactionsForDate) window.fetchTransactionsForDate();
-        if (window.switchTab) window.switchTab('floor', 'Live Floor Map');
+        if (window.switchTab) window.switchTab('floor', 'Floor Map');
         loadFloorMap();
 
     } catch (e) {
         console.error("Failed to close desk:", e);
         if (typeof window.showAppAlert === 'function') {
-            window.showAppAlert("Sync Error", "Could not seal the desk. Check your connection to ensure the data is saved safely.");
+            window.showAppAlert("Sync Error", "Could not seal desk. Check connection and retry.");
         }
     } finally {
         isClosingDesk = false;

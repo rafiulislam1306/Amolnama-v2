@@ -68,10 +68,10 @@ export function isDeviceItem(item) {
 // one of these items is probably this delta, not a missing/extra entry;
 // quantity is the truth until Eric aligns prices.
 export const KNOWN_PRICE_DELTAS = {
-    'Regular Kit': 'Known price delta: app Regular Replacement 400 vs Sheet Normal Kit 300. Quantity agrees; verify price, not entry.',
-    'eSIM Kit': 'Known price delta: app eSIM Replacement 349 vs Sheet eSIM Kit 249. Quantity agrees; verify price, not entry.',
-    'Death ToF': 'Known price delta: app Death TOF 0 (manager-only) vs Sheet 345. Quantity agrees; verify price, not entry.',
-    'MNP': 'Known price delta: app MNP 457.50 vs Sheet 57.50. Quantity agrees; verify price, not entry.'
+    'Regular Kit': 'Known price difference: app Regular Replacement ৳400 vs Sheet Normal Kit ৳300. Qty matches — check price, not entry.',
+    'eSIM Kit': 'Known price difference: app eSIM Replacement ৳349 vs Sheet eSIM Kit ৳249. Qty matches — check price, not entry.',
+    'Death ToF': 'Known price difference: app Death TOF ৳0 (manager-only) vs Sheet ৳345. Qty matches — check price, not entry.',
+    'MNP': 'Known price difference: app MNP ৳457.50 vs Sheet ৳57.50. Qty matches — check price, not entry.'
 };
 
 // Amolnama catalog name -> AgentWise canonical item (sales-core vocabulary).
@@ -288,24 +288,24 @@ function rowNote(row) {
         notes.push(KNOWN_PRICE_DELTAS[row.item]);
     }
     if (row.gpShieldQty) {
-        notes.push(`GP Shield x${row.gpShieldQty} counted as 51 taka Powerload (ERS).`);
+        notes.push(`GP Shield ×${row.gpShieldQty} counted as ৳51 Powerload (ERS).`);
     }
     if (row.gpShieldPairedQty) {
-        notes.push(`Legacy pair: ${row.gpShieldPairedQty} GP Shield + separate 51 taka ERS counted once.`);
+        notes.push(`Legacy pair: ${row.gpShieldPairedQty} GP Shield + separate ৳51 ERS counted once.`);
     }
     if (row.item === 'ERS') {
-        notes.push('ERS matches on amount; qty is entry count only.');
+        notes.push('ERS matched by amount; qty = entry count.');
     }
     if (row.status === 'excluded-info') {
-        notes.push('Informational only (Eric): never a difference, not written to Sheet.');
+        notes.push('Info only — never a difference, not written to Sheet.');
     }
     if (row.status === 'report-only') {
-        notes.push('Report-only (Eric): agents do not enter this; Sheet qty comes from AgentWise.');
-        if (row.appQty || row.appAmount) notes.push('App entry also present; counted here, not as extra-entry.');
+        notes.push('Report-only — do not enter; Sheet qty from AgentWise.');
+        if (row.appQty || row.appAmount) notes.push('App entry also present; counted here.');
     }
     if (row.status === 'app-only') {
-        notes.push('App-only (Eric): absent from AgentWise; Sheet qty comes from app entries.');
-        if (row.reportQty || row.reportAmount) notes.push('AgentWise bucket also present; shown for reference.');
+        notes.push('App-only — not in AgentWise; Sheet qty from app.');
+        if (row.reportQty || row.reportAmount) notes.push('AgentWise also present; reference only.');
     }
     if (row.status === 'unmapped-agent') {
         notes.push(`AgentWise slug "${row.slug}" has no Amolnama agent alias; resolve identity before submit.`);

@@ -80,17 +80,17 @@ function validateSaleInputs(type, amount, qty, payment, cashAmt, mfsAmt) {
     const amountNum = Number(amount);
     const qtyNum = Number(qty);
     if (!Number.isFinite(amountNum) || amountNum < 0 || amountNum > MAX_TX_AMOUNT) {
-        return { ok: false, message: `Amount must be between 0 and ${MAX_TX_AMOUNT.toLocaleString('en-IN')} Tk.` };
+        return { ok: false, message: `Amount must be ৳0–৳${MAX_TX_AMOUNT.toLocaleString('en-IN')}.` };
     }
     const roundedAmount = roundMoney(amountNum);
     if (type === 'ERS' && roundedAmount <= 0) {
-        return { ok: false, message: 'ERS Flexiload amount must be greater than 0 Tk.' };
+        return { ok: false, message: 'ERS amount must be over ৳0.' };
     }
     if (!Number.isFinite(qtyNum) || !Number.isInteger(qtyNum) || qtyNum < 1 || qtyNum > MAX_TX_QTY) {
-        return { ok: false, message: `Quantity must be a whole number between 1 and ${MAX_TX_QTY.toLocaleString('en-IN')}.` };
+        return { ok: false, message: `Qty must be 1–${MAX_TX_QTY.toLocaleString('en-IN')}.` };
     }
     if (!['Cash', 'MFS', 'Split'].includes(payment)) {
-        return { ok: false, message: 'Unknown payment method. Please choose Cash, MFS, or Split.' };
+        return { ok: false, message: 'Choose Cash, MFS, or Split.' };
     }
     let finalCash = 0;
     let finalMfs = 0;
@@ -102,16 +102,16 @@ function validateSaleInputs(type, amount, qty, payment, cashAmt, mfsAmt) {
         const cashNum = Number(cashAmt);
         const mfsNum = Number(mfsAmt);
         if (!Number.isFinite(cashNum) || !Number.isFinite(mfsNum) || cashNum < 0 || mfsNum < 0) {
-            return { ok: false, message: 'Cash and MFS portions cannot be negative.' };
+            return { ok: false, message: 'Cash and MFS cannot be negative.' };
         }
         if (Math.abs(roundMoney(cashNum) + roundMoney(mfsNum) - roundedAmount) > 0.01) {
-            return { ok: false, message: 'Cash + MFS must equal Total Tk.' };
+            return { ok: false, message: 'Cash + MFS must equal Total.' };
         }
         // Exact split (audit P2-6): derive MFS so cash + mfs === amount.
         finalCash = roundMoney(cashNum);
         finalMfs = roundMoney(roundedAmount - finalCash);
         if (finalMfs < 0) {
-            return { ok: false, message: 'Cash portion cannot exceed Total Tk.' };
+            return { ok: false, message: 'Cash cannot exceed Total.' };
         }
     }
     return { ok: true, amount: roundedAmount, qty: qtyNum, payment, cashAmt: finalCash, mfsAmt: finalMfs };
@@ -143,7 +143,7 @@ export function updateErsDisplay() {
             dateStr: getStrictDate(),
             agentId: AppState.currentUser?.uid || null
         });
-        todayEl.innerText = `${total.toLocaleString('en-IN')} Tk`;
+        todayEl.innerText = `৳${total.toLocaleString('en-IN')}`;
     }
 }
 
@@ -152,7 +152,7 @@ export function ersKeyPress(num) {
     if (AppState.ui.currentErsAmount === '0') { 
         if (num !== '00' && num !== '0') AppState.ui.currentErsAmount = num; 
     } else { 
-        // Bumped limit to 6 digits to allow up to 999,999 Tk flexiloads safely
+        // 6-digit limit: ERS up to ৳999,999.
         if ((AppState.ui.currentErsAmount + num).length <= 6) AppState.ui.currentErsAmount += num; 
     }
     updateErsDisplay();
@@ -185,16 +185,16 @@ export async function saveErs(paymentMethod) {
     try {
         const amount = parseInt(AppState.ui.currentErsAmount, 10);
         if (!Number.isFinite(amount) || amount <= 0) {
-            showAppAlert("Invalid Input", "Please enter a valid amount.");
+            showAppAlert("Invalid Input", "Enter a valid amount.");
             return { ok: false, reason: 'invalid' };
         }
         if (isViewingHistoricalDate()) {
-            showAppAlert("Action Blocked", "You cannot process new transactions while viewing a past date. Please return to 'Today'.");
+            showAppAlert("Action Blocked", "Past date is read-only. Return to Today.");
             return { ok: false, reason: 'historical' };
         }
         if (!AppState.currentUser) return { ok: false, reason: 'no-user' };
         if (!AppState.currentSessionId) {
-            showAppAlert("Desk Closed", "You must open your desk and verify your float before making transactions.");
+            showAppAlert("Desk Closed", "Open your desk and verify float first.");
             return { ok: false, reason: 'desk-closed' };
         }
         // Perf: clear keypad instantly (optimistic); restore the amount
@@ -230,11 +230,11 @@ export function selectItem(itemName, price) {
     if (isGpShieldName(itemName)) price = GP_SHIELD_PRICE;
     let catItem = Object.values(AppState.globalCatalog).find(c => c.name === itemName);
     if (catItem?.managerOnly && AppState.currentUserRole !== 'center_manager') {
-        showAppAlert("Access Denied", "Center Manager clearance is required to process this service.");
+        showAppAlert("Access Denied", "Center Manager only for this service.");
         return;
     }
     if (isViewingHistoricalDate()) {
-        showAppAlert("Action Blocked", "You cannot process new transactions while viewing a past date. Please return to 'Today'.");
+        showAppAlert("Action Blocked", "Past date is read-only. Return to Today.");
         return;
     }
     if (!passStockFirewall(itemName, 1)) {
@@ -275,7 +275,7 @@ function updateQtyDisplay() {
     document.getElementById('qty-item-name').innerText = AppState.ui.currentItemName;
     document.getElementById('qty-display').innerText = AppState.ui.currentQty;
     let qtyInt = parseInt(AppState.ui.currentQty) || 0;
-    document.getElementById('qty-calc-display').innerText = AppState.ui.currentItemPrice === 0 ? `Inventory Update (0 Tk)` : `${qtyInt} x ${fmt(AppState.ui.currentItemPrice)} = ${fmt(qtyInt * AppState.ui.currentItemPrice)} Tk`;
+    document.getElementById('qty-calc-display').innerText = AppState.ui.currentItemPrice === 0 ? `Stock Update (৳0)` : `${qtyInt} × ৳${fmt(AppState.ui.currentItemPrice)} = ৳${fmt(qtyInt * AppState.ui.currentItemPrice)}`;
 }
 
 export function stepQty(amount) {
@@ -319,11 +319,11 @@ export async function saveQuantity() {
     try {
         let qtyInt = parseInt(AppState.ui.currentQty) || 0;
         if (qtyInt <= 0) {
-            showAppAlert("Invalid Input", "Please enter a quantity of 1 or more.");
+            showAppAlert("Invalid Input", "Enter qty 1 or more.");
             return { ok: false, reason: 'invalid' };
         }
         if (isViewingHistoricalDate()) {
-            showAppAlert("Action Blocked", "You cannot process new transactions while viewing a past date. Please return to 'Today'.");
+            showAppAlert("Action Blocked", "Past date is read-only. Return to Today.");
             return { ok: false, reason: 'historical' };
         }
         if (!passStockFirewall(AppState.ui.currentItemName, qtyInt)) {
@@ -344,11 +344,11 @@ export async function instantSaveItem(itemName, price) {
   try {
     let catItem = Object.values(AppState.globalCatalog).find(c => c.name === itemName);
     if (catItem?.managerOnly && AppState.currentUserRole !== 'center_manager') {
-        showAppAlert("Access Denied", "Center Manager clearance is required to process this service.");
+        showAppAlert("Access Denied", "Center Manager only for this service.");
         return { ok: false, reason: 'access' };
     }
     if (isViewingHistoricalDate()) {
-        showAppAlert("Action Blocked", "You cannot process new transactions while viewing a past date. Please return to 'Today'.");
+        showAppAlert("Action Blocked", "Past date is read-only. Return to Today.");
         return { ok: false, reason: 'historical' };
     }
     if (!passStockFirewall(itemName, 1)) {
@@ -451,7 +451,7 @@ export async function addTransactionToCloud(type, name, amount, qty, payment, ca
         return { ok: false, reason: 'no-user' };
     }
     if (!AppState.currentSessionId) {
-        showAppAlert("Desk Closed", "You must open your desk and verify your float before making transactions.");
+        showAppAlert("Desk Closed", "Open your desk and verify float first.");
         return { ok: false, reason: 'desk-closed' };
     }
 
@@ -464,7 +464,7 @@ export async function addTransactionToCloud(type, name, amount, qty, payment, ca
                 if (firstCall !== null) {
                     resolve(addTransactionToCloud(type, name, amount, qty, payment, cashAmt, mfsAmt, { firstCall, appReg }));
                 } else {
-                    showFlashMessage("Sale aborted.");
+                    showFlashMessage("Sale cancelled.");
                     resolve({ ok: false, reason: 'aborted' });
                 }
             });
@@ -516,12 +516,12 @@ export async function addTransactionToCloud(type, name, amount, qty, payment, ca
             const refreshed = await ensureFreshTodaySession({ silent: true });
             todayStr = getStrictDate();
             if (!refreshed || !AppState.currentSessionId || !isSessionForDate(AppState.currentSessionId, AppState.currentSessionDate, todayStr)) {
-                showAppAlert("Session Expired", "Your desk session is not for today and could not be refreshed. Please re-open your desk and try again.");
+                showAppAlert("Session Expired", "Desk session is not for today. Re-open your desk.");
                 return { ok: false, reason: 'stale-session' };
             }
         } catch (e) {
             console.error("Session refresh failed before sale:", e);
-            showAppAlert("Session Expired", "Your desk session could not be refreshed. Please re-open your desk and try again.");
+            showAppAlert("Session Expired", "Desk session could not refresh. Re-open your desk.");
             return { ok: false, reason: 'stale-session', error: e };
         }
     }
@@ -557,7 +557,7 @@ export async function addTransactionToCloud(type, name, amount, qty, payment, ca
     renderTxViews();
     // -------------------------------
 
-    const confirmMsg = type === 'ERS' ? `ERS ${amount} Tk Logged!` : `${qty}x ${name} Logged!`;
+    const confirmMsg = type === 'ERS' ? `ERS ৳${amount} saved.` : `${qty}× ${name} saved.`;
     if (!forceQueue) showFlashMessage(confirmMsg);
     const finishQueued = () => {
         optimisticTx.isPending = false;
@@ -570,10 +570,10 @@ export async function addTransactionToCloud(type, name, amount, qty, payment, ca
             const idx = AppState.transactions.findIndex(t => t.clientTxId === clientTxId);
             if (idx > -1) AppState.transactions.splice(idx, 1);
             renderTxViews();
-            showAppAlert("NOT Saved", "This device could not store the offline sale (storage full or blocked). The sale was NOT saved. Please note it on paper and inform your manager.");
+            showAppAlert("Not Saved", "Device storage full or blocked. Sale NOT saved. Note it on paper, tell your manager.");
             return { ok: false, reason: 'queue-failed', tx: optimisticTx };
         }
-        showFlashMessage("Saved Offline (Pending Sync)");
+        showFlashMessage("Offline · Pending sync");
         renderTxViews();
         if (AppState.isMfs && typeof window !== 'undefined' && typeof window.toggleMFS === 'function') window.toggleMFS();
         return { ok: true, queued: true, tx: optimisticTx };
@@ -604,7 +604,7 @@ export async function addTransactionToCloud(type, name, amount, qty, payment, ca
             if (idx > -1) AppState.transactions.splice(idx, 1);
             renderTxViews();
             const v = e.violations?.[0] || {};
-            showAppAlert("Insufficient Stock", `You only have ${num(v.availableBefore)}x ${v.trackAs || trackAs} available in your drawer. You cannot complete this transaction.`);
+            showAppAlert("Insufficient Stock", `Only ${num(v.availableBefore)}× ${v.trackAs || trackAs} in drawer.`);
             return { ok: false, reason: 'stock', available: v.availableBefore };
         }
         if (isQueueableOfflineError(e)) {
@@ -619,10 +619,10 @@ export async function addTransactionToCloud(type, name, amount, qty, payment, ca
         console.error("Transaction write rejected:", e);
         const code = String(e?.code || '');
         showAppAlert("Save Failed", code.includes('permission-denied')
-            ? "Permission denied. This sale was NOT saved. Please contact your manager."
+            ? "Permission denied. Sale NOT saved. Contact your manager."
             : code.includes('resource-exhausted')
-                ? "Database quota reached. This sale was NOT saved. Please inform your manager before retrying."
-                : "This sale could not be saved and was NOT queued. Please check and try again.");
+                ? "Quota reached. Sale NOT saved. Tell your manager before retrying."
+                : "Sale not saved or queued. Check and try again.");
         return { ok: false, reason: 'write-failed', error: e };
     }
 }
@@ -819,7 +819,7 @@ window.syncOfflineTransactions = async function() {
         if (ownedSessions.length === 0 && ownedTxs.length === 0) return;
 
         if (typeof window.showAppAlert === 'function') {
-            window.showAppAlert("Syncing", `Attempting to sync ${ownedTxs.length} transactions...`);
+            window.showAppAlert("Syncing", `Syncing ${ownedTxs.length} transactions…`);
         }
 
         let successCount = 0;
@@ -856,7 +856,7 @@ window.syncOfflineTransactions = async function() {
 
         if (failedCount > 0) {
             if (typeof window.showAppAlert === 'function') {
-                window.showAppAlert("Sync Paused", "Stopped because the database is still locked or offline.");
+                window.showAppAlert("Sync Paused", "Still locked or offline.");
             }
             if (window.updateNetworkStatus) window.updateNetworkStatus();
             return;
@@ -906,15 +906,15 @@ window.syncOfflineTransactions = async function() {
         if (failedCount > 0) {
             if (typeof window.showAppAlert === 'function') {
                 window.showAppAlert("Sync Paused", conflictMessage
-                    ? `Synced ${successCount}. A queued recycle sale needs manager review: ${conflictMessage} It has been kept in the offline queue. Remaining: ${remainingOwned}`
-                    : `Synced ${successCount}. Stopped because the database is still locked or offline. Remaining: ${remainingOwned}`);
+                    ? `Synced ${successCount}. Recycle sale needs manager review: ${conflictMessage} Kept for review. Remaining ${remainingOwned}.`
+                    : `Synced ${successCount}. Still locked or offline. Remaining ${remainingOwned}.`);
             }
         } else if (oversellCount > 0 && typeof window.showAppAlert === 'function') {
-            window.showAppAlert("Sync Complete — Manager Review Needed", `${oversellCount} offline sale(s) sold more stock than the drawer had (marked for manager review in the ledger). Please inform your manager to check stock.`);
+            window.showAppAlert("Sync Complete · Review Needed", `${oversellCount} offline sales oversold stock (marked in ledger). Tell your manager to check stock.`);
         } else if (typeof window.showAppAlert === 'function') {
             window.showAppAlert("Sync Complete", skippedCount > 0
-                ? `All your offline transactions have been securely pushed to the database! (${skippedCount} entr${skippedCount === 1 ? 'y' : 'ies'} belonging to another user kept for their login.)`
-                : "All offline transactions have been securely pushed to the database!");
+                ? `All offline transactions synced. ${skippedCount} entr${skippedCount === 1 ? 'y' : 'ies'} for another user kept for their login.`
+                : "All offline transactions synced.");
         }
     } finally {
         clearInterval(lockUpdater);
@@ -1057,7 +1057,7 @@ async function planRecycleSimRevert(tx, deletingDocIds, plannedSimIds = null) {
                     status: revertStatus,
                     timestamp: new Date().toISOString(),
                     by: agentStr,
-                    note: `Sale transaction permanently deleted; status restored to ${revertStatus}.`,
+                    note: `Sale deleted permanently; status ${revertStatus}.`,
                     txClientTxId: tx.clientTxId || null,
                     txDocId: tx.docId || null
                 })
@@ -1081,23 +1081,23 @@ export function isTransactionModifiable(tx, action) {
 
     if (tx.type === 'transfer_out' || tx.type === 'transfer_in') {
         let msg = action === 'delete' 
-            ? "Remote transfers cannot be deleted via the Trash bin to prevent stock duplication. Please issue a reverse transfer from the Desk Actions menu instead." 
-            : "Remote stock transfers cannot be edited. Please issue a reverse transfer from the Desk Actions menu instead.";
+            ? "Transfers cannot be deleted from Trash. Reverse it from Desk Actions." 
+            : "Transfers cannot be edited. Reverse it from Desk Actions.";
         showAppAlert("Action Blocked", msg);
         return false;
     }
     if (action === 'edit' && tx.type === 'adjustment') {
-        showAppAlert("Action Blocked", "Cash adjustments (Handovers, Floats) cannot be edited to protect ledger integrity. Please delete the item and log it again.");
+        showAppAlert("Action Blocked", "Cash adjustments cannot be edited. Delete and re-enter.");
         return false;
     }
     if (tx.isOffline) {
-        showAppAlert("Action Blocked", "Offline transactions cannot be modified until they are synced to the live database.");
+        showAppAlert("Action Blocked", "Offline entry — wait for sync first.");
         return false;
     }
 
     const isPrivileged = ['admin', 'owner', 'manager', 'center_manager'].includes(AppState.currentUserRole);
     if (!isPrivileged && tx.agentId && AppState.currentUser && tx.agentId !== AppState.currentUser.uid) {
-        showAppAlert("Action Blocked", `You can only ${action} transactions that you created.`);
+        showAppAlert("Action Blocked", `Only your own transactions can be ${action === 'delete' ? 'deleted' : 'edited'}.`);
         return false;
     }
     return true;
@@ -1316,17 +1316,17 @@ export async function saveTxEdit() {
              
         if (!Number.isFinite(newQty) || !Number.isInteger(newQty) || newQty < 1 || newQty > MAX_TX_QTY) {
             markInputError(qtyEl);
-            showAppAlert("Invalid Edit", `Quantity must be a whole number between 1 and ${MAX_TX_QTY.toLocaleString('en-IN')}.`);
+            showAppAlert("Invalid Edit", `Qty must be 1–${MAX_TX_QTY.toLocaleString('en-IN')}.`);
             return;
         }
         if (!Number.isFinite(newAmount) || newAmount < 0 || newAmount > MAX_TX_AMOUNT) {
             markInputError(amtEl);
-            showAppAlert("Invalid Edit", `Total Tk must be between 0 and ${MAX_TX_AMOUNT.toLocaleString('en-IN')}.`);
+            showAppAlert("Invalid Edit", `Total must be ৳0–৳${MAX_TX_AMOUNT.toLocaleString('en-IN')}.`);
             return;
         }
         if (tx.type === 'ERS' && newAmount <= 0) {
             markInputError(amtEl);
-            showAppAlert("Invalid Edit", "ERS Flexiload amount must be greater than 0 Tk.");
+            showAppAlert("Invalid Edit", "ERS amount must be over ৳0.");
             return;
         }
 
@@ -1338,7 +1338,7 @@ export async function saveTxEdit() {
                 const expectedAmount = roundMoney(catalogPrice * newQty);
                 if (Math.abs(newAmount - expectedAmount) > 0.01
                     && typeof window !== 'undefined' && typeof window.confirm === 'function'
-                    && !window.confirm(`Total ${newAmount} Tk differs from catalog price ${catalogPrice} Tk x ${newQty} = ${expectedAmount} Tk. Save anyway?`)) {
+                    && !window.confirm(`Total ৳${newAmount} differs from catalog ৳${catalogPrice} × ${newQty} = ৳${expectedAmount}. Save anyway?`)) {
                     return;
                 }
             }
@@ -1370,13 +1370,13 @@ export async function saveTxEdit() {
             finalMfs = rawMfs === '' ? 0 : Number(rawMfs);
             if (!Number.isFinite(finalCash) || !Number.isFinite(finalMfs) || finalCash < 0 || finalMfs < 0) {
                 markInputError(!Number.isFinite(finalCash) || finalCash < 0 ? cashEl : mfsEl);
-                showAppAlert("Invalid Split", "Cash and MFS portions cannot be negative.");
+                showAppAlert("Invalid Split", "Cash and MFS cannot be negative.");
                 return;
             }
             if (Math.abs((roundMoney(finalCash) + roundMoney(finalMfs)) - newAmount) > 0.01) {
                 markInputError(cashEl);
                 markInputError(mfsEl);
-                showAppAlert("Error", "Cash + MFS must equal Total Tk.");
+                showAppAlert("Error", "Cash + MFS must equal Total.");
                 return;
             }
             // Exact split (P2-6): cash + mfs === amount after rounding.
@@ -1384,7 +1384,7 @@ export async function saveTxEdit() {
             finalMfs = roundMoney(newAmount - finalCash);
             if (finalMfs < 0) {
                 markInputError(cashEl);
-                showAppAlert("Invalid Split", "Cash portion cannot exceed Total Tk.");
+                showAppAlert("Invalid Split", "Cash cannot exceed Total.");
                 return;
             }
         }
@@ -1409,7 +1409,7 @@ export async function saveTxEdit() {
         }
 
         if (!tx.docId) {
-            showAppAlert("Sync Pending", "This transaction is still syncing to the cloud. Please try again in a moment.");
+            showAppAlert("Pending Sync", "Still syncing. Try again shortly.");
             return;
         }
         
@@ -1439,7 +1439,7 @@ export async function saveTxEdit() {
             historicalEditReason: tx.historicalEditReason
         };
 
-        setButtonLoading(submitBtn, true, 'Updating...');
+        setButtonLoading(submitBtn, true, 'Updating…');
 
         // --- OPTIMISTIC LOCAL UPDATE ---
         tx.qty = newQty;
@@ -1507,7 +1507,7 @@ export async function saveTxEdit() {
         if (typeof document !== 'undefined' && document.getElementById('tab-floor')?.classList.contains('active') && typeof window.renderLiveFloorTab === 'function') {
             window.renderLiveFloorTab();
         }
-        showFlashMessage(navigator.onLine ? `${tx.name} Updated!` : "Offline: Edit queued");
+        showFlashMessage(navigator.onLine ? `${tx.name} updated.` : "Offline · Edit queued");
         closeModal('modal-edit-tx');
         AppState.ui.currentEditTxId = null;
     } catch (e) {
@@ -1532,10 +1532,10 @@ export async function saveTxEdit() {
             if (typeof window.renderAppUI === 'function') window.renderAppUI();
         }
         const errMsg = isStockGuardError(e)
-            ? `Insufficient stock/cash for this edit: ${e.message} The edit was NOT saved.`
+            ? `Insufficient stock/cash: ${e.message} Edit NOT saved.`
             : e?.code === 'permission-denied'
-            ? "Permission Denied: Only managers, admins, or the agent who logged this transaction can edit it."
-            : "Could not save edit to database. Please check your connection and try again.";
+            ? "Manager, Admin, or the agent who entered it only."
+            : "Could not save edit. Check connection and try again.";
         showAppAlert("Save Failed", errMsg);
         console.error(e);
     } finally {
@@ -1552,7 +1552,7 @@ export function deleteTransaction(docId, localId) {
     if (tx && !isTransactionModifiable(tx, 'delete')) return;
     const finalDocId = resolvedDocId || tx?.docId || '';
 
-    showAppAlert("Delete Item", tx && tx.transferGroupId ? "This is a transfer. Deleting it will delete both sending and receiving sides. Proceed?" : "Are you sure you want to move this transaction to the trash?", true, async () => {
+    showAppAlert("Delete Item", tx && tx.transferGroupId ? "Transfer: both sides move to Trash. Continue?" : "Move this transaction to Trash?", true, async () => {
         if (isSaving) return;
         // Historical lock re-checked at commit time, with reason (P1-12).
         const historicalCheck = tx ? checkHistoricalMutation(tx, 'delete') : { ok: true, historical: false, reason: null };
@@ -1658,7 +1658,7 @@ export function deleteTransaction(docId, localId) {
                                                 status: revertStatus,
                                                 timestamp: new Date().toISOString(),
                                                 by: agentStr,
-                                                note: `Sale transaction deleted from ledger; status restored to ${revertStatus}.`,
+                                                note: `Sale deleted; status ${revertStatus}.`,
                                                 txClientTxId: tx.clientTxId || null,
                                                 txDocId: resolvedFinalDocId
                                             })
@@ -1672,7 +1672,7 @@ export function deleteTransaction(docId, localId) {
                     }
                 }
 
-                showFlashMessage(isOnline() ? "Moved to Trash!" : "Offline: Trash queued");
+                showFlashMessage(isOnline() ? "Moved to Trash." : "Offline · Trash queued");
             } catch(e) {
                 if (tx) tx.isDeleted = false;
                 renderTxViews(targetDeskId);
@@ -1684,7 +1684,7 @@ export function deleteTransaction(docId, localId) {
         } else {
             if (tx) tx.isDeleted = false;
             renderTxViews(targetDeskId);
-            showAppAlert("Sync Pending", "This transaction is still syncing to the cloud. Please try again in a moment.");
+            showAppAlert("Pending Sync", "Still syncing. Try again shortly.");
             isSaving = false;
         }
     }, "Move to Trash");
@@ -1702,7 +1702,7 @@ export function renderTrash() {
     }
 
     let html = '';
-    if (visibleTrash.length === 0) html = '<div class="empty-state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg><p>Trash is empty</p><span>Deleted transactions stay here until an admin permanently deletes them.</span></div>';
+    if (visibleTrash.length === 0) html = '<div class="empty-state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg><p>Trash Empty</p><span>Admin deletes permanently.</span></div>';
     else {
         [...visibleTrash].sort((a, b) => num(b?.id) - num(a?.id)).forEach(tx => {
             let safeDocId = tx.docId ? `'${escapeJsSingleQuote(tx.docId)}'` : `null`;
@@ -1714,8 +1714,8 @@ export function renderTrash() {
             html += `
                 <div style="border:1px solid var(--border-color); padding:12px; margin-bottom:8px; border-radius:8px; background: var(--surface-color);">
                     <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
-                        <strong style="color: var(--text-primary); text-decoration: line-through;">${num(tx.qty)}x ${escapeHtml(tx.name)}</strong>
-                        <span class="tabular-nums" style="font-weight:bold; color: var(--danger-text);">${num(tx.amount)} Tk</span>
+                        <strong style="color: var(--text-primary); text-decoration: line-through;">${num(tx.qty)}× ${escapeHtml(tx.name)}</strong>
+                        <span class="tabular-nums" style="font-weight:bold; color: var(--danger-text);">৳${num(tx.amount)}</span>
                     </div>
                     <div style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:4px;">${escapeHtml(tx.dateStr || '')} ${escapeHtml(tx.time || '')} | ${escapeHtml(tx.agentName || 'Unknown agent')}${tx.deletedBy ? ` | Deleted by ${escapeHtml(tx.deletedBy)}` : ''}</div>
                     <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -1746,7 +1746,7 @@ export async function restoreTx(docId, localId) {
 
     // Pre-upgrade rule: anyone may restore a trashed transaction.
     if (tx.isOffline) {
-        showAppAlert("Action Blocked", "Offline transactions cannot be modified until they are synced to the live database.");
+        showAppAlert("Action Blocked", "Offline entry — wait for sync first.");
         return;
     }
     if (!tx.transferGroupId && !passStockFirewall(tx.name, num(tx.qty))) return;
@@ -1786,7 +1786,7 @@ export async function restoreTx(docId, localId) {
                     if (historicalCheck.historical) deskIds.forEach(d => deskSnapshotInvalidationOp(txn, d));
                 }
             });
-            showFlashMessage(isOnline() ? "Transfer Restored!" : "Offline: Restore queued");
+            showFlashMessage(isOnline() ? "Transfer restored." : "Offline · Restore queued");
         } else {
             if (!passStockFirewall(tx.name, num(tx.qty))) {
                 return;
@@ -1838,14 +1838,14 @@ export async function restoreTx(docId, localId) {
                 }
             });
             tx.isDeleted = false;
-            showFlashMessage(isOnline() ? `${tx.name} Restored!` : "Offline: Restore queued");
+            showFlashMessage(isOnline() ? `${tx.name} restored.` : "Offline · Restore queued");
         }
         invalidateAfterTxMutation(tx);
         setTimeout(() => { renderTrash(); if (AppState.trashTransactions.length === 0) closeModal('modal-trash'); }, 500);
     } catch (e) {
         showAppAlert("Restore Failed", isStockGuardError(e)
             ? `Insufficient stock/cash to restore: ${e.message}`
-            : "Could not restore. Please check your connection.");
+            : "Could not restore. Check connection.");
         console.error("Restore error:", e);
     } finally {
         isSaving = false;
@@ -1854,14 +1854,14 @@ export async function restoreTx(docId, localId) {
 
 export function permanentlyDeleteTx(docId, localId) {
     if (!['admin', 'owner'].includes(AppState.currentUserRole)) {
-        showAppAlert("Access Denied", "Only an Admin or System Owner can permanently delete transactions.");
+        showAppAlert("Access Denied", "Admin or Owner only.");
         return;
     }
     const resolvedDocId = normalizeDocIdParam(docId);
     let tx = (resolvedDocId && AppState.trashTransactions.find(t => t.docId === resolvedDocId)) || findTxById(AppState.trashTransactions, localId);
     const finalDocId = resolvedDocId || tx?.docId || '';
     if (tx && !checkHistoricalMutation(tx, 'permanently delete', { promptForReason: false }).ok) return;
-    showAppAlert("Permanent Delete", tx && tx.transferGroupId ? "This is a transfer. Permanently deleting it will erase both sides forever. Proceed?" : "This transaction will be permanently erased. This cannot be undone.", true, async () => {
+    showAppAlert("Permanent Delete", tx && tx.transferGroupId ? "Transfer: both sides deleted permanently. Continue?" : "Delete permanently? Cannot be undone.", true, async () => {
         if (isSaving) return;
         const historicalCheck = tx ? checkHistoricalMutation(tx, 'permanently delete') : { ok: true, historical: false, reason: null };
         if (!historicalCheck.ok) return;
@@ -1904,7 +1904,7 @@ export function permanentlyDeleteTx(docId, localId) {
             if (tx) invalidateAfterTxMutation(tx);
             AppState.trashTransactions = AppState.trashTransactions.filter(t => !deletingDocIds.has(t.docId));
             renderTrash();
-            showFlashMessage(isOnline() ? "Permanently Deleted!" : "Offline: Delete queued");
+            showFlashMessage(isOnline() ? "Deleted permanently." : "Offline · Delete queued");
         } catch (e) {
             showAppAlert("Delete Failed", "Could not permanently delete.");
             console.error(e);
@@ -1916,14 +1916,14 @@ export function permanentlyDeleteTx(docId, localId) {
 
 export async function emptyTrash() {
     if (!['admin', 'owner'].includes(AppState.currentUserRole)) {
-        showAppAlert("Access Denied", "Only an Admin or System Owner can permanently empty the trash.");
+        showAppAlert("Access Denied", "Admin or Owner only.");
         return;
     }
     // Only the visible trash items are emptied, and the count is labelled.
     const visibleItems = (AppState.trashTransactions || []).filter(t => t && t.docId);
     if (visibleItems.length === 0) return;
     const hasHistorical = visibleItems.some(t => isHistoricalTx(t));
-    showAppAlert("Empty Trash", `Are you sure you want to permanently delete ${visibleItems.length} visible item${visibleItems.length === 1 ? '' : 's'} in the trash?`, true, async () => {
+    showAppAlert("Empty Trash", `Delete ${visibleItems.length} item${visibleItems.length === 1 ? '' : 's'} permanently?`, true, async () => {
         if (isSaving) return;
         let historicalReason = null;
         if (hasHistorical) {
@@ -1965,9 +1965,9 @@ export async function emptyTrash() {
             AppState.trashTransactions = AppState.trashTransactions.filter(t => !deletingDocIds.has(t.docId));
             renderTrash();
             closeModal('modal-trash');
-            showFlashMessage(`Trash Emptied (${visibleItems.length})!`);
+            showFlashMessage(`Trash emptied · ${visibleItems.length}`);
         } catch (e) {
-            showAppAlert("Error", "Failed to empty trash completely. Check connection.");
+            showAppAlert("Empty Trash Failed", "Could not empty Trash fully. Check connection.");
             console.error("Error emptying trash:", e);
         } finally {
             isSaving = false;
@@ -1979,44 +1979,44 @@ export function showAuditTrail(txId) {
     let tx = findTxById(AppState.transactions, txId) || findTxById(AppState.trashTransactions, txId);
     if (!tx) return;
     
-    let msg = `Receipt: ${tx.receiptNo || tx.id}\nCreated by: ${tx.agentName} at ${tx.time}\n`;
+    let msg = `Receipt ${tx.receiptNo || tx.id}\nBy ${tx.agentName} · ${tx.time}\n`;
     if (tx.actedByAdminName) {
-        msg += `Logged by Admin: ${tx.actedByAdminName}\n`;
+        msg += `Admin ${tx.actedByAdminName}\n`;
     }
     msg += `\n`;
     
     if (tx.editHistory && tx.editHistory.length > 0) {
-        msg += `--- EDIT HISTORY ---\n`;
+        msg += `Edit History\n`;
         tx.editHistory.forEach((edit, idx) => {
             let d = new Date(edit.editedAt).toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'});
-            msg += `[${idx+1}] Changed by ${edit.editedBy} at ${d}.\nPrevious State: ${num(edit.qty)}x, ${num(edit.amount)} Tk (${edit.payment})${edit.historicalEditReason ? `\nHistorical reason: ${edit.historicalEditReason}` : ''}\n\n`;
+            msg += `${idx+1}. ${edit.editedBy} · ${d}\nBefore: ${num(edit.qty)}×, ৳${num(edit.amount)} (${edit.payment})${edit.historicalEditReason ? `\nReason: ${edit.historicalEditReason}` : ''}\n\n`;
         });
     }
     
     if (tx.onboarding) {
-        const fc = tx.onboarding.firstCall ? 'Completed' : 'Not Done';
+        const fc = tx.onboarding.firstCall ? 'Completed' : 'Pending';
         const appLabel = (tx.name || '').toLowerCase().includes('skitto') ? 'Skitto App' : 'MyGP';
-        const app = tx.onboarding.appReg ? 'Completed' : 'Not Done';
+        const app = tx.onboarding.appReg ? 'Completed' : 'Pending';
         
-        msg += `--- ONBOARDING STATUS ---\n`;
-        msg += `First Call: ${fc}\n`;
-        msg += `${appLabel} Registration: ${app}\n\n`;
+        msg += `Onboarding\n`;
+        msg += `First Call ${fc}\n`;
+        msg += `${appLabel} ${app}\n\n`;
     }
 
     if (tx.isRestored) {
         let rd = tx.restoredAt ? new Date(tx.restoredAt).toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}) : 'Unknown';
-        msg += `--- RESTORED ---\nRestored by ${tx.restoredBy || 'Unknown'} at ${rd}\n\n`;
+        msg += `Restored · ${tx.restoredBy || 'Unknown'} · ${rd}\n\n`;
     }
     
     if (tx.isDeleted) {
         let dd = tx.deletedAt ? new Date(tx.deletedAt).toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}) : 'Unknown';
-        msg += `--- DELETED ---\nDeleted by ${tx.deletedBy || 'Unknown'} at ${dd}${tx.historicalDeleteReason ? `\nHistorical reason: ${tx.historicalDeleteReason}` : ''}\n\n`;
+        msg += `Deleted · ${tx.deletedBy || 'Unknown'} · ${dd}${tx.historicalDeleteReason ? `\nReason: ${tx.historicalDeleteReason}` : ''}\n\n`;
     }
     if (tx.historicalRestoreReason) {
-        msg += `--- HISTORICAL RESTORE ---\nReason: ${tx.historicalRestoreReason}\n\n`;
+        msg += `Restore Reason: ${tx.historicalRestoreReason}\n\n`;
     }
     
-    showAppAlert("Transaction Audit Trail", msg);
+    showAppAlert("Audit Trail", msg);
 }
 
 let currentOnboardingCallback = null;

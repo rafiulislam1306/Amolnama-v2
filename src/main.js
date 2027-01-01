@@ -59,7 +59,7 @@ function reportGlobalError(kind, err) {
     if (now - lastGlobalErrorAt < 10000) return;
     lastGlobalErrorAt = now;
     try {
-        showFlashMessage('Something went wrong. Your saved data is safe — please try again.');
+        showFlashMessage('Something went wrong. Saved data is safe — try again.');
     } catch (_) {}
 }
 window.addEventListener('error', (event) => {
@@ -128,7 +128,7 @@ setTimeout(() => {
     const splash = document.getElementById('splash-screen');
     if (splash && splash.classList.contains('active')) {
         const status = document.getElementById('splash-status');
-        if (status) status.textContent = 'Still loading… check your internet connection, then tap Retry.';
+        if (status) status.textContent = 'Still loading… Check internet, then tap Retry.';
         const retry = document.getElementById('splash-retry');
         if (retry) retry.style.display = '';
     }
@@ -439,7 +439,7 @@ document.addEventListener('keydown', (event) => {
     
     // 3. '?' key: discoverable shortcut help
     if (event.key === '?' && !isInputFocused && !event.ctrlKey && !event.metaKey) {
-        showFlashMessage('Shortcuts: / search · Ctrl+M Cash/MFS · digits type ERS · C clears · Ctrl+Enter Cash · Ctrl+Shift+Enter MFS');
+        showFlashMessage('Shortcuts · / Search · Ctrl+M Cash/MFS · Digits ERS · C Clear · Ctrl+Enter Cash');
         event.preventDefault();
         return;
     }
@@ -452,7 +452,7 @@ document.addEventListener('keydown', (event) => {
             window.toggleMFS();
         }
         if (typeof showFlashMessage === 'function') {
-            showFlashMessage(`Mode: ${AppState.isMfs ? 'MFS (Mobile Financial Services)' : 'Cash'}`);
+            showFlashMessage(`Mode: ${AppState.isMfs ? 'MFS' : 'Cash'}`);
         }
         event.preventDefault();
         return;

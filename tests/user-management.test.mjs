@@ -40,7 +40,7 @@ test('Suite: user delete guards', async (t) => {
         const only = staff.filter(u => u.id !== 'admin2');
         const v = validateUserDelete({ actorUid: 'admin2', actorRole: 'admin', targetUid: 'admin1', users: only });
         assert.equal(v.ok, false);
-        assert.match(v.reason, /last Center Admin/);
+        assert.match(v.reason, /Last Center Admin/);
         // With a second approved admin it is allowed.
         assert.equal(validateUserDelete({
             actorUid: 'admin2', actorRole: 'admin', targetUid: 'admin1', users: staff
@@ -120,7 +120,7 @@ test('Suite: sorting, status, counts', async (t) => {
     await t.test('role labels cover all roles', () => {
         assert.equal(roleLabel('user'), 'Floor Agent');
         assert.equal(roleLabel('admin'), 'Center Admin');
-        assert.equal(roleLabel('owner'), 'System Owner (Observer)');
+        assert.equal(roleLabel('owner'), 'System Owner');
     });
 });
 

@@ -134,7 +134,7 @@ export function isLedgerFiltered(filterState = {}) {
 }
 
 const STATUS_CHIP_LABELS = {
-    incomplete_onboarding: 'Needs Onboarding',
+    incomplete_onboarding: 'Onboarding Pending',
     edited: 'Edited',
     pending: 'Pending'
 };

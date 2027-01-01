@@ -47,7 +47,7 @@
     <div id="offline-banner" role="status" aria-live="polite" aria-atomic="true" style="display: none; position: fixed; top: 0; left: 0; width: 100%; background-color: #dc2626; color: white; text-align: center; padding-top: calc(6px + env(safe-area-inset-top)); padding-bottom: 6px; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.5px; z-index: 100000; box-shadow: 0 2px 8px rgba(220, 38, 38, 0.4); text-transform: uppercase;">
         <div style="display: flex; align-items: center; justify-content: center; gap: 8px;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2 2 20 20"/><path d="M8.53 8.53a9 9 0 0 1 11.23 3.86"/><path d="M4.68 4.68a13 13 0 0 0-2.6 1.74"/><path d="M2.08 9.5A13 13 0 0 1 4.5 7.1"/></svg>
-            OFFLINE - Changes Queued Locally
+            Offline · Queued
         </div>
     </div>
 
@@ -82,7 +82,7 @@
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
                     Install Amolnama App
                 </button>
-                <p id="ios-install-guidance" style="display: none; color: var(--text-secondary); font-size: 0.9rem; text-align: center; margin: 0;">On iPhone/iPad: tap Share, then "Add to Home Screen" to install Amolnama.</p>
+                <p id="ios-install-guidance" style="display: none; color: var(--text-secondary); font-size: 0.9rem; text-align: center; margin: 0;">iPhone/iPad: Share → Add to Home Screen.</p>
             </div>
 
             <!-- Phone Login View (Initially hidden) -->
@@ -115,8 +115,8 @@
     <!-- Pending approval: auth shows this (adds .active) when approved === false -->
     <div id="pending-approval-screen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="pending-approval-title" style="z-index: 10001;">
         <div class="modal-content auth-fullscreen" style="text-align: center;">
-            <h2 id="pending-approval-title" style="font-size: 1.6rem; font-weight: 800; color: var(--text-primary); margin-bottom: 12px;">Approval Pending</h2>
-            <p id="pending-approval-message" style="color: var(--text-secondary); font-size: 1rem; line-height: 1.5; margin-bottom: 24px;">Your account is waiting for admin approval. Please contact your manager, then sign in again.</p>
+            <h2 id="pending-approval-title" style="font-size: 1.6rem; font-weight: 800; color: var(--text-primary); margin-bottom: 12px;">Pending Approval</h2>
+            <p id="pending-approval-message" style="color: var(--text-secondary); font-size: 1rem; line-height: 1.5; margin-bottom: 24px;">Waiting for approval. Contact your manager, then sign in again.</p>
             <button type="button" class="btn-primary-full" style="height: 48px; border-radius: 12px; font-weight: 700;" onclick="logout()">Sign Out</button>
         </div>
     </div>
@@ -139,18 +139,18 @@
         <button type="button" class="impersonation-banner-btn" onclick="Amolnama.exitImpersonation()">Return to Admin</button>
     </div>
     <div id="historical-date-banner" class="historical-date-banner" role="status" aria-live="polite">
-        <span id="historical-date-text">Viewing Ledger</span>
+        <span id="historical-date-text">Past Date · Read-only</span>
         <button type="button" class="historical-date-banner-btn" onclick="returnToToday()">Return to Today</button>
     </div>
     <section id="tab-ers" class="tab-content active">
         <div class="ers-container">
             <div class="ers-today-bar" role="status" aria-live="polite">
-                <span class="ers-today-label">Ajker ERS</span>
-                <span class="ers-today-total tabular-nums" id="ers-today-total">0 Tk</span>
+                <span class="ers-today-label">ERS Today</span>
+                <span class="ers-today-total tabular-nums" id="ers-today-total">৳0</span>
             </div>
             <div class="ers-display-wrapper">
-                <div class="ers-currency">Tk</div>
-                <div class="ers-display" id="ers-display" role="status" aria-live="polite" aria-atomic="true" aria-label="ERS amount in Taka" data-digits="1" title="Keyboard: digits type, C clears, Ctrl+Enter saves Cash, Ctrl+Shift+Enter saves MFS">0</div>
+                <div class="ers-currency">৳</div>
+                <div class="ers-display" id="ers-display" role="status" aria-live="polite" aria-atomic="true" aria-label="ERS amount (৳)" data-digits="1" title="Keyboard: digits type, C clears, Ctrl+Enter saves Cash, Ctrl+Shift+Enter saves MFS">0</div>
             </div>
             <div class="ers-preset-row" aria-label="Quick Amount Presets">
                 <button type="button" class="ers-preset-chip" onclick="ersAddPreset(20)">+20</button>
@@ -192,7 +192,7 @@
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px; width: 100%;">
                 <div class="search-input-wrap has-icon" style="flex: 1; min-width: 0;">
                     <svg class="search-leading-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                    <input type="text" id="store-search" class="search-bar" placeholder="Search items..." aria-label="Search store products" oninput="filterStoreCatalog()" onkeydown="if(event.key === 'Escape') { clearStoreSearch(); this.blur(); }" style="width: 100%; box-sizing: border-box; min-height: 44px; border-radius: 12px; margin: 0; padding-right: 52px; outline: none;" autocomplete="off">
+                    <input type="text" id="store-search" class="search-bar" placeholder="Search items…" aria-label="Search store products" oninput="filterStoreCatalog()" onkeydown="if(event.key === 'Escape') { clearStoreSearch(); this.blur(); }" style="width: 100%; box-sizing: border-box; min-height: 44px; border-radius: 12px; margin: 0; padding-right: 52px; outline: none;" autocomplete="off">
                     <button type="button" id="store-search-clear" class="search-clear-btn" aria-label="Clear product search" onclick="clearStoreSearch()" style="display: none;">✕</button>
                 </div>
                 <button type="button" id="store-instock-toggle" class="store-instock-btn" aria-pressed="false" title="Show only in-stock items" onclick="toggleStoreInStockFilter()">In Stock</button>
@@ -203,7 +203,7 @@
             </div>
 
             <div id="store-mfs-banner" class="store-mfs-banner" role="status">
-                <span>MFS Payment Mode Active</span>
+                <span>MFS Active</span>
                 <button type="button" class="store-mfs-reset-btn" onclick="toggleMFS()">Switch to Cash</button>
             </div>
 
@@ -242,7 +242,7 @@
             <div id="store-no-results" class="empty-state" style="display: none; padding: 48px 16px;">
                 <svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                 <div style="font-weight: 800; color: var(--text-primary); font-size: 1.05rem; margin-bottom: 4px;">No matching items</div>
-                <div id="store-no-results-hint" style="font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 14px;">Try another keyword or clear active filters.</div>
+                <div id="store-no-results-hint" style="font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 14px;">Try another search, or clear filters.</div>
                 <button type="button" class="btn-outline" style="height: auto; padding: 8px 16px; font-size: 0.82rem;" onclick="resetStoreFilters()">Reset Filters</button>
             </div>
         </div>
@@ -262,7 +262,7 @@
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 16px;">
                 <div style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1;">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-                    <span style="flex-shrink: 0;">Active Agents:</span> <span id="desk-logged-agents" style="color: var(--text-primary); min-width: 0; overflow-wrap: anywhere;">None</span>
+                    <span style="flex-shrink: 0;">Active Agents</span> <span id="desk-logged-agents" style="color: var(--text-primary); min-width: 0; overflow-wrap: anywhere;">None</span>
                 </div>
                 <div style="display: flex; gap: 8px; flex-shrink: 0;">
                     <button type="button" onclick="downloadReportAsPDF('tab-desk', 'Desk_Ledger')" style="background: rgba(var(--accent-rgb, 51, 144, 236), 0.08); border: 1px solid rgba(var(--accent-rgb, 51, 144, 236), 0.25); border-radius: 12px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; color: var(--accent-color); cursor: pointer; transition: all 0.2s ease;" title="Download PDF" aria-label="Download PDF">
@@ -309,7 +309,7 @@
                 <div class="ledger-search-row">
                     <div class="search-input-wrap has-icon" style="flex: 1; min-width: 0;">
                         <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        <input type="text" id="desk-ledger-search" class="search-bar" placeholder="Search item, receipt, agent, note..." aria-label="Search desk transactions" oninput="setLedgerSearch('desk', this.value)" onkeydown="if(event.key==='Escape'){clearLedgerSearch('desk');}" autocomplete="off">
+                        <input type="text" id="desk-ledger-search" class="search-bar" placeholder="Search item, receipt, agent, note…" aria-label="Search desk transactions" oninput="setLedgerSearch('desk', this.value)" onkeydown="if(event.key==='Escape'){clearLedgerSearch('desk');}" autocomplete="off">
                         <button type="button" id="desk-ledger-search-clear" class="search-clear-btn" aria-label="Clear desk search" onclick="clearLedgerSearch('desk')">✕</button>
                     </div>
                     <button type="button" id="desk-filter-toggle" class="ledger-filter-toggle-btn" aria-expanded="false" aria-controls="desk-advanced-filters" onclick="toggleLedgerFilters('desk')">
@@ -424,15 +424,15 @@
                 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;">
                     <div style="min-width: 0; background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 16px; padding: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.02);">
                         <div style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 8px;">Cash Sales</div>
-                        <div id="tot-cash-sales" style="font-size: 1.4rem; font-weight: 800; color: var(--text-primary); min-width: 0; overflow-wrap: anywhere;">0 Tk</div>
+                        <div id="tot-cash-sales" style="font-size: 1.4rem; font-weight: 800; color: var(--text-primary); min-width: 0; overflow-wrap: anywhere;">৳0</div>
                     </div>
                     <div style="min-width: 0; background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 16px; padding: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.02);">
                         <div style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 8px;">MFS Sales</div>
-                        <div id="tot-mfs" style="font-size: 1.4rem; font-weight: 800; color: var(--text-primary); min-width: 0; overflow-wrap: anywhere;">0 Tk</div>
+                        <div id="tot-mfs" style="font-size: 1.4rem; font-weight: 800; color: var(--text-primary); min-width: 0; overflow-wrap: anywhere;">৳0</div>
                     </div>
                     <div style="grid-column: span 2; min-width: 0; background: linear-gradient(to right, var(--info-bg), var(--surface-color)); border: 1px solid var(--info-border); border-radius: 16px; padding: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.02);">
                         <div style="font-size: 0.85rem; font-weight: 800; color: var(--info-text); text-transform: uppercase;">ERS / Flexiload</div>
-                        <div id="tot-ers" style="font-size: 1.4rem; font-weight: 800; color: var(--info-text); min-width: 0; overflow-wrap: anywhere;">0 Tk</div>
+                        <div id="tot-ers" style="font-size: 1.4rem; font-weight: 800; color: var(--info-text); min-width: 0; overflow-wrap: anywhere;">৳0</div>
                     </div>
                 </div>
             </div>
@@ -445,7 +445,7 @@
             </div>
 
             <div id="floor-stock-section" style="display: none; margin-bottom: 24px;">
-                <h3 style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); margin: 0 0 12px 0;">Consolidated Floor Stock</h3>
+                <h3 style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); margin: 0 0 12px 0;">Floor Stock</h3>
                 <div id="floor-stock-list" style="background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 16px; padding: 8px 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.02);">
                 </div>
             </div>
@@ -457,7 +457,7 @@
                 <div class="ledger-search-row">
                     <div class="search-input-wrap has-icon" style="flex: 1; min-width: 0;">
                         <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        <input type="text" id="personal-ledger-search" class="search-bar" placeholder="Search item, receipt, agent, note..." aria-label="Search report transactions" oninput="setLedgerSearch('personal', this.value)" onkeydown="if(event.key==='Escape'){clearLedgerSearch('personal');}" autocomplete="off">
+                        <input type="text" id="personal-ledger-search" class="search-bar" placeholder="Search item, receipt, agent, note…" aria-label="Search report transactions" oninput="setLedgerSearch('personal', this.value)" onkeydown="if(event.key==='Escape'){clearLedgerSearch('personal');}" autocomplete="off">
                         <button type="button" id="personal-ledger-search-clear" class="search-clear-btn" aria-label="Clear report search" onclick="clearLedgerSearch('personal')">✕</button>
                     </div>
                     <button type="button" id="personal-filter-toggle" class="ledger-filter-toggle-btn" aria-expanded="false" aria-controls="personal-advanced-filters" onclick="toggleLedgerFilters('personal')">
@@ -537,7 +537,7 @@
 
     <section id="tab-floor" class="tab-content" style="background-color: var(--bg-color);">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-            <h3 style="color: var(--text-primary); margin: 0; font-size: 1.1rem;">Live Floor Map</h3>
+            <h3 style="color: var(--text-primary); margin: 0; font-size: 1.1rem;">Floor Map</h3>
             <button type="button" class="btn-outline" style="padding: 6px 12px; font-size: 0.8rem; height: auto; gap: 6px;" onclick="renderLiveFloorTab()">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>
                 Refresh
@@ -551,7 +551,7 @@
             </button>
         </div>
         <div id="live-floor-container" style="display: flex; flex-direction: column; gap: 16px;">
-            <div class="placeholder-text">Loading floor data...</div>
+            <div class="placeholder-text">Loading floor…</div>
         </div>
     </section>
     </main>
@@ -569,7 +569,7 @@
             <div class="admin-toolbar" style="flex-direction: column; align-items: stretch; gap: 10px;">
                 <div class="search-input-wrap has-icon">
                     <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                    <input type="text" id="users-search" class="search-bar" placeholder="Search staff by name, phone, email, UID..." aria-label="Search staff accounts" oninput="Amolnama.filterUsersList()" onkeydown="if(event.key==='Escape'){Amolnama.clearUsersSearch();}" autocomplete="off">
+                    <input type="text" id="users-search" class="search-bar" placeholder="Search staff by name, phone, email, UID…" aria-label="Search staff accounts" oninput="Amolnama.filterUsersList()" onkeydown="if(event.key==='Escape'){Amolnama.clearUsersSearch();}" autocomplete="off">
                     <button type="button" id="users-search-clear" class="search-clear-btn" aria-label="Clear staff search" onclick="Amolnama.clearUsersSearch()">✕</button>
                 </div>
                 <div class="modal-filter-pills-row" role="group" aria-label="Filter users by role">
@@ -600,7 +600,7 @@
                 <button type="button" class="hub-close-btn" aria-label="Close Send Stock to Desk" onclick="requestCloseModal('modal-transfer')">✕</button>
             </div>
             
-            <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Transferring inventory to <strong id="transfer-target-name" style="color: var(--text-primary);">Desk Name</strong>.</p>
+            <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Transferring to <strong id="transfer-target-name" style="color: var(--text-primary);">Desk Name</strong>.</p>
             
             <div class="admin-form-card" style="padding: 16px; margin-bottom: 20px;">
                 <div style="margin-bottom: 14px;">
@@ -608,7 +608,7 @@
                     <select id="transfer-item-select" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
                 </div>
                 <div>
-                    <label class="admin-label" for="transfer-qty">Quantity *</label>
+                    <label class="admin-label" for="transfer-qty">Qty *</label>
                     <input type="number" id="transfer-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter') executeTransfer()" autocomplete="off" required aria-required="true">
                 </div>
             </div>
@@ -637,7 +637,7 @@
                 <div style="margin-bottom: 14px;">
                     <label class="admin-label" for="mgr-cash-action">Action Type *</label>
                     <select id="mgr-cash-action" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box; " required aria-required="true">
-                        <option value="" disabled selected>— Select Action —</option>
+                        <option value="" disabled selected>Select Action</option>
                         <optgroup label="Handover">
                             <option value="cash_handover">Cash Handover</option>
                             <option value="mfs_handover">MFS Handover</option>
@@ -649,7 +649,7 @@
                     </select>
                 </div>
                 <div>
-                    <label class="admin-label" id="mgr-cash-amount-label" for="mgr-cash-amount">Amount (Tk) *</label>
+                    <label class="admin-label" id="mgr-cash-amount-label" for="mgr-cash-amount">Amount (৳) *</label>
                     <input type="number" id="mgr-cash-amount" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="decimal" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off" step="any" required aria-required="true">
                 </div>
                 <div id="handset-model-wrapper" style="display: none; margin-top: 14px;">
@@ -657,19 +657,19 @@
                     <select id="mgr-cash-handset-model" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
                 </div>
                 <div id="device-qty-wrapper" style="display: none; margin-top: 14px;">
-                    <label class="admin-label" for="mgr-cash-device-qty">Quantity *</label>
+                    <label class="admin-label" for="mgr-cash-device-qty">Qty *</label>
                     <input type="number" id="mgr-cash-device-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="1" min="1" step="1" inputmode="numeric" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off" required aria-required="true">
                 </div>
                 <div id="mgr-cash-payment-wrapper" style="display: none; margin-top: 14px;">
                     <label class="admin-label" for="mgr-cash-payment">Payment Method</label>
                     <select id="mgr-cash-payment" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" >
-                        <option value="" disabled selected>— Select Payment Method —</option>
+                        <option value="" disabled selected>Select Payment Method</option>
                         <option value="Cash">Cash</option>
                         <option value="MFS">MFS</option>
                     </select>
                 </div>
                 <div id="mgr-cash-notes-wrapper" style="margin-top: 14px;">
-                    <label class="admin-label" for="mgr-cash-notes">Notes (Optional)</label>
+                    <label class="admin-label" for="mgr-cash-notes">Note (Optional)</label>
                     <input type="text" id="mgr-cash-notes" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="Optional note" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off">
                 </div>
             </div>
@@ -699,11 +699,11 @@
                     <select id="stock-in-item" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
                 </div>
                 <div style="margin-bottom: 14px;">
-                    <label class="admin-label" for="stock-in-qty">Quantity *</label>
+                    <label class="admin-label" for="stock-in-qty">Qty *</label>
                     <input type="number" id="stock-in-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" step="1" inputmode="numeric" autocomplete="off" required aria-required="true">
                 </div>
                 <div style="margin-bottom: 14px;">
-                    <label class="admin-label" for="stock-in-price">Lifting Price per Unit (Tk) *</label>
+                    <label class="admin-label" for="stock-in-price">Lifting Price / Unit (৳) *</label>
                     <input type="number" id="stock-in-price" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="0" step="any" inputmode="decimal" autocomplete="off" required aria-required="true">
                 </div>
                 <div>
@@ -731,15 +731,15 @@
                 <button type="button" class="hub-close-btn" aria-label="Close Receive Main Stock" onclick="requestCloseModal('modal-main-stock')">✕</button>
             </div>
 
-            <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Log physical items brought from the main center inventory into your drawer.</p>
+            <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Main stock → your drawer.</p>
             
             <div class="admin-form-card" style="padding: 16px; margin-bottom: 20px;">
                 <div style="margin-bottom: 14px;">
-                    <label class="admin-label" for="main-stock-item">Physical Item *</label>
+                    <label class="admin-label" for="main-stock-item">Stock Item *</label>
                     <select id="main-stock-item" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
                 </div>
                 <div>
-                    <label class="admin-label" for="main-stock-qty">Quantity Received *</label>
+                    <label class="admin-label" for="main-stock-qty">Qty Received *</label>
                     <input type="number" id="main-stock-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter') saveMainStock()" autocomplete="off" required aria-required="true">
                 </div>
             </div>
@@ -764,15 +764,15 @@
                 <button type="button" class="hub-close-btn" aria-label="Close Return to Main Stock" onclick="requestCloseModal('modal-return-stock')">✕</button>
             </div>
 
-            <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Log physical items returned to the vault, or correct a double-count.</p>
+            <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Return to vault, or fix a double-count.</p>
             
             <div class="admin-form-card" style="padding: 16px; margin-bottom: 20px;">
                 <div style="margin-bottom: 14px;">
-                    <label class="admin-label" for="return-stock-item">Physical Item *</label>
+                    <label class="admin-label" for="return-stock-item">Stock Item *</label>
                     <select id="return-stock-item" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
                 </div>
                 <div>
-                    <label class="admin-label" for="return-stock-qty">Quantity Returned *</label>
+                    <label class="admin-label" for="return-stock-qty">Qty Returned *</label>
                     <input type="number" id="return-stock-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter') saveReturnStock()" autocomplete="off" required aria-required="true">
                 </div>
             </div>
@@ -797,7 +797,7 @@
                 <button type="button" class="hub-close-btn" aria-label="Close Transfer Stock to Desk" onclick="requestCloseModal('modal-desk-transfer')">✕</button>
             </div>
 
-            <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Send physical items to another active desk.</p>
+            <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Send items to another desk.</p>
             
             <div class="admin-form-card" style="padding: 16px; margin-bottom: 20px;">
                 <input type="hidden" name="transfer-direction" value="send">
@@ -807,11 +807,11 @@
                     <select id="desk-transfer-target" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
                 </div>
                 <div style="margin-bottom: 14px;">
-                    <label class="admin-label" for="desk-transfer-item">Physical Item *</label>
+                    <label class="admin-label" for="desk-transfer-item">Stock Item *</label>
                     <select id="desk-transfer-item" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
                 </div>
                 <div>
-                    <label id="transfer-qty-label" class="admin-label" for="desk-transfer-qty">Quantity to Send *</label>
+                    <label id="transfer-qty-label" class="admin-label" for="desk-transfer-qty">Qty to Send *</label>
                     <input type="number" id="desk-transfer-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" onkeydown="if(event.key==='Enter') executeDeskTransfer()" autocomplete="off" required aria-required="true">
                 </div>
             </div>
@@ -833,7 +833,7 @@
                 <img id="hub-user-photo" referrerpolicy="no-referrer" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23666666'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27%23666666%27%3E%3Cpath d=%27M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z%27/%3E%3C/svg%3E'" alt="Profile avatar" class="hub-user-avatar">
                 <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;">
                     <h3 id="hub-user-name" style="margin: 0; font-size: 1.22rem; font-weight: 850; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.2px;">Name</h3>
-                    <div id="hub-user-email" style="color: var(--text-secondary); font-size: 0.82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">email</div>
+                    <div id="hub-user-email" style="color: var(--text-secondary); font-size: 0.82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">—</div>
                     <span id="hub-user-role" class="hub-role-badge">Role</span>
                 </div>
                 <button type="button" class="hub-close-btn" aria-label="Close Profile Hub" onclick="closeModal('modal-profile-hub')">✕</button>
@@ -843,8 +843,8 @@
                 <!-- Active Impersonation Control Card -->
                 <div id="hub-impersonation-section" class="hub-impersonation-card" style="display: none;">
                     <div class="hub-impersonation-meta">
-                        <span class="hub-impersonation-title">Admin Impersonation Active</span>
-                        <span id="hub-impersonation-label" class="hub-impersonation-desc">Acting as User</span>
+                        <span class="hub-impersonation-title">Acting as User</span>
+                        <span id="hub-impersonation-label" class="hub-impersonation-desc">—</span>
                     </div>
                     <div class="hub-impersonation-actions">
                         <button type="button" class="hub-impersonation-btn is-secondary" onclick="closeModal('modal-profile-hub'); openNicknameManager();">Switch User</button>
@@ -865,9 +865,9 @@
                             <div class="hub-menu-info">
                                 <div class="hub-menu-title-row">
                                     <span class="hub-menu-title" style="color: var(--success-text);">Recycle SIM Tracker</span>
-                                    <span id="hub-recycle-attention-badge" class="hub-attention-count" style="display: none;">0 ready</span>
+                                    <span id="hub-recycle-attention-badge" class="hub-attention-count" style="display: none;">0 Ready</span>
                                 </div>
-                                <span class="hub-menu-desc">Monitor, call customers, and track applications</span>
+                                <span class="hub-menu-desc">Call customers, track applications</span>
                             </div>
                         </div>
                         <svg class="list-item-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
@@ -881,7 +881,7 @@
                             </div>
                             <div class="hub-menu-info">
                                 <span class="hub-menu-title" style="color: var(--info-text);">Call & SMS Rates</span>
-                                <span class="hub-menu-desc">Check call rates, FnF, pulses, and package notes</span>
+                                <span class="hub-menu-desc">Call rates, FnF, pulses, notes</span>
                             </div>
                         </div>
                         <svg class="list-item-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
@@ -909,7 +909,7 @@
                             </div>
                             <div class="hub-menu-info">
                                 <span class="hub-menu-title" style="color: var(--info-text);">Install Amolnama App</span>
-                                <span class="hub-menu-desc" id="install-app-desc-hub">Add Amolnama to your home screen</span>
+                                <span class="hub-menu-desc" id="install-app-desc-hub">Add Amolnama to Home Screen</span>
                             </div>
                         </div>
                         <svg class="list-item-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
@@ -945,35 +945,35 @@
                                 </div>
                                 <div class="hub-menu-info">
                                     <span class="hub-menu-title" style="color: var(--purple-text);">User & Role Management</span>
-                                    <span class="hub-menu-desc">Manage agent nicknames, roles, and access levels</span>
+                                    <span class="hub-menu-desc">Nicknames, roles, access</span>
                                 </div>
                             </div>
                             <svg class="list-item-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
                         </button>
 
-                        <!-- Catalog & Inventory Setup -->
+                        <!-- Catalog & Stock Setup -->
                         <button type="button" class="hub-menu-row" onclick="closeModal('modal-profile-hub'); openSettings();">
                             <div style="display: flex; align-items: center; flex: 1; min-width: 0;">
                                 <div class="hub-menu-icon-wrapper" style="background: var(--info-bg); color: var(--info-text);">
                                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
                                 </div>
                                 <div class="hub-menu-info">
-                                    <span class="hub-menu-title" style="color: var(--info-text);">Catalog & Inventory Setup</span>
-                                    <span class="hub-menu-desc">Add/edit drawer products and master ledger items</span>
+                                    <span class="hub-menu-title" style="color: var(--info-text);">Catalog & Stock Setup</span>
+                                    <span class="hub-menu-desc">Drawer products and master items</span>
                                 </div>
                             </div>
                             <svg class="list-item-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
                         </button>
 
-                        <!-- Historic Audit Logs -->
+                        <!-- Audit Logs -->
                         <button type="button" class="hub-menu-row" onclick="closeModal('modal-profile-hub'); openAuditModal();">
                             <div style="display: flex; align-items: center; flex: 1; min-width: 0;">
                                 <div class="hub-menu-icon-wrapper" style="background: var(--warning-bg); color: var(--warning-text);">
                                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/></svg>
                                 </div>
                                 <div class="hub-menu-info">
-                                    <span class="hub-menu-title" style="color: var(--warning-text);">Historic Audit Logs</span>
-                                    <span class="hub-menu-desc">Review historic handovers and ledger shortage logs</span>
+                                    <span class="hub-menu-title" style="color: var(--warning-text);">Audit Logs</span>
+                                    <span class="hub-menu-desc">Past handovers and shortages</span>
                                 </div>
                             </div>
                             <svg class="list-item-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
@@ -984,7 +984,7 @@
                 <!-- Session & Connection Info Box -->
                 <div class="hub-diagnostic-box">
                     <div class="hub-diag-row">
-                        <span class="hub-diag-label">Active Workspace</span>
+                        <span class="hub-diag-label">Active Desk</span>
                         <span id="hub-active-desk" class="hub-diag-value">None</span>
                     </div>
                     <div class="hub-diag-row">
@@ -995,7 +995,7 @@
                         </div>
                     </div>
                     <div class="hub-diag-row">
-                        <span class="hub-diag-label">Database Connection</span>
+                        <span class="hub-diag-label">Connection</span>
                         <span id="hub-db-status" class="hub-diag-value" style="color: var(--success-text);">Online</span>
                     </div>
                 </div>
@@ -1019,9 +1019,9 @@
             <div class="admin-header-bar">
                 <h3 style="color: var(--info-text); margin: 0; display: flex; align-items: center; gap: 8px;">
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-                    Catalog & Inventory Setup
+                    Catalog & Stock Setup
                 </h3>
-                <button type="button" class="modal-header-close-btn" aria-label="Close Catalog & Inventory Setup" onclick="closeModal('modal-settings')">✕</button>
+                <button type="button" class="modal-header-close-btn" aria-label="Close Catalog & Stock Setup" onclick="closeModal('modal-settings')">✕</button>
             </div>
             
             <!-- Toolbar -->
@@ -1029,7 +1029,7 @@
                 <div style="display: flex; align-items: center; gap: 10px;">
                     <div class="search-input-wrap has-icon" style="flex: 1;">
                         <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        <input type="text" id="admin-search" class="search-bar" placeholder="Search item, price, SKU..." aria-label="Search catalog items" oninput="filterAdminCatalog()" onkeydown="if(event.key==='Escape'){Amolnama.clearAdminSearch();}" autocomplete="off">
+                        <input type="text" id="admin-search" class="search-bar" placeholder="Search item, price, SKU…" aria-label="Search catalog items" oninput="filterAdminCatalog()" onkeydown="if(event.key==='Escape'){Amolnama.clearAdminSearch();}" autocomplete="off">
                         <button type="button" id="admin-search-clear" class="search-clear-btn" aria-label="Clear catalog search" onclick="Amolnama.clearAdminSearch()">✕</button>
                     </div>
                     <button type="button" class="btn-primary-full" style="width: auto; min-height: 40px; height: 40px; padding: 0 16px; margin: 0; font-size: 0.88rem; display: flex; align-items: center; gap: 6px; box-shadow: 0 4px 12px rgba(3, 105, 161, 0.25); background: #0369a1;" onclick="toggleAddForm()">
@@ -1052,10 +1052,10 @@
                 
                 <div class="admin-group-title" style="color: var(--purple-text);">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="7" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
-                    Master Physical SKUs
+                    Master SKUs
                 </div>
                 <div class="admin-form-card">
-                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 14px; line-height: 1.4;">Define physical box/SIM SKUs in the drawer. Menu buttons deduct from these.</p>
+                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 14px; line-height: 1.4;">Drawer SKUs. Menu buttons deduct from these.</p>
                     <div id="admin-inventory-groups" style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px;"></div>
                     <div style="display: flex; gap: 8px; align-items: center;">
                         <input type="text" id="new-inv-group-name" class="settings-input" placeholder="e.g. Blank 4G SIM" aria-label="New SKU Name" style="flex: 1; min-width: 0; height: 42px;" autocomplete="off">
@@ -1064,29 +1064,29 @@
                 </div>
                 <div class="admin-group-title" style="color: var(--warning-text); margin-top: 24px;">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                    Stock Distribution &amp; Alert Settings
+                    Stock &amp; Alerts
                 </div>
                 <div class="admin-form-card" style="display: flex; flex-direction: column; gap: 14px;">
                     <div>
-                        <label class="admin-label" for="admin-transfer-agents-count">Transfer Agents Count</label>
-                        <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 8px; line-height: 1.4;">Set the total number of agents for calculating desk transfer suggestions.</p>
+                        <label class="admin-label" for="admin-transfer-agents-count">Agent Count</label>
+                        <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 8px; line-height: 1.4;">Agent count for transfer suggestions.</p>
                         <input type="number" id="admin-transfer-agents-count" class="settings-input" placeholder="e.g. 6" aria-label="Total number of agents" style="width: 100%; height: 42px; box-sizing: border-box;" min="1" step="1" inputmode="numeric" autocomplete="off">
                     </div>
                     <div style="border-top: 1px dashed var(--border-color); padding-top: 14px;">
-                        <label class="admin-label" for="admin-low-stock-threshold">Default Low-Stock Alert Threshold (&lt; Qty)</label>
-                        <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 8px; line-height: 1.4;">Highlight Store product cards in amber when stock falls below this number. Set 0 to disable default alerts, or override per item below.</p>
+                        <label class="admin-label" for="admin-low-stock-threshold">Low-Stock Alert Below (Qty)</label>
+                        <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 8px; line-height: 1.4;">Amber below this qty. 0 = off. Per-item override below.</p>
                         <input type="number" id="admin-low-stock-threshold" class="settings-input" placeholder="e.g. 5" aria-label="Default low-stock alert threshold" style="width: 100%; height: 42px; box-sizing: border-box;" min="0" step="1" inputmode="numeric" autocomplete="off">
                     </div>
                 </div>
 
 
-                <div class="admin-group-title" style="color: var(--info-text); margin-top: 24px;">Day Close / Reconciliation</div>
+                <div class="admin-group-title" style="color: var(--info-text); margin-top: 24px;">Day Close</div>
                 <div class="admin-form-card" style="display: flex; flex-direction: column; gap: 14px;">
                     <label style="display: flex; align-items: center; gap: 10px; font-weight: 700; min-height: 44px;">
                         <input type="checkbox" id="admin-eod-enabled" style="width: 22px; height: 22px;">
-                        Day Close ON
+                        Day Close
                     </label>
-                    <p style="font-size: 0.8rem; color: var(--text-secondary); margin: 0; line-height: 1.4;">OFF = app exactly as today. Final Submit also needs the Sheet endpoint below. Saved values are never shown; leave a field blank to keep it.</p>
+                    <p style="font-size: 0.8rem; color: var(--text-secondary); margin: 0; line-height: 1.4;">OFF = current app. Final Submit needs the Sheet endpoint. Blank = keep saved value.</p>
                     <div>
                         <label class="admin-label" for="admin-eod-endpoint-url">Sheet Endpoint URL</label>
                         <input type="password" id="admin-eod-endpoint-url" class="settings-input" placeholder="Not set" aria-label="Sheet endpoint URL" style="width: 100%; height: 42px; box-sizing: border-box;" autocomplete="off">
@@ -1097,17 +1097,17 @@
                     </div>
                     <label style="display: flex; align-items: center; gap: 10px; font-weight: 600; min-height: 44px;">
                         <input type="checkbox" id="admin-eod-clear-endpoint" style="width: 22px; height: 22px;">
-                        Clear saved endpoint + secret
+                        Clear Saved Endpoint & Secret
                     </label>
                 </div>
 
                 <div id="admin-add-form" class="admin-form-card" style="display: none; border-color: var(--info-border); background: var(--surface-color);">
                     <h4 style="margin-bottom: 16px; color: var(--info-text); font-size: 1.05rem; font-weight: 800; display: flex; align-items: center; gap: 6px;">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
-                        Create New Menu Button
+                        New Menu Button
                     </h4>
                     <div style="margin-bottom: 12px;">
-                        <label class="admin-label" for="new-item-name">Menu Button Name</label>
+                        <label class="admin-label" for="new-item-name">Button Name</label>
                         <input type="text" id="new-item-name" class="settings-input" placeholder="e.g. FOC Corporate" autocomplete="off">
                     </div>
                     <div class="admin-row-body" style="padding: 0; margin-bottom: 12px;">
@@ -1121,7 +1121,7 @@
                                 <option value="new-sim">New SIM</option>
                                 <option value="paid-rep">Paid Replacement</option>
                                 <option value="cards">Cards</option>
-                                <option value="foc">Free of Cost</option>
+                                <option value="foc">FOC (Free)</option>
                                 <option value="service">Service</option>
                                 <option value="free-action">Free Action</option>
                             </select>
@@ -1129,36 +1129,36 @@
                     </div>
                     <div class="admin-row-body" style="padding: 0; margin-bottom: 16px;">
                         <div style="min-width: 0;">
-                            <label class="admin-label" for="new-item-track">Deducts from Physical Inventory:</label>
+                            <label class="admin-label" for="new-item-track">Deducts from Stock:</label>
                             <select id="new-item-track" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;"></select>
                         </div>
                         <div style="min-width: 0;">
-                            <label class="admin-label" for="new-item-low-stock">Low-Stock Alert (&lt; Qty)</label>
+                            <label class="admin-label" for="new-item-low-stock">Low-Stock Below (Qty)</label>
                             <input type="number" id="new-item-low-stock" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;" placeholder="Use default" min="0" step="1" inputmode="numeric" autocomplete="off">
                         </div>
                     </div>
-                    <button type="button" class="btn-primary-full" style="height: 44px; font-weight: 700; background: #0369a1;" onclick="addNewItem()">Save New Item</button>
+                    <button type="button" class="btn-primary-full" style="height: 44px; font-weight: 700; background: #0369a1;" onclick="addNewItem()">Save Item</button>
                 </div>
 
                 <div id="admin-catalog-count-bar" class="ledger-count-bar" style="display: none; margin-top: 8px;"></div>
                 <div class="settings-list" id="settings-list-container"></div>
                 
-                <div class="admin-group-title">Active User Management</div>
+                <div class="admin-group-title">Desk & Data Control</div>
                 <div class="admin-form-card">
-                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 12px;">Kick specific agents off their desks or erase their test data.</p>
+                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 12px;">Kick agents or erase test data.</p>
                     <div id="admin-user-management-list" style="display: flex; flex-direction: column; gap: 8px;">
                         </div>
                 </div>
 
-                <div class="admin-group-title">Admin Drawer-to-Drawer Transfer</div>
+                <div class="admin-group-title">Admin Transfer</div>
                 <div class="admin-form-card">
-                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Force transfer stock from any active drawer to any other active drawer.</p>
+                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Move stock between active drawers.</p>
                     <div style="margin-bottom: 12px;">
-                        <label class="admin-label" for="admin-transfer-source">Source Drawer (From)</label>
+                        <label class="admin-label" for="admin-transfer-source">From Drawer</label>
                         <select id="admin-transfer-source" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;"></select>
                     </div>
                     <div style="margin-bottom: 12px;">
-                        <label class="admin-label" for="admin-transfer-dest">Destination Drawer (To)</label>
+                        <label class="admin-label" for="admin-transfer-dest">To Drawer</label>
                         <select id="admin-transfer-dest" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;"></select>
                     </div>
                     <div class="admin-row-body" style="padding: 0; margin-bottom: 16px;">
@@ -1167,40 +1167,40 @@
                             <select id="admin-transfer-item" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;"></select>
                         </div>
                         <div style="flex: 1; min-width: 0;">
-                            <label class="admin-label" for="admin-transfer-qty">Quantity</label>
+                            <label class="admin-label" for="admin-transfer-qty">Qty</label>
                             <input type="number" id="admin-transfer-qty" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="numeric" autocomplete="off">
                         </div>
                     </div>
-                    <button type="button" class="btn-primary-full" style="padding: 10px; background: #7c3aed;" onclick="executeAdminDrawerTransfer()">Execute Admin Transfer</button>
+                    <button type="button" class="btn-primary-full" style="padding: 10px; background: #7c3aed;" onclick="executeAdminDrawerTransfer()">Transfer</button>
                 </div>
 
-                <div class="admin-group-title">Delete Agent Date Ledger Data</div>
+                <div class="admin-group-title">Delete Agent Data</div>
                 <div class="admin-form-card">
-                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Permanently delete all transaction data logged by a specific agent on a selected date.</p>
+                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Delete one agent's transactions for one date. Permanent.</p>
                     <div style="margin-bottom: 12px;">
                         <label class="admin-label" for="admin-delete-data-agent">Select Agent</label>
                         <select id="admin-delete-data-agent" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;">
-                            <option value="">Loading agents...</option>
+                            <option value="">Loading agents…</option>
                         </select>
                     </div>
                     <div style="margin-bottom: 16px;">
                         <label class="admin-label" for="admin-delete-data-date">Select Date</label>
                         <input type="date" id="admin-delete-data-date" class="settings-input" style="padding: 10px; width: 100%; box-sizing: border-box;" autocomplete="off">
                     </div>
-                    <button type="button" class="btn-primary-full" style="padding: 10px; background: #dc2626;" onclick="deleteAgentDateData()">Delete Agent Date Data</button>
+                    <button type="button" class="btn-primary-full" style="padding: 10px; background: #dc2626;" onclick="deleteAgentDateData()">Delete Data</button>
                 </div>
 
                 <div class="admin-group-title" style="color: var(--danger-text);">Danger Zone</div>
                 <div class="admin-form-card">
-                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 12px;">Use these to un-stick the app during testing.</p>
+                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 12px;">Testing fixes only.</p>
                     <div style="display: grid; gap: 8px;">
-                        <button type="button" class="btn-outline" style="color: var(--success-text); background: transparent; border-color: var(--success-border);" onclick="healTodaysOpeningStock()">Heal Today's Missing Opening Stock</button>
-                        <button type="button" class="btn-outline" style="color: var(--purple-text); background: transparent; border-color: var(--purple-border);" onclick="healDeskTransfers()">Heal Desk-to-Desk Transfers</button>
-                        <button type="button" class="btn-outline" style="color: var(--info-text); background: transparent; border-color: var(--info-border);" onclick="healDuplicateSessions()">Heal Duplicate (Double) Sessions</button>
-                        <button type="button" class="btn-outline" style="color: var(--warning-text); background: transparent; border-color: var(--warning-border);" onclick="fixPastManagerDrops()">Fix Past 0 Tk Manager Drops</button>
-                        <button type="button" class="btn-outline" style="color: var(--danger-text); background: transparent; border-color: var(--danger-border);" onclick="resetMyDeskLock()">Free My Profile (Reset Desk Lock)</button>
+                        <button type="button" class="btn-outline" style="color: var(--success-text); background: transparent; border-color: var(--success-border);" onclick="healTodaysOpeningStock()">Fix Missing Opening Stock</button>
+                        <button type="button" class="btn-outline" style="color: var(--purple-text); background: transparent; border-color: var(--purple-border);" onclick="healDeskTransfers()">Fix Desk Transfers</button>
+                        <button type="button" class="btn-outline" style="color: var(--info-text); background: transparent; border-color: var(--info-border);" onclick="healDuplicateSessions()">Fix Duplicate Sessions</button>
+                        <button type="button" class="btn-outline" style="color: var(--warning-text); background: transparent; border-color: var(--warning-border);" onclick="fixPastManagerDrops()">Fix Past ৳0 Manager Drops</button>
+                        <button type="button" class="btn-outline" style="color: var(--danger-text); background: transparent; border-color: var(--danger-border);" onclick="resetMyDeskLock()">Reset Desk Lock</button>
                         <button type="button" class="btn-outline" style="color: var(--danger-text); background: transparent; border-color: var(--danger-border);" onclick="forceCloseAllDesks()">Force Close All Desks</button>
-                        <button type="button" class="btn-outline" style="color: var(--danger-text); background: transparent; border-color: var(--danger-border);" onclick="nukeTodaysLedger()">Delete Today's Entire Ledger</button>
+                        <button type="button" class="btn-outline" style="color: var(--danger-text); background: transparent; border-color: var(--danger-border);" onclick="nukeTodaysLedger()">Delete Today's Ledger</button>
                     </div>
                 </div>
 
@@ -1221,10 +1221,10 @@
             </div>
             
             <div class="ers-display-wrapper" style="margin-bottom: 14px;">
-                <div class="ers-currency">Qty:</div>
+                <div class="ers-currency">Qty</div>
                 <div class="ers-display" id="qty-display" aria-live="polite" aria-atomic="true" data-digits="1">1</div>
             </div>
-            <div class="qty-calc tabular-nums" id="qty-calc-display" style="margin-bottom: 20px; font-weight: 700;">1 x 0 = 0 Tk</div>
+            <div class="qty-calc tabular-nums" id="qty-calc-display" style="margin-bottom: 20px; font-weight: 700;">1 × 0 = ৳0</div>
             
             <!-- Standard Stepper & Slider Interface -->
             <div style="display: flex; flex-direction: column; gap: 18px; width: 100%; margin-bottom: 24px; box-sizing: border-box;">
@@ -1267,7 +1267,7 @@
                     <input type="number" id="edit-tx-qty" class="settings-input" min="1" inputmode="numeric" style="text-align: center; height: 44px;" oninput="autoCalcEditTotal()" onkeydown="if(event.key==='Enter') saveTxEdit()" autocomplete="off">
                 </div>
                 <div style="flex: 2; min-width: 0;">
-                    <label class="admin-label" for="edit-tx-amount">Total Tk</label>
+                    <label class="admin-label" for="edit-tx-amount">Total (৳)</label>
                     <input type="number" id="edit-tx-amount" class="settings-input" min="0" step="any" inputmode="decimal" style="height: 44px;" oninput="updateSplitTotal()" onkeydown="if(event.key==='Enter') saveTxEdit()" autocomplete="off">
                 </div>
             </div>
@@ -1309,7 +1309,7 @@
 
             <div style="margin-bottom: 18px;">
                 <label class="admin-label" for="edit-tx-notes">Note (Optional)</label>
-                <input type="text" id="edit-tx-notes" class="settings-input" maxlength="120" placeholder="Add customer, handset, or audit note..." style="height: 44px;" onkeydown="if(event.key==='Enter') saveTxEdit()" autocomplete="off">
+                <input type="text" id="edit-tx-notes" class="settings-input" maxlength="120" placeholder="Customer, handset, or audit note…" style="height: 44px;" onkeydown="if(event.key==='Enter') saveTxEdit()" autocomplete="off">
             </div>
             
             <div style="display: flex; flex-direction: column; gap: 10px;">
@@ -1325,12 +1325,12 @@
             <div class="admin-header-bar">
                 <h3 style="color: var(--danger-text); margin: 0; display: flex; align-items: center; gap: 8px;">
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
-                    Deleted Items (Trash)
+                    Trash
                 </h3>
-                <button type="button" class="modal-header-close-btn" aria-label="Close Deleted Items" onclick="closeModal('modal-trash')">✕</button>
+                <button type="button" class="modal-header-close-btn" aria-label="Close Trash" onclick="closeModal('modal-trash')">✕</button>
             </div>
             <div class="admin-toolbar" style="padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--surface-color); border-bottom: 1px solid var(--border-color);">
-                <span style="font-size: 0.82rem; color: var(--text-secondary); font-weight: 600; flex: 1; min-width: 0;">Items moved to trash can be restored or emptied.</span>
+                <span style="font-size: 0.82rem; color: var(--text-secondary); font-weight: 600; flex: 1; min-width: 0;">Restore or empty trashed items.</span>
                 <button type="button" id="btn-empty-trash" class="btn-outline" style="font-size: 0.8rem; padding: 6px 14px; border-color: var(--danger-border); color: var(--danger-text); height: 34px; border-radius: 10px; font-weight: 700; white-space: nowrap; flex-shrink: 0;" onclick="emptyTrash()">Empty All</button>
             </div>
             <div class="admin-body" id="trash-log" style="padding: 16px; flex: 1; overflow-y: auto; overflow-x: clip; max-width: 100%; min-width: 0; box-sizing: border-box;"></div>
@@ -1343,16 +1343,16 @@
             <div class="admin-header-bar">
                 <h3 style="color: var(--warning-text); margin: 0; display: flex; align-items: center; gap: 8px;">
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/></svg>
-                    Historic Audit Logs
+                    Audit Logs
                 </h3>
-                <button type="button" class="modal-header-close-btn" aria-label="Close Historic Audit Logs" onclick="closeModal('modal-audit')">✕</button>
+                <button type="button" class="modal-header-close-btn" aria-label="Close Audit Logs" onclick="closeModal('modal-audit')">✕</button>
             </div>
             <div class="admin-toolbar" style="padding: 12px 16px; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; background: var(--surface-color); border-bottom: 1px solid var(--border-color);">
-                <label for="audit-date" style="font-weight: 700; color: var(--text-secondary); font-size: 0.85rem; margin: 0;">Select Date:</label>
+                <label for="audit-date" style="font-weight: 700; color: var(--text-secondary); font-size: 0.85rem; margin: 0;">Select Date</label>
                 <input type="date" id="audit-date" class="settings-input" style="flex: 1; min-width: 0; height: 38px; padding: 6px 12px; border-radius: 10px; margin: 0;" onchange="fetchAuditLogs()" autocomplete="off">
             </div>
             <div class="admin-body" id="audit-results" style="padding: 16px; flex: 1; overflow-y: auto; overflow-x: clip; max-width: 100%; min-width: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px;">
-                <p class="placeholder-text">Select a date to view closed sessions.</p>
+                <p class="placeholder-text">Pick a date to view closed sessions.</p>
             </div>
         </div>
     </div>
@@ -1360,7 +1360,7 @@
     <!-- DESK SELECTOR MODAL -->
     <div id="modal-desk-select" class="modal-overlay" style="z-index: 9000; background-color: var(--bg-color);">
         <div class="modal-content" style="height: 100dvh; max-height: 100dvh; display: flex; flex-direction: column; justify-content: flex-start; border-radius: 0; padding: 24px; padding-top: calc(32px + env(safe-area-inset-top));">
-            <h2 style="font-size: 1.75rem; font-weight: 800; color: var(--text-primary); margin-bottom: 28px; letter-spacing: -0.5px;">Where are you working today?</h2>
+            <h2 style="font-size: 1.75rem; font-weight: 800; color: var(--text-primary); margin-bottom: 28px; letter-spacing: -0.5px;">Select your desk</h2>
             <div id="desk-list-container" style="display: flex; flex-direction: column; gap: 0; overflow-y: auto; overflow-x: clip; max-width: 100%; min-width: 0; box-sizing: border-box; flex: 1; padding-bottom: 16px;">
                 <div class="spinner" style="align-self: center;"></div>
             </div>
@@ -1380,7 +1380,7 @@
                 <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
             </div>
             <h3 id="app-alert-title" style="margin-bottom: 8px; font-size: 1.25rem; font-weight: 800; color: var(--text-primary);">Error</h3>
-            <p id="app-alert-message" style="font-size: 0.92rem; color: var(--text-secondary); margin-bottom: 24px; line-height: 1.5;">Message goes here.</p>
+            <p id="app-alert-message" style="font-size: 0.92rem; color: var(--text-secondary); margin-bottom: 24px; line-height: 1.5;">—</p>
             <div style="display: flex; gap: 12px; justify-content: center;">
                 <button type="button" id="app-alert-cancel" class="btn-outline" style="flex: 1; height: 44px; border-radius: 12px; font-weight: 700; display: none;" onclick="closeModal('modal-app-alert')">Cancel</button>
                 <button type="button" id="app-alert-confirm" class="btn-primary-full" style="flex: 1; height: 44px; border-radius: 12px; font-weight: 700; background: #dc2626;" onclick="executeAlertConfirm()">OK</button>
@@ -1404,7 +1404,7 @@
             <div class="admin-toolbar" style="flex-shrink: 0; width: 100%; background: var(--surface-color); align-items: center; display: flex; padding: 12px 16px; border-bottom: 1px solid var(--border-color); box-sizing: border-box; gap: 12px;">
                 <div class="search-input-wrap has-icon">
                     <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                    <input type="text" id="recycle-search" class="search-bar" style="margin: 0; border-radius: 12px; min-height: 44px; padding-top: 8px; padding-bottom: 8px; box-sizing: border-box;" placeholder="Search numbers, notes..." aria-label="Search recycle SIM entries" oninput="Amolnama.filterRecycleList()" onkeydown="if(event.key==='Escape'){Amolnama.clearRecycleSearch();}" autocomplete="off">
+                    <input type="text" id="recycle-search" class="search-bar" style="margin: 0; border-radius: 12px; min-height: 44px; padding-top: 8px; padding-bottom: 8px; box-sizing: border-box;" placeholder="Search numbers, notes…" aria-label="Search recycle SIM entries" oninput="Amolnama.filterRecycleList()" onkeydown="if(event.key==='Escape'){Amolnama.clearRecycleSearch();}" autocomplete="off">
                     <button type="button" id="recycle-search-clear" class="search-clear-btn" aria-label="Clear recycle search" onclick="Amolnama.clearRecycleSearch()">✕</button>
                 </div>
                 <button type="button" class="btn-primary-full" style="width: auto; min-height: 38px; padding: 8px 18px; margin: 0; height: 38px; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; flex-shrink: 0; box-shadow: 0 4px 12px rgba(51, 144, 236, 0.2);" onclick="Amolnama.openAddRecycleModal()">
@@ -1442,7 +1442,7 @@
             <div class="admin-body" style="padding: 16px; overflow-y: auto; overflow-x: clip; max-width: 100%; min-width: 0; box-sizing: border-box; flex: 1; background: var(--bg-color);">
                 <div id="recycle-count-bar" class="ledger-count-bar" style="display: none;"></div>
                 <div id="recycle-list-container">
-                    <div class="placeholder-text">Syncing recycle database...</div>
+                    <div class="placeholder-text">Syncing recycle SIMs…</div>
                 </div>
             </div>
         </div>
@@ -1471,7 +1471,7 @@
                 <div style="display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0;">
                     <div class="search-input-wrap has-icon" style="flex: 1; min-width: 0;">
                         <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        <input type="text" id="rates-search" class="search-bar" style="margin: 0; border-radius: 12px; min-height: 44px; padding-top: 8px; padding-bottom: 8px; box-sizing: border-box;" placeholder="Search packages, call types..." aria-label="Search rate packages" oninput="Amolnama.filterRatesList()" onkeydown="if(event.key==='Escape'){Amolnama.clearRatesSearch();}" autocomplete="off">
+                        <input type="text" id="rates-search" class="search-bar" style="margin: 0; border-radius: 12px; min-height: 44px; padding-top: 8px; padding-bottom: 8px; box-sizing: border-box;" placeholder="Search packages, call types…" aria-label="Search rate packages" oninput="Amolnama.filterRatesList()" onkeydown="if(event.key==='Escape'){Amolnama.clearRatesSearch();}" autocomplete="off">
                         <button type="button" id="rates-search-clear" class="search-clear-btn" aria-label="Clear rates search" onclick="Amolnama.clearRatesSearch()">✕</button>
                     </div>
                     <label class="sr-only" for="rates-operator-select">Operator</label>
@@ -1491,7 +1491,7 @@
             <div style="flex: 1; overflow-y: auto; overflow-x: clip; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 16px; background: var(--bg-color);">
                 <div id="rates-count-bar" class="ledger-count-bar" style="display: none;"></div>
                 <div id="rates-list-container" style="display: flex; flex-direction: column; gap: 12px;">
-                    <div class="placeholder-text">Loading packages...</div>
+                    <div class="placeholder-text">Loading packages…</div>
                 </div>
             </div>
         </div>
@@ -1512,7 +1512,7 @@
             <!-- Toolbar (Search + Add Package Button) -->
             <div class="admin-toolbar" style="padding: 12px 16px; border-bottom: 1px solid var(--border-color); flex-shrink: 0; width: 100%; background: var(--surface-color); display: flex; gap: 10px; align-items: center; box-sizing: border-box;">
                 <div class="search-input-wrap">
-                    <input type="text" id="manage-rates-search" aria-label="Search packages to manage" class="search-bar" style="min-height: 44px; border-radius: 12px;" placeholder="Filter packages..." oninput="Amolnama.renderManageRatesDashboard()" onkeydown="if(event.key==='Escape'){Amolnama.clearManageRatesSearch();}" autocomplete="off">
+                    <input type="text" id="manage-rates-search" aria-label="Search packages to manage" class="search-bar" style="min-height: 44px; border-radius: 12px;" placeholder="Filter packages…" oninput="Amolnama.renderManageRatesDashboard()" onkeydown="if(event.key==='Escape'){Amolnama.clearManageRatesSearch();}" autocomplete="off">
                     <button type="button" id="manage-rates-search-clear" class="search-clear-btn" aria-label="Clear package filter" onclick="Amolnama.clearManageRatesSearch()">✕</button>
                 </div>
                 <button type="button" class="btn-primary-full" style="width: auto; min-height: 38px; height: 38px; padding: 8px 16px; margin: 0; background: linear-gradient(135deg, #0284c7, #0369a1); font-size: 0.85rem; white-space: nowrap;" onclick="Amolnama.openPackageForm('')">+ New Package</button>
@@ -1543,7 +1543,7 @@
                 </div>
 
                 <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px;">
-                    <span style="font-weight: 800; font-size: 0.95rem; color: var(--text-primary);">Call & SMS Tariff Rates</span>
+                    <span style="font-weight: 800; font-size: 0.95rem; color: var(--text-primary);">Call & SMS Rates</span>
                     <button type="button" class="btn-outline" style="padding: 8px 14px; font-size: 0.8rem; height: auto;" onclick="Amolnama.addRateRow()">+ Add Rate Row</button>
                 </div>
 
@@ -1583,25 +1583,25 @@
                     <input type="tel" id="add-recycle-number" class="pos-input" style="padding: 12px; border-radius: 12px;" placeholder="e.g. 017XXXXXXXX" inputmode="tel" autocomplete="tel" onkeydown="if(event.key==='Enter') Amolnama.submitRecycleApplication()" required aria-required="true">
                 </div>
                 <div>
-                    <label class="admin-label" for="add-recycle-alt">Alternative Contact Number *</label>
+                    <label class="admin-label" for="add-recycle-alt">Alt. Contact *</label>
                     <input type="tel" id="add-recycle-alt" class="pos-input" style="padding: 12px; border-radius: 12px;" placeholder="e.g. 01XXXXXXXXX" inputmode="tel" autocomplete="tel" onkeydown="if(event.key==='Enter') Amolnama.submitRecycleApplication()" required aria-required="true">
                 </div>
                 <div>
                     <label class="admin-label" for="add-recycle-status">Initial Status *</label>
                     <select id="add-recycle-status" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" onchange="Amolnama.onAddRecycleStatusChange()" required aria-required="true">
-                        <option value="applied" selected>Applied (Pending 30-35 days)</option>
-                        <option value="arrived">Arrived at Center</option>
+                        <option value="applied" selected>Applied · Pending 30–35 days</option>
+                        <option value="arrived">Arrived</option>
                         <option value="scheduled">Scheduled / Follow-up</option>
-                        <option value="completed">Completed (SIM Handed Over)</option>
+                        <option value="completed">Completed · SIM Handed Over</option>
                         <option value="cancelled">Cancelled</option>
                     </select>
                 </div>
                 <div id="add-recycle-date-wrapper" style="display: none;">
-                    <label class="admin-label" for="add-recycle-date">Scheduled Pickup Date *</label>
+                    <label class="admin-label" for="add-recycle-date">Pickup Date *</label>
                     <input type="date" id="add-recycle-date" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" required aria-required="true" autocomplete="off">
                 </div>
                 <div>
-                    <label class="admin-label" for="add-recycle-notes">Initial Note (Optional)</label>
+                    <label class="admin-label" for="add-recycle-notes">Note (Optional)</label>
                     <input type="text" id="add-recycle-notes" class="pos-input" style="padding: 12px; border-radius: 12px;" placeholder="e.g. Customer wants GP premium package" onkeydown="if(event.key==='Enter') Amolnama.submitRecycleApplication()" autocomplete="off">
                 </div>
             </div>
@@ -1631,11 +1631,11 @@
             <!-- Target Phone Numbers Info Grid -->
             <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; background: var(--surface-strong); padding: 12px 16px; border-radius: 14px; border: 1px solid var(--border-color); margin-bottom: 16px;">
                 <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0;">
-                    <span style="font-size: 0.68rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.3px;">RECYCLED NUMBER</span>
+                    <span style="font-size: 0.68rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.3px;">Recycled Number</span>
                     <span id="status-update-number" class="tabular-nums" style="font-family: monospace; font-size: 1.05rem; font-weight: 800; color: var(--accent-color); overflow-wrap: anywhere;">017XXXXXXXX</span>
                 </div>
                 <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0;">
-                    <span style="font-size: 0.68rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.3px;">ALT. CONTACT</span>
+                    <span style="font-size: 0.68rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.3px;">Alt. Contact</span>
                     <span id="status-update-alt-number" class="tabular-nums" style="font-family: monospace; font-size: 1.05rem; font-weight: 800; color: var(--text-primary); overflow-wrap: anywhere;">01XXXXXXXXX</span>
                     <a id="status-update-call-link" class="recycle-inline-call" href="#" style="display: none;">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
@@ -1649,16 +1649,16 @@
                 <div>
                     <label class="admin-label" for="status-update-select">Select Status *</label>
                     <select id="status-update-select" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" onchange="Amolnama.onRecycleStatusChangeSelect()" required aria-required="true">
-                        <option value="applied">Applied (Pending 30-35 days)</option>
-                        <option value="arrived">Arrived at Center</option>
+                        <option value="applied">Applied · Pending 30–35 days</option>
+                        <option value="arrived">Arrived</option>
                         <option value="scheduled">Scheduled / Follow-up</option>
-                        <option value="completed">Completed (SIM Handed Over)</option>
-                        <option value="cancelled">Cancelled (Don't Want / Failed)</option>
+                        <option value="completed">Completed · SIM Handed Over</option>
+                        <option value="cancelled">Cancelled · Declined / Failed</option>
                     </select>
                 </div>
                 
                 <div id="status-update-date-wrapper" style="display: none;">
-                    <label class="admin-label" for="status-update-date">Follow-up / Pickup Date *</label>
+                    <label class="admin-label" for="status-update-date">Follow-Up Date *</label>
                     <input type="date" id="status-update-date" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box;" required aria-required="true" autocomplete="off">
                 </div>
 
@@ -1666,12 +1666,12 @@
                     <div>
                         <label class="admin-label" for="status-update-agent">Last Contacted By</label>
                         <select id="status-update-agent" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box; " onchange="Amolnama.onRecycleAgentChange()">
-                            <option value="">-- Not contacted yet --</option>
+                            <option value="">Not contacted</option>
                         </select>
                     </div>
                     <div>
                         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
-                            <label class="admin-label" for="status-update-contacted-at" style="margin-bottom: 0;">Contacted Time</label>
+                            <label class="admin-label" for="status-update-contacted-at" style="margin-bottom: 0;">Last Contacted</label>
                             <button type="button" class="btn-text-action" onclick="Amolnama.setRecycleContactTimeToNow()" style="font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; background: var(--info-bg); color: var(--info-text); border: 1px solid var(--info-border); font-weight: 700; cursor: pointer;" title="Set to current date and time">Set Now</button>
                         </div>
                         <input type="datetime-local" id="status-update-contacted-at" class="settings-input" style="padding: 12px; width: 100%; border-radius: 12px; box-sizing: border-box; " onclick="Amolnama.onRecycleContactTimeClick()" oninput="Amolnama.onRecycleContactTimeManualChange()" autocomplete="off">
@@ -1680,8 +1680,8 @@
                 <div id="status-update-contact-hint" style="font-size: 0.74rem; margin-top: -6px; line-height: 1.4;"></div>
 
                 <div>
-                    <label class="admin-label" for="status-update-note">Add Note / Customer Feedback</label>
-                    <input type="text" id="status-update-note" class="pos-input" style="padding: 12px; border-radius: 12px;" placeholder="e.g. Customer called, will visit center on Monday." autocomplete="off">
+                    <label class="admin-label" for="status-update-note">Note / Feedback</label>
+                    <input type="text" id="status-update-note" class="pos-input" style="padding: 12px; border-radius: 12px;" placeholder="e.g. Customer will visit Monday" autocomplete="off">
                 </div>
             </div>
 
@@ -1712,17 +1712,17 @@
                 <button type="button" class="hub-close-btn" aria-label="Close Recycle SIM Sale" onclick="closeModal('modal-select-recycle-sim')">✕</button>
             </div>
 
-            <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Select which arrived recycled SIM you are selling, or choose untracked sale.</p>
+            <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Pick an arrived SIM, or untracked sale.</p>
             
             <div class="admin-form-card" style="padding: 16px; margin-bottom: 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px;">
                 <div>
-                    <label class="admin-label" for="recycle-select-sale-number">Arrived Recycled Numbers *</label>
+                    <label class="admin-label" for="recycle-select-sale-number">Arrived Numbers *</label>
                     <select id="recycle-select-sale-number" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" onchange="Amolnama.onSelectRecycleSaleNumberChange()" required aria-required="true">
                         <!-- Dynamically filled with options -->
                     </select>
                 </div>
                 <div id="recycle-sale-untracked-number-wrapper" style="display: none;">
-                    <label class="admin-label" for="recycle-sale-untracked-number">Recycled SIM Number (Manual Input) *</label>
+                    <label class="admin-label" for="recycle-sale-untracked-number">Recycled SIM Number *</label>
                     <input type="tel" id="recycle-sale-untracked-number" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="e.g. 017XXXXXXXX" inputmode="tel" autocomplete="tel" onkeydown="if(event.key==='Enter') Amolnama.confirmRecycleSimSale()">
                 </div>
                 <div>
@@ -1743,7 +1743,7 @@
     <div id="modal-sim-onboarding" class="modal-overlay" style="z-index: 9800;">
         <div class="bottom-sheet" style="padding: 24px; max-width: 440px; margin: 0 auto; border-radius: 20px 20px 0 0;">
             <div class="qty-header" id="onboarding-sim-title" style="color: var(--accent-color); font-size: 1.3rem; margin-bottom: 8px;">Onboarding Verification</div>
-            <p style="font-size: 0.85rem; color: var(--text-secondary); text-align: center; margin-bottom: 24px; font-weight: 500;">Please verify if customer onboarding steps were successfully completed.</p>
+            <p style="font-size: 0.85rem; color: var(--text-secondary); text-align: center; margin-bottom: 24px; font-weight: 500;">Verify onboarding is complete.</p>
             
             <div style="display: flex; flex-direction: column; gap: 14px; margin-bottom: 28px;">
                 
@@ -1776,7 +1776,7 @@
             </div>
 
             <button type="button" class="btn-primary-full" style="background: linear-gradient(135deg, #059669, #047857); box-shadow: 0 4px 14px rgba(4, 120, 87, 0.3); margin-bottom: 8px;" onclick="Amolnama.confirmSimOnboarding()">CONFIRM & LOG SALE</button>
-            <button type="button" class="modal-close" style="color: var(--text-secondary);" onclick="Amolnama.cancelSimOnboarding()">Cancel / Abort Sale</button>
+            <button type="button" class="modal-close" style="color: var(--text-secondary);" onclick="Amolnama.cancelSimOnboarding()">Cancel Sale</button>
         </div>
     </div>
 
@@ -1795,7 +1795,7 @@
             <svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="7" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
             Drawer
         </button>
-        <button type="button" class="nav-item" onclick="switchTab('floor', 'Live Floor Map')">
+        <button type="button" class="nav-item" onclick="switchTab('floor', 'Floor Map')">
             <svg class="nav-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>
             Floor
         </button>
@@ -1813,21 +1813,21 @@
                     <span style="display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; background: var(--success-bg); color: var(--success-text);">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
                     </span>
-                    Set Up Phone & Security PIN
+                    Set Up Phone & PIN
                 </h3>
-                <button type="button" class="hub-close-btn" aria-label="Close Set Up Phone and PIN" onclick="requestCloseModal('modal-link-phone')">✕</button>
+                <button type="button" class="hub-close-btn" aria-label="Close Set Up Phone & PIN" onclick="requestCloseModal('modal-link-phone')">✕</button>
             </div>
 
-            <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Set your mobile number and a 6 to 8-digit PIN to instantly sign into this exact account anytime without SMS delays.</p>
+            <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 16px;">Mobile + 6–8 digit PIN. Sign in anytime — no SMS.</p>
 
             <div style="display: flex; flex-direction: column; gap: 14px; margin-bottom: 20px;">
                 <div>
                     <label class="admin-label" for="link-phone-input">Mobile Number *</label>
                     <input type="tel" id="link-phone-input" class="pos-input" style="padding: 12px; border-radius: 12px; font-size: 1.05rem;" placeholder="017XXXXXXXX" inputmode="tel" autocomplete="tel" onkeydown="if(event.key==='Enter') Amolnama.linkPhoneAndPin()" required aria-required="true">
-                    <span style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 4px; display: block;">Enter your 11-digit mobile number (e.g. 017XXXXXXXX)</span>
+                    <span style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 4px; display: block;">11-digit mobile · 017XXXXXXXX</span>
                 </div>
                 <div>
-                    <label class="admin-label" for="link-pin-input">Create Security PIN (6-8 Digits) *</label>
+                    <label class="admin-label" for="link-pin-input">Create PIN (6–8 digits) *</label>
                     <div class="pin-input-wrap">
                         <input type="password" id="link-pin-input" class="pos-input" style="padding: 12px; border-radius: 12px; font-size: 1.2rem; letter-spacing: 3px;" placeholder="••••••" inputmode="numeric" maxlength="8" autocomplete="new-password" onkeydown="if(event.key==='Enter') Amolnama.linkPhoneAndPin()" required aria-required="true">
                         <button type="button" class="pin-toggle-btn" aria-label="Show PIN" onclick="Amolnama.togglePinVisibility('link-pin-input', this)">

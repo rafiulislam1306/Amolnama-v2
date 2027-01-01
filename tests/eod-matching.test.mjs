@@ -244,7 +244,7 @@ test('matching: missing, extra, qty-diff, amount-diff with known-delta note', ()
     const amountDiff = findRow(result, 'Rakiba', 'eSIM Kit');
     assert.equal(amountDiff.status, 'amount-diff');
     assert.equal(amountDiff.amountDelta, 100);
-    assert.match(amountDiff.note, /Known price delta/);
+    assert.match(amountDiff.note, /Known price difference/);
     assert.equal(result.totals.differenceCount, 4);
     assert.equal(result.totals.matchedCount, 0);
 });
@@ -366,7 +366,7 @@ test('matching: ERS amount difference is amount-diff, missing ERS is missing-ent
     assert.equal(findRow(result, 'Asha', 'ERS').status, 'missing-entry');
 });
 
-test('matching: GP Shield counts as 51 taka Powerload ERS, no double count', () => {
+test('matching: GP Shield counts as ৳51 Powerload ERS, no double count', () => {
     // Report: other ERS 500 + 2 x 51 Powerload (GP Shield) = 602.
     const agentWiseSummary = { sumon: { ERS: bucket(4, 602) } };
     const transactions = [
@@ -378,7 +378,7 @@ test('matching: GP Shield counts as 51 taka Powerload ERS, no double count', () 
     assert.equal(row.status, 'matched');
     assert.equal(row.appAmount, 602);
     assert.equal(row.gpShieldQty, 2);
-    assert.match(row.note, /GP Shield x2 counted as 51 taka Powerload/);
+    assert.match(row.note, /GP Shield ×2 counted as ৳51 Powerload/);
     assert.equal(result.rows.filter(r => /shield/i.test(r.item)).length, 0);
     assert.equal(result.totals.differenceCount, 0);
     // Blank amount fills qty x 51; different entered price stays visible.

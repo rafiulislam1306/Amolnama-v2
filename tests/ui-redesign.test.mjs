@@ -44,7 +44,7 @@ test('live cash variance: pending until counted, then exact/over/short', () => {
         { expectedCash: 1000, actualCash: 1000, variance: 0, state: 'exact' });
     assert.equal(computeLiveCashVariance(1000, '1050').state, 'over');
     assert.equal(computeLiveCashVariance(1000, '900').variance, -100);
-    assert.match(formatLiveVarianceLabel(null), /variance/);
+    assert.match(formatLiveVarianceLabel(null), /counted cash/);
     assert.match(formatLiveVarianceLabel(computeLiveCashVariance(1000, 1000)), /Exact/);
     assert.match(formatLiveVarianceLabel(computeLiveCashVariance(1000, 900)), /short/);
 });

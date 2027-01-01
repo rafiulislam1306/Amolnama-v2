@@ -46,7 +46,7 @@ function requireApprovedLoggedIn() {
     const role = AppState.currentUserRole;
     if (!AppState.currentUser?.uid || AppState.currentUserApproved === false
         || ['pending', 'unapproved', 'disabled'].includes(role)) {
-        showAppAlert("Access Denied", "You must be signed in with an approved account to change recycle SIM records.");
+        showAppAlert("Access Denied", "Approved account required.");
         return false;
     }
     return true;
@@ -264,7 +264,7 @@ export function initRecycleListener() {
         populateStoreRecycleSaleOptions();
     }, (error) => {
         console.error("Error syncing recycle SIMs:", error);
-        showAppAlert("Sync Error", "Could not sync Recycle SIM database from cloud.");
+        showAppAlert("Sync Error", "Could not sync recycle SIMs.");
     });
 }
 
@@ -397,10 +397,10 @@ export function renderRecycleList() {
         } else {
             countBar.style.display = 'flex';
             const archiveNote = (recycleArchiveLoaded && recycleArchiveHasMore)
-                ? `<span style="color: var(--warning-text); font-weight: 700;">Archive shows latest 100 — older completed/cancelled entries may exist.</span>`
+                ? `<span style="color: var(--warning-text); font-weight: 700;">Archive: latest 100 · Older may exist.</span>`
                 : '';
             countBar.innerHTML = (isFiltered
-                ? `<span>Showing ${filteredList.length} of ${recycleSimsList.length} entries</span><button type="button" class="ledger-reset-link" onclick="Amolnama.resetRecycleFilters()">Reset</button>`
+                ? `<span>${filteredList.length}/${recycleSimsList.length} entries</span><button type="button" class="ledger-reset-link" onclick="Amolnama.resetRecycleFilters()">Reset Filters</button>`
                 : `<span>${recycleSimsList.length} tracked SIM${recycleSimsList.length === 1 ? '' : 's'}</span>`) + archiveNote;
         }
     }
@@ -409,14 +409,14 @@ export function renderRecycleList() {
         container.innerHTML = isFiltered ? `
             <div class="empty-state">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                <p>No matching recycle entries</p>
-                <span>No SIM records matched the active status filter or search query.</span>
+                <p>No Matching Entries</p>
+                <span>No match for filter or search.</span>
                 <button type="button" class="btn-outline" style="height: auto; padding: 8px 16px; font-size: 0.82rem; margin-top: 12px;" onclick="Amolnama.resetRecycleFilters()">Reset Filters</button>
             </div>` : `
             <div class="empty-state">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
-                <p>No recycle SIM entries yet</p>
-                <span>Tap + Add SIM to log your first recycled number application.</span>
+                <p>No Recycle SIMs Yet</p>
+                <span>Tap + Add SIM to add one.</span>
                 <button type="button" class="btn-primary-full" style="width: auto; min-height: 40px; padding: 8px 18px; margin-top: 12px;" onclick="Amolnama.openAddRecycleModal()">+ Add SIM</button>
             </div>`;
         return;
@@ -446,22 +446,22 @@ export function renderRecycleList() {
             const daysLeft = Math.ceil((expectedDate - new Date()) / (1000 * 60 * 60 * 24));
             
             if (daysLeft > 0) {
-                dateMsg = `<span style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary);">Expected in ~${daysLeft} days (${expectedDate.toLocaleDateString('en-GB', {day: 'numeric', month:'short'})})</span>`;
+                dateMsg = `<span style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary);">Expected ~${daysLeft} days · ${expectedDate.toLocaleDateString('en-GB', {day: 'numeric', month:'short'})}</span>`;
             } else {
-                dateMsg = `<span style="font-size: 0.75rem; font-weight: 700; color: var(--warning-text);">Arrival window reached — follow up</span>`;
+                dateMsg = `<span style="font-size: 0.75rem; font-weight: 700; color: var(--warning-text);">Arrival due · Follow up</span>`;
             }
         } else if (sim.status === 'scheduled' && sim.followUpDate) {
             const days = getDaysDifference(sim.followUpDate);
             const dateStr = formatDate(sim.followUpDate);
             if (days === 0) {
-                dateMsg = `<span style="font-size: 0.75rem; font-weight: 800; color: var(--purple-text);">Scheduled pickup is TODAY (${dateStr})</span>`;
+                dateMsg = `<span style="font-size: 0.75rem; font-weight: 800; color: var(--purple-text);">Pickup TODAY · ${dateStr}</span>`;
             } else if (days > 0) {
-                dateMsg = `<span style="font-size: 0.75rem; font-weight: 600; color: var(--purple-text);">Pickup scheduled in ${days} day${days === 1 ? '' : 's'} (${dateStr})</span>`;
+                dateMsg = `<span style="font-size: 0.75rem; font-weight: 600; color: var(--purple-text);">Pickup in ${days} day${days === 1 ? '' : 's'} · ${dateStr}</span>`;
             } else {
-                dateMsg = `<span style="font-size: 0.75rem; font-weight: 800; color: var(--danger-text);">Overdue pickup by ${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} (${dateStr})</span>`;
+                dateMsg = `<span style="font-size: 0.75rem; font-weight: 800; color: var(--danger-text);">Pickup overdue ${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} · ${dateStr}</span>`;
             }
         } else if (sim.status === 'completed' && sim.completedAt) {
-            dateMsg = `<span style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary);">Sold on ${formatTimestamp(sim.completedAt)}</span>`;
+            dateMsg = `<span style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary);">Sold ${formatTimestamp(sim.completedAt)}</span>`;
         }
 
         const detailNotes = sim.notes ? `<div class="rate-note-banner" style="margin-top: 4px;">${escapeHtml(sim.notes)}</div>` : '';
@@ -494,8 +494,8 @@ export function renderRecycleList() {
                 <!-- Contact & Direct Call Strip -->
                 <div class="recycle-contact-strip">
                     <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0;">
-                        <span class="recycle-grid-label">Alternative Contact</span>
-                        <span class="recycle-phone-alt tabular-nums">${escapeHtml(sim.alternativeNumber || 'None provided')}</span>
+                        <span class="recycle-grid-label">Alt. Contact</span>
+                        <span class="recycle-phone-alt tabular-nums">${escapeHtml(sim.alternativeNumber || 'None')}</span>
                     </div>
                     ${callButton}
                 </div>
@@ -505,7 +505,7 @@ export function renderRecycleList() {
                     <div class="recycle-grid-item">
                         <span class="recycle-grid-label">Registered By</span>
                         <span class="recycle-grid-val">${escapeHtml(sim.appliedBy || 'System')}</span>
-                        <span class="recycle-grid-subval">${formatTimestamp(sim.appliedAt) || 'Initial record'}</span>
+                        <span class="recycle-grid-subval">${formatTimestamp(sim.appliedAt) || '—'}</span>
                     </div>
                     ${sim.status === 'completed' ? `
                     <div class="recycle-grid-item">
@@ -516,8 +516,8 @@ export function renderRecycleList() {
                     ` : `
                     <div class="recycle-grid-item">
                         <span class="recycle-grid-label">Last Contacted</span>
-                        <span class="recycle-grid-val">${escapeHtml(sim.lastContactedBy || (getLastContactTime(sim) ? (sim.updatedBy || 'Agent') : 'Not contacted yet'))}</span>
-                        <span class="recycle-grid-subval">${getLastContactTime(sim) ? formatTimestamp(getLastContactTime(sim)) : 'Pending first follow-up'}</span>
+                        <span class="recycle-grid-val">${escapeHtml(sim.lastContactedBy || (getLastContactTime(sim) ? (sim.updatedBy || 'Agent') : 'Not contacted'))}</span>
+                        <span class="recycle-grid-subval">${getLastContactTime(sim) ? formatTimestamp(getLastContactTime(sim)) : 'First follow-up Pending'}</span>
                     </div>
                     `}
                 </div>
@@ -645,40 +645,40 @@ export async function submitRecycleApplication() {
     if (!number || !alt) {
         if (!number) markInputError(numberEl);
         if (!alt) markInputError(altEl);
-        showAppAlert("Missing Input", "Both Recycled Number and Alternative Contact Number are required.");
+        showAppAlert("Missing Input", "Recycled Number and Alt. Contact required.");
         return;
     }
 
     if (!['applied', 'arrived', 'scheduled'].includes(initialStatus)) {
-        showAppAlert("Invalid Status", "Please choose a valid initial status.");
+        showAppAlert("Invalid Status", "Choose a valid initial status.");
         return;
     }
     if (notes.length > MAX_RECYCLE_NOTE_LENGTH) {
-        showAppAlert("Note Too Long", `Notes must be ${MAX_RECYCLE_NOTE_LENGTH} characters or fewer.`);
+        showAppAlert("Note Too Long", `Note max ${MAX_RECYCLE_NOTE_LENGTH} characters.`);
         return;
     }
     if (initialStatus === 'scheduled' && !isValidISODate(followUpDate)) {
         markInputError(dateEl);
-        showAppAlert("Missing Input", "Please select a valid scheduled pickup date.");
+        showAppAlert("Missing Input", "Select a valid pickup date.");
         return;
     }
 
     // Basic Validation: must be valid mobile numbers (e.g. 11 digits)
     if (!MOBILE_REGEX.test(number)) {
         markInputError(numberEl);
-        showAppAlert("Invalid Number", "The recycled SIM number must be a valid 11-digit mobile number starting with 01.");
+        showAppAlert("Invalid Number", "Recycled number must be 11 digits, starting 01.");
         return;
     }
     if (!MOBILE_REGEX.test(alt)) {
         markInputError(altEl);
-        showAppAlert("Invalid Number", "The alternative contact number must be a valid 11-digit mobile number starting with 01.");
+        showAppAlert("Invalid Number", "Alt. Contact must be 11 digits, starting 01.");
         return;
     }
 
     if (activeRecycleSimsList.some(s => s.recycledNumber === number
         && !['completed', 'cancelled'].includes(s.status))) {
         markInputError(numberEl);
-        showAppAlert("Duplicate Number", "This number already has an active recycle entry.");
+        showAppAlert("Duplicate Number", "Active entry already exists for this number.");
         return;
     }
     const docData = {
@@ -701,21 +701,21 @@ export async function submitRecycleApplication() {
             status: initialStatus,
             timestamp: new Date().toISOString(),
             by: AppState.userNickname || AppState.userDisplayName,
-            note: notes ? `Entry created: ${notes}` : 'Recycle SIM entry created.'
+            note: notes ? `Created: ${notes}` : 'Entry created.'
         }]
     };
 
     const saveBtn = document.querySelector('#modal-add-recycle-sim .btn-primary-full');
     isSavingRecycle = true;
-    setButtonLoading(saveBtn, true, 'Saving...');
+    setButtonLoading(saveBtn, true, 'Saving…');
 
     try {
         await addDoc(collection(db, 'recycle_sims'), docData);
         closeModal('modal-add-recycle-sim');
-        showFlashMessage("Recycle SIM entry saved!");
+        showFlashMessage("Recycle SIM saved.");
     } catch (e) {
         console.error("Error creating recycle SIM record:", e);
-        showAppAlert("Database Error", "Failed to save recycle entry. Check rules/connection.");
+        showAppAlert("Save Failed", "Could not save entry. Check connection.");
     } finally {
         isSavingRecycle = false;
         setButtonLoading(saveBtn, false);
@@ -889,9 +889,9 @@ function updateContactTimeIndicator() {
     } else {
         const timeInput = document.getElementById('status-update-contacted-at');
         if (timeInput && timeInput.value) {
-            hintEl.innerHTML = `<span style="color: var(--text-secondary); opacity: 0.85;">Keeping existing contact info (Click time or "Set Now" to update)</span>`;
+            hintEl.innerHTML = `<span style="color: var(--text-secondary); opacity: 0.85;">Contact info kept · Tap time or Set Now to update</span>`;
         } else {
-            hintEl.innerHTML = `<span style="color: var(--text-secondary); opacity: 0.85;">Not contacted yet (Click time or "Set Now" to log contact)</span>`;
+            hintEl.innerHTML = `<span style="color: var(--text-secondary); opacity: 0.85;">Not contacted · Tap time or Set Now to log</span>`;
         }
     }
 }
@@ -918,16 +918,16 @@ export async function saveRecycleStatusUpdate() {
     if (!sim) return;
 
     if (!RECYCLE_STATUSES.includes(newStatus)) {
-        showAppAlert("Invalid Status", "Please choose a valid status.");
+        showAppAlert("Invalid Status", "Choose a valid status.");
         return;
     }
     if (note.length > MAX_RECYCLE_NOTE_LENGTH) {
-        showAppAlert("Note Too Long", `Notes must be ${MAX_RECYCLE_NOTE_LENGTH} characters or fewer.`);
+        showAppAlert("Note Too Long", `Note max ${MAX_RECYCLE_NOTE_LENGTH} characters.`);
         return;
     }
     if (newStatus === 'scheduled' && !isValidISODate(followUpDate)) {
         markInputError(dateInput);
-        showAppAlert("Missing Input", "Please select a valid follow-up/pickup date.");
+        showAppAlert("Missing Input", "Select a valid follow-up date.");
         return;
     }
 
@@ -949,14 +949,14 @@ export async function saveRecycleStatusUpdate() {
     if (!historyNote) {
         if (newStatus !== sim.status) {
             if (newStatus === 'scheduled') {
-                historyNote = `Scheduled pickup for ${followUpDate ? formatDate(followUpDate) : 'upcoming date'}.`;
+                historyNote = `Pickup scheduled ${followUpDate ? formatDate(followUpDate) : ''}.`;
             } else {
-                historyNote = `Status changed from ${sim.status} to ${newStatus}.`;
+                historyNote = `Status: ${sim.status} → ${newStatus}.`;
             }
         } else if (recycleContactTimeWasTouched) {
-            historyNote = `Customer contact logged by ${selectedAgent || currentAgentName}.`;
+            historyNote = `Contact logged · ${selectedAgent || currentAgentName}.`;
         } else {
-            historyNote = `Record updated by ${currentAgentName}.`;
+            historyNote = `Updated · ${currentAgentName}.`;
         }
     }
 
@@ -1001,15 +1001,15 @@ export async function saveRecycleStatusUpdate() {
 
     const saveBtn = document.getElementById('btn-save-recycle-status');
     isSavingRecycle = true;
-    setButtonLoading(saveBtn, true, 'Saving...');
+    setButtonLoading(saveBtn, true, 'Saving…');
 
     try {
         await updateDoc(doc(db, 'recycle_sims', id), updateData);
         closeModal('modal-recycle-status-update');
-        showFlashMessage("Status updated successfully!");
+        showFlashMessage("Status updated.");
     } catch (e) {
         console.error("Error updating status:", e);
-        showAppAlert("Save Failed", "Could not update status in cloud.");
+        showAppAlert("Save Failed", "Could not update status.");
     } finally {
         isSavingRecycle = false;
         setButtonLoading(saveBtn, false);
@@ -1023,22 +1023,22 @@ export async function deleteRecycleSimEntry() {
 
     if (!requireApprovedLoggedIn()) return;
     if (!RECYCLE_DELETE_ROLES.includes(AppState.currentUserRole)) {
-        showAppAlert("Access Denied", "🔒 Only an Admin or System Owner can delete recycle SIM entries.");
+        showAppAlert("Access Denied", "Admin or Owner only.");
         return;
     }
 
     showAppAlert(
         "Delete Entry",
-        `Are you sure you want to permanently delete the entry for Recycle SIM ${sim.recycledNumber}? This cannot be undone.`,
+        `Delete Recycle SIM ${sim.recycledNumber} permanently? Cannot be undone.`,
         true,
         async () => {
             try {
                 await deleteDoc(doc(db, 'recycle_sims', id));
                 closeModal('modal-recycle-status-update');
-                showFlashMessage("Recycle SIM entry deleted!");
+                showFlashMessage("Recycle SIM deleted.");
             } catch (e) {
                 console.error("Error deleting recycle SIM entry:", e);
-                showAppAlert("Delete Failed", "Could not delete entry from cloud.");
+                showAppAlert("Delete Failed", "Could not delete entry.");
             }
         },
         "Delete Entry"
@@ -1115,12 +1115,12 @@ export async function confirmRecycleSimSale() {
     // Prevent sales while viewing historical dates
     const datePicker = document.getElementById('report-date-picker');
     if (datePicker && datePicker.value && formatToGBDate(datePicker.value) !== getStrictDate()) {
-        showAppAlert("Action Blocked", "You cannot process new transactions while viewing a past date. Please return to 'Today'.");
+        showAppAlert("Action Blocked", "Past date is read-only. Return to Today.");
         return;
     }
 
     if (!AppState.currentSessionId) {
-        showAppAlert("Desk Closed", "You must open your desk and verify your float before making transactions.");
+        showAppAlert("Desk Closed", "Open your desk and verify float first.");
         return;
     }
 
@@ -1133,12 +1133,12 @@ export async function confirmRecycleSimSale() {
         const manualNum = manualEl ? manualEl.value.trim() : '';
         if (!manualNum) {
             markInputError(manualEl);
-            showAppAlert("Missing Input", "Please enter the Recycled SIM Number.");
+            showAppAlert("Missing Input", "Enter Recycled SIM Number.");
             return;
         }
         if (!MOBILE_REGEX.test(manualNum)) {
             markInputError(manualEl);
-            showAppAlert("Invalid Number", "The SIM number must be a valid 11-digit mobile number starting with 01.");
+            showAppAlert("Invalid Number", "SIM number must be 11 digits, starting 01.");
             return;
         }
         finalRecycleNumber = manualNum;
@@ -1146,13 +1146,13 @@ export async function confirmRecycleSimSale() {
         const sim = recycleSimsList.find(s => s.id === selectVal);
         if (!sim) return;
         if (!['arrived', 'scheduled'].includes(sim.status)) {
-            showAppAlert("Already Sold", "This recycle SIM is no longer available for sale. Refresh the tracker and try again.");
+            showAppAlert("Already Sold", "SIM no longer available. Refresh and try again.");
             return;
         }
         simId = sim.id;
         finalRecycleNumber = String(sim.recycledNumber || '');
         if (!MOBILE_REGEX.test(finalRecycleNumber)) {
-            showAppAlert("Invalid Number", "The tracked SIM number is not a valid 11-digit mobile number. Fix the tracker entry before selling.");
+            showAppAlert("Invalid Number", "Tracked number invalid (11 digits, starting 01). Fix entry before selling.");
             return;
         }
     }
@@ -1166,7 +1166,7 @@ export async function confirmRecycleSimSale() {
     const catalogItem = AppState.globalCatalog["sim_recycle"] || { name: 'Recycle SIM', price: 400 };
     const price = roundMoney(num(catalogItem.price, 400));
     if (!(price > 0) || price > MAX_RECYCLE_SALE_AMOUNT) {
-        showAppAlert("Invalid Price", "The Recycle SIM catalog price is invalid. Ask a manager to fix the catalog price.");
+        showAppAlert("Invalid Price", "Catalog price invalid. Ask manager to fix.");
         return;
     }
     const note = `Recycle SIM: ${finalRecycleNumber}` + (customNote ? ` (${customNote})` : '');
@@ -1181,7 +1181,7 @@ export async function confirmRecycleSimSale() {
         window.Amolnama.promptSimOnboarding(catalogItem.name, async (firstCall, appReg) => {
             if (firstCall === null) {
                 isSavingRecycle = false;
-                showFlashMessage("Sale aborted.");
+                showFlashMessage("Sale cancelled.");
                 return;
             }
             try {
@@ -1208,8 +1208,8 @@ async function executeRecycleSale({ catalogItem, price, payment, note, customNot
     recycleCheckoutFromStatusUpdate = false;
     closeModal('modal-select-recycle-sim');
     showFlashMessage(result.offline
-        ? "Saved Offline (Pending Sync)"
-        : `Logged Recycle SIM (${finalRecycleNumber}) Sale!`);
+        ? "Offline · Pending sync"
+        : `Recycle SIM ${finalRecycleNumber} sold.`);
 }
 
 // Recycle SIM sale as ONE Firestore transaction (audit P1-11): the sale
@@ -1220,7 +1220,7 @@ async function executeRecycleSale({ catalogItem, price, payment, note, customNot
 // idempotent (P1-6); the numeric id is kept for existing reports.
 async function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, payment, notesStr, onboarding = null, recycleSimId = null, recycledNumber = '', { customNote = '' } = {}) {
     if (!AppState.currentUser?.uid || !AppState.currentSessionId) {
-        showAppAlert("Desk Closed", "You must be signed in with an open desk before making transactions.");
+        showAppAlert("Desk Closed", "Sign in with an open desk first.");
         return { ok: false };
     }
 
@@ -1342,7 +1342,7 @@ async function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, 
                         status: 'completed',
                         timestamp: new Date().toISOString(),
                         by: agentName,
-                        note: customNote ? `Completed: ${customNote}` : 'Completed via direct Store Checkout sale.',
+                        note: customNote ? `Completed: ${customNote}` : 'Completed · Store sale.',
                         clientTxId
                     }),
                     ...(auditMeta || {})
@@ -1384,15 +1384,15 @@ async function addTransactionToCloudWithRecycleDetails(type, name, amount, qty, 
         console.error("Recycle SIM sale failed:", e);
         rollbackOptimistic();
         if (e?.code === 'recycle-not-available') {
-            showAppAlert("Already Sold", "This recycle SIM was already sold or cancelled. The sale was not recorded.");
+            showAppAlert("Already Sold", "Already sold or cancelled. Sale not recorded.");
         } else if (isStockGuardError(e)) {
-            showAppAlert("Insufficient Stock", `Insufficient stock: ${e.message} The sale was not recorded.`);
+            showAppAlert("Insufficient Stock", `Insufficient stock: ${e.message} Sale not recorded.`);
         } else if (e?.code === 'recycle-not-found') {
-            showAppAlert("Entry Missing", "This recycle SIM entry no longer exists. The sale was not recorded.");
+            showAppAlert("Entry Missing", "Entry no longer exists. Sale not recorded.");
         } else if (e?.code === 'permission-denied' || e?.code === 'unauthenticated') {
-            showAppAlert("Permission Denied", "You do not have permission to record this sale. It was not saved or queued.");
+            showAppAlert("Permission Denied", "No permission. Sale not saved or queued.");
         } else {
-            showAppAlert("Sale Failed", "Could not record the recycle SIM sale. It was not saved; please try again.");
+            showAppAlert("Sale Failed", "Could not record sale. Not saved — try again.");
         }
         return { ok: false, error: e };
     }

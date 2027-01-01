@@ -283,13 +283,13 @@ test('Profile Hub & Sub-Modals Suite', async (t) => {
         assert.match(container.innerHTML, /alice@example\.com/);
         assert.match(container.innerHTML, /Phone: 01712345678/);
         assert.match(container.innerHTML, /user-dirty-badge/);
-        assert.match(countBar.innerHTML, /3 registered staff/);
+        assert.match(countBar.innerHTML, /3 staff/);
 
         // Role filter: managers (manager + center_manager)
         filterUsersByRole('managers');
         assert.doesNotMatch(container.innerHTML, /alice@example\.com/);
         assert.match(container.innerHTML, /Phone: 01712345678/);
-        assert.match(countBar.innerHTML, /Showing 1 of 3 staff/);
+        assert.match(countBar.innerHTML, /1\/3 staff/);
 
         // Reset back to all and test search filter
         filterUsersByRole('all');

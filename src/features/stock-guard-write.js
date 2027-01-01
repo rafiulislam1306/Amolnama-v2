@@ -14,7 +14,7 @@ export class StockGuardError extends Error {
         const v = violations[0] || {};
         super(v.kind === 'stock'
             ? `Insufficient stock: ${v.availableBefore}x ${v.trackAs} available.`
-            : `Insufficient drawer ${v.kind === 'mfs' ? 'MFS' : 'cash'}: ${v.availableBefore} Tk available.`);
+            : `Insufficient drawer ${v.kind === 'mfs' ? 'MFS' : 'cash'}: ৳${v.availableBefore} available.`);
         this.name = 'StockGuardError';
         this.code = 'stock-guard-insufficient';
         this.violations = violations;

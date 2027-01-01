@@ -262,7 +262,7 @@ test('Deep Resilience & Adversarial Stress Suite', async (t) => {
             assert.equal(ensureEl('app-alert-title').innerText, 'Invalid Input', `Amount "${badAmt}" must be rejected`);
         }
 
-        // 5b. Unknown action rejected (not silently logged as 0 Tk Cash Adjustment)
+        // 5b. Unknown action rejected (not silently logged as ৳0 Cash Adjustment)
         ensureEl('mgr-cash-amount').value = '500';
         ensureEl('mgr-cash-action').value = 'forged_unknown_action';
         await transfers.saveManagerCash();
@@ -285,7 +285,7 @@ test('Deep Resilience & Adversarial Stress Suite', async (t) => {
         ensureEl('desk-transfer-qty').value = '2';
         ensureEl('desk-transfer-item').value = 'GP Prime SIM';
         await transfers.executeDeskTransfer();
-        assert.equal(ensureEl('app-alert-title').innerText, 'Error');
+        assert.equal(ensureEl('app-alert-title').innerText, 'Invalid Desk');
 
         // 5e. Verify isSaving was released (another validation call still runs immediately!)
         ensureEl('desk-transfer-qty').value = '0';
@@ -298,11 +298,11 @@ test('Deep Resilience & Adversarial Stress Suite', async (t) => {
         await transfers.saveManagerCash();
         assert.equal(ensureEl('app-alert-title').innerText, 'Session Expired');
         await transfers.saveMainStock();
-        assert.equal(ensureEl('app-alert-title').innerText, 'Error');
+        assert.equal(ensureEl('app-alert-title').innerText, 'Desk Closed');
         await transfers.saveReturnStock();
-        assert.equal(ensureEl('app-alert-title').innerText, 'Error');
+        assert.equal(ensureEl('app-alert-title').innerText, 'Desk Closed');
         await transfers.executeDeskTransfer();
-        assert.equal(ensureEl('app-alert-title').innerText, 'Error');
+        assert.equal(ensureEl('app-alert-title').innerText, 'Desk Closed');
     });
 
     await t.test('6. ERS NaN bypass, closed-desk preservation, and Infinity edit rejection', async () => {
@@ -432,8 +432,8 @@ test('Deep Resilience & Adversarial Stress Suite', async (t) => {
             const lifecycle = reports.buildLifecycleText([
                 { type: 'adjustment', name: 'Damaged SIM', trackAs: 'Prime SIM', qty: -10, isDeleted: false }
             ], { 'Prime SIM': 50 });
-            assert.match(lifecycle, /Start: 50 \| In: \+0 \| Out: -10/);
-            assert.match(lifecycle, /Sold: 0 \| Exp\. Left: 40/);
+            assert.match(lifecycle, /Start 50 · In \+0 · Out -10/);
+            assert.match(lifecycle, /Sold 0 · Expected 40/);
         } finally {
             globalThis.navigator.onLine = true;
         }

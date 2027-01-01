@@ -69,7 +69,7 @@ export function validateReason(reason, { required = true } = {}) {
     const text = clean(reason);
     if (!text) {
         return required
-            ? { ok: false, error: 'Reason is required.' }
+            ? { ok: false, error: 'Reason required.' }
             : { ok: true, reason: 'Undo' };
     }
     if (text.length < REASON_MIN) return { ok: false, error: `Reason is too short (minimum ${REASON_MIN} characters).` };
@@ -213,13 +213,13 @@ function validateQtyAmount({ qty, amount, isErs }) {
     if (!Number.isFinite(amount) || amount < 0 || amount > MAX_TX_AMOUNT) {
         return `Amount must be between 0 and ${MAX_TX_AMOUNT.toLocaleString('en-US')}.`;
     }
-    if (isErs && amount <= 0) return 'ERS amount must be greater than 0.';
+    if (isErs && amount <= 0) return 'ERS amount must be above ৳0.';
     return null;
 }
 
 export function planAdd({ row, qty, amount, payment = 'Cash' } = {}) {
     if (!isModifiableRow(row) || !actionsForRow(row).includes('add')) {
-        return { ok: false, error: 'Add is not available for this row.' };
+        return { ok: false, error: 'Add not available for this row.' };
     }
     const isErs = row.item === 'ERS';
     const q = isErs ? 1 : num(qty, NaN);
@@ -282,9 +282,9 @@ export function splitForModify(tx, newAmount) {
 
 export function planModify({ row, tx, qty, amount } = {}) {
     if (!isModifiableRow(row) || !actionsForRow(row).includes('modify')) {
-        return { ok: false, error: 'Modify is not available for this row.' };
+        return { ok: false, error: 'Modify not available for this row.' };
     }
-    if (!tx || !tx.docId) return { ok: false, error: 'Select an entry to modify.' };
+    if (!tx || !tx.docId) return { ok: false, error: 'Select an entry.' };
     const isErs = row.item === 'ERS';
     const q = isErs ? 1 : num(qty, NaN);
     const a = round2(num(amount, NaN));
@@ -294,7 +294,7 @@ export function planModify({ row, tx, qty, amount } = {}) {
         q: num(tx.qty, 1), a: round2(num(tx.amount)),
         c: round2(num(tx.cashAmt)), m: round2(num(tx.mfsAmt))
     };
-    if (before.q === q && before.a === a) return { ok: false, error: 'No change. Edit quantity or amount first.' };
+    if (before.q === q && before.a === a) return { ok: false, error: 'No change. Edit qty or amount.' };
     const split = splitForModify(tx, a);
     return {
         ok: true, action: 'modify', agent: row.agent, item: row.item,
@@ -305,9 +305,9 @@ export function planModify({ row, tx, qty, amount } = {}) {
 
 export function planDelete({ row, tx } = {}) {
     if (!isModifiableRow(row) || !actionsForRow(row).includes('delete')) {
-        return { ok: false, error: 'Delete is not available for this row.' };
+        return { ok: false, error: 'Delete not available for this row.' };
     }
-    if (!tx || !tx.docId) return { ok: false, error: 'Select an entry to delete.' };
+    if (!tx || !tx.docId) return { ok: false, error: 'Select an entry.' };
     const before = { q: num(tx.qty, 1), a: round2(num(tx.amount)) };
     return {
         ok: true, action: 'delete', agent: row.agent, item: row.item,
@@ -324,13 +324,13 @@ export function canModifyTx(tx, { role, uid } = {}) {
     if (!tx) return { ok: false, error: 'Entry not found.' };
     const type = clean(tx.type).toLowerCase();
     if (type.startsWith('transfer') || type === 'adjustment') {
-        return { ok: false, error: 'Transfers and cash adjustments cannot be modified here.' };
+        return { ok: false, error: 'Transfers/cash actions cannot change here.' };
     }
-    if (tx.isDeleted) return { ok: false, error: 'Entry is already in Trash.' };
-    if (tx.isOffline || tx.isPending) return { ok: false, error: 'Entry is still syncing. Try again in a moment.' };
+    if (tx.isDeleted) return { ok: false, error: 'Entry already in Trash.' };
+    if (tx.isOffline || tx.isPending) return { ok: false, error: 'Entry syncing. Try again shortly.' };
     const privileged = ['admin', 'owner', 'manager', 'center_manager'].includes(clean(role).toLowerCase());
     if (!privileged && tx.agentId && uid && tx.agentId !== uid) {
-        return { ok: false, error: 'You can only modify your own entries.' };
+        return { ok: false, error: 'Own entries only.' };
     }
     return { ok: true };
 }
@@ -449,8 +449,8 @@ export function snapshotGate({ exists, writeOk, error } = {}) {
     return {
         ok: false,
         error: error && String(error.code || '').includes('permission-denied')
-            ? 'Snapshot blocked by Firestore rules (reconciliations collection not allowed yet). Nothing was changed. Rules must be extended and deployed before Modify can run.'
-            : 'Snapshot could not be saved. Nothing was changed. Check connection and try again.'
+            ? 'Snapshot blocked by rules. Nothing changed. Admin: publish updated rules.'
+            : 'Snapshot not saved. Nothing changed. Check connection.'
     };
 }
 
@@ -459,7 +459,7 @@ export function snapshotGate({ exists, writeOk, error } = {}) {
 // applying the action again from the difference row).
 export function planUndo(audit) {
     if (!audit || !audit.key || !audit.tx) return { ok: false, error: 'This change cannot be undone.' };
-    if (audit.act === 'undo') return { ok: false, error: 'An undo cannot be undone. Apply the change again from the row.' };
+    if (audit.act === 'undo') return { ok: false, error: 'Undo cannot be undone. Re-apply from the row.' };
     const inverse = { add: 'delete', modify: 'modify', delete: 'restore' }[audit.act];
     if (!inverse) return { ok: false, error: 'This change cannot be undone.' };
     return {
@@ -475,16 +475,16 @@ export function planUndo(audit) {
 // Current entry must still match the audit's after-state, otherwise the
 // entry changed since and undoing would overwrite newer work.
 export function undoStaleCheck(audit, tx) {
-    if (!tx) return { ok: false, error: 'Entry no longer exists. Undo blocked.' };
+    if (!tx) return { ok: false, error: 'Entry gone. Undo blocked.' };
     const after = (audit && audit.after) || {};
     if (audit.act === 'add' || audit.act === 'modify') {
-        if (tx.isDeleted) return { ok: false, error: 'Entry is in Trash now. Undo blocked.' };
+        if (tx.isDeleted) return { ok: false, error: 'Entry in Trash. Undo blocked.' };
         if (num(tx.qty, 1) !== num(after.q) || round2(num(tx.amount)) !== round2(num(after.a))) {
             return { ok: false, error: 'Entry changed since this action. Undo blocked.' };
         }
     }
     if (audit.act === 'delete' && !tx.isDeleted) {
-        return { ok: false, error: 'Entry was already restored. Undo blocked.' };
+        return { ok: false, error: 'Entry already restored. Undo blocked.' };
     }
     return { ok: true };
 }
@@ -493,10 +493,10 @@ export function undoStaleCheck(audit, tx) {
 // the user saw), otherwise the plan is stale and must be re-checked.
 export function staleCheck(plan, tx) {
     if (!plan || plan.action === 'add') return { ok: true };
-    if (!tx) return { ok: false, error: 'Entry no longer exists. Re-check and try again.' };
-    if (tx.isDeleted) return { ok: false, error: 'Entry is already in Trash. Re-check and try again.' };
+    if (!tx) return { ok: false, error: 'Entry gone. Re-check.' };
+    if (tx.isDeleted) return { ok: false, error: 'Entry already in Trash. Re-check.' };
     if (num(tx.qty, 1) !== num(plan.before.q) || round2(num(tx.amount)) !== round2(num(plan.before.a))) {
-        return { ok: false, error: 'Entry changed since the check. Re-check and try again.' };
+        return { ok: false, error: 'Entry changed. Re-check.' };
     }
     return { ok: true };
 }
@@ -505,16 +505,16 @@ export function permissionErrorMessage(error, action) {
     const code = String((error && error.code) || '');
     if (code.includes('permission-denied')) {
         return action === 'add'
-            ? 'Permission denied. Under the pending Firestore rules only Admin can add an entry for another agent, and the reconciliations collection needs rules. Nothing was changed.'
-            : 'Permission denied by Firestore rules. Nothing was changed.';
+            ? 'Blocked by rules — Admin only for another agent. Nothing changed.'
+            : 'Blocked by rules. Nothing changed.';
     }
     if (code.includes('stock-guard')) {
-        return 'Stock/cash guard blocked this change for that desk session. Nothing was changed.';
+        return 'Stock/cash guard blocked this change. Nothing changed.';
     }
     if (code.includes('unavailable') || code.includes('network')) {
-        return 'Connection problem. Nothing was changed. Try again.';
+        return 'Connection problem. Nothing changed.';
     }
-    return 'Could not save. Nothing was changed. Try again.';
+    return 'Could not save. Nothing changed.';
 }
 
 // Apply a completed plan to the local day list (no refetch: Spark).
