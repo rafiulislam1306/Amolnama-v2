@@ -23,6 +23,7 @@
 import { dateKeyOf, isLockedState, round2, unresolvedDifferences } from './lock.js';
 import { endpointConfig, hashString } from '../../utils/sheet-endpoint.js';
 import { DEVICE_MODELS } from '../../core/constants.js';
+import { isCashDropTx } from '../cash-actions.js';
 
 export { endpointConfig, hashString };
 
@@ -120,6 +121,10 @@ function amountOf(totals, item) {
 // Handovers from app entries. There is no Expense option: Cash
 // Handover (incl. legacy Manager Drop / Closing / System Auto-
 // Handover) and MFS Handover are cash-outs, never expenses or profit.
+// Cash Drop is separate and is NEVER collected here: it already
+// reduced the drawer during the day, and the Sheet handover row
+// comes from the approved handover + final count. Adding a drop
+// to this aggregation would duplicate it in Final Submit.
 export function collectHandovers(transactions, dateStr) {
     const totals = new Map();
     const add = (name, amount) => {
@@ -131,6 +136,7 @@ export function collectHandovers(transactions, dateStr) {
         if (!tx || tx.isDeleted === true) continue;
         if (dateStr && tx.dateStr && tx.dateStr !== dateStr) continue;
         if (clean(tx.type).toLowerCase() !== 'adjustment') continue;
+        if (isCashDropTx(tx)) continue;
         const name = clean(tx.name).toLowerCase();
         const payment = clean(tx.payment).toLowerCase();
         if (name === 'mfs handover' || payment === 'mfs handover') {

@@ -20,7 +20,15 @@ export function resolveTxCategory(tx, catalog = {}) {
 export function matchesLedgerCategory(tx, category = 'all', catalog = {}) {
     if (!category || category === 'all') return true;
     if (category === 'ers') return tx.name === 'ERS Flexiload';
-    if (category === 'cash_actions') return tx.type === 'adjustment';
+    if (category === 'cash_actions') {
+        // Adjustment cash actions (Cash Drop / Receive Cash / legacy
+        // handover) plus Device Sale, which is an Item sale entered
+        // from Cash Actions.
+        return tx.type === 'adjustment'
+            || tx.cashAction === 'device_sale'
+            || String(tx.cat || '').toLowerCase() === 'device'
+            || Boolean(tx.deviceModel);
+    }
     if (category === 'transfers') return tx.type === 'transfer_in' || tx.type === 'transfer_out';
     const txCat = resolveTxCategory(tx, catalog);
     return txCat === category;
@@ -70,6 +78,9 @@ export function matchesLedgerFilters(tx, filterState = {}, catalog = {}) {
             tx.notes || '',
             tx.deviceModel || '',
             tx.handsetModel || '',
+            tx.cashAction || '',
+            tx.recipientRole || '',
+            tx.sourceRole || '',
             tx.recycledNumber || '',
             tx.trackAs || '',
             tx.cat || '',

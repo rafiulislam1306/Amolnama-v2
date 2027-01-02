@@ -632,6 +632,8 @@
     </div>
 
     <!-- DRAWER CASH ACTIONS MODAL -->
+    <!-- Standard: big buttons Device Sale / Cash Drop / Receive Cash.
+         Cash Handover is only a link to the Center card. -->
     <div id="modal-manager-cash" class="modal-overlay" data-dirty-guard="true" style="z-index: 9500;">
         <div class="bottom-sheet" style="padding: 24px; max-width: 480px; margin: 0 auto; border-radius: 24px 24px 0 0; background: var(--bg-color);">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color);">
@@ -644,27 +646,17 @@
                 <button type="button" class="hub-close-btn" aria-label="Close Cash Actions" onclick="requestCloseModal('modal-manager-cash')">✕</button>
             </div>
 
-            <div class="admin-form-card" style="padding: 16px; margin-bottom: 20px;">
-                <div style="margin-bottom: 14px;">
-                    <label class="admin-label" for="mgr-cash-action">Action Type *</label>
-                    <select id="mgr-cash-action" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box; " required aria-required="true">
-                        <option value="" disabled selected>Select Action</option>
-                        <optgroup label="Handover">
-                            <option value="cash_handover">Cash Handover</option>
-                            <option value="mfs_handover">MFS Handover</option>
-                        </optgroup>
-                        <optgroup label="Sale / Receive">
-                            <option value="device_sale">Device Sale</option>
-                            <option value="receive_float">Receive Cash from Manager</option>
-                        </optgroup>
-                    </select>
-                </div>
-                <div>
-                    <label class="admin-label" id="mgr-cash-amount-label" for="mgr-cash-amount">Amount (৳) *</label>
-                    <input type="number" id="mgr-cash-amount" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="decimal" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off" step="any" required aria-required="true">
-                </div>
-                <div id="handset-model-wrapper" style="display: none; margin-top: 14px;">
-                    <label class="admin-label" for="mgr-cash-handset-model">Device Model *</label>
+            <input type="hidden" id="mgr-cash-action" value="">
+            <div class="cash-action-grid" role="group" aria-label="Cash Actions">
+                <button type="button" class="cash-action-btn" data-cash-action="device_sale" aria-pressed="false" onclick="selectManagerCashAction('device_sale')">Device Sale<small>Model · Qty · Price</small></button>
+                <button type="button" class="cash-action-btn" data-cash-action="cash_drop" aria-pressed="false" onclick="selectManagerCashAction('cash_drop')">Cash Drop<small>Give cash to Manager / Owner · Drawer decreases</small></button>
+                <button type="button" class="cash-action-btn" data-cash-action="receive_cash" aria-pressed="false" onclick="selectManagerCashAction('receive_cash')">Receive Cash<small>From Manager / Owner</small></button>
+            </div>
+            <button type="button" class="cash-handover-link" onclick="openCashHandoverFromCashActions()">Cash Handover →<small>Center tab · Declare · Approve · Final count</small></button>
+
+            <div id="mgr-cash-form" class="admin-form-card" style="padding: 16px; margin: 14px 0 20px; display: none;">
+                <div id="handset-model-wrapper" style="display: none;">
+                    <label class="admin-label" for="mgr-cash-handset-model">Item / Model *</label>
                     <div class="model-combobox">
                         <input type="text" id="mgr-cash-handset-model" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="Search or select model" autocomplete="off" maxlength="80" role="combobox" aria-expanded="false" aria-controls="mgr-cash-model-list" required aria-required="true">
                         <div id="mgr-cash-model-list" class="model-combobox-list" role="listbox" hidden></div>
@@ -673,29 +665,57 @@
                 </div>
                 <div id="device-qty-wrapper" style="display: none; margin-top: 14px;">
                     <label class="admin-label" for="mgr-cash-device-qty">Qty *</label>
-                    <input type="number" id="mgr-cash-device-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="1" min="1" step="1" inputmode="numeric" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off" required aria-required="true">
+                    <input type="number" id="mgr-cash-device-qty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="1" min="1" step="1" inputmode="numeric" oninput="syncManagerCashTotal()" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off" required aria-required="true">
+                </div>
+                <div id="mgr-cash-amount-wrapper" style="margin-top: 14px;">
+                    <label class="admin-label" id="mgr-cash-amount-label" for="mgr-cash-amount">Amount (৳) *</label>
+                    <input type="number" id="mgr-cash-amount" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="decimal" oninput="syncManagerCashTotal()" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off" step="any" required aria-required="true">
+                </div>
+                <div id="mgr-cash-counterparty-wrapper" style="display: none; margin-top: 14px;">
+                    <label class="admin-label" id="mgr-cash-counterparty-label" for="mgr-cash-counterparty">Recipient *</label>
+                    <select id="mgr-cash-counterparty" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true">
+                        <option value="" disabled selected>Select Manager or Owner</option>
+                        <option value="Manager">Manager</option>
+                        <option value="Owner">Owner</option>
+                    </select>
                 </div>
                 <div id="mgr-cash-payment-wrapper" style="display: none; margin-top: 14px;">
-                    <label class="admin-label" for="mgr-cash-payment">Payment Method</label>
-                    <select id="mgr-cash-payment" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" >
-                        <option value="" disabled selected>Select Payment Method</option>
+                    <label class="admin-label" for="mgr-cash-payment">Payment *</label>
+                    <select id="mgr-cash-payment" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" onchange="syncManagerCashPayment()">
+                        <option value="" disabled selected>Select Payment</option>
                         <option value="Cash">Cash</option>
                         <option value="MFS">MFS</option>
+                        <option value="Split">Split — Cash + MFS</option>
                     </select>
+                </div>
+                <div id="mgr-cash-split-wrapper" style="display: none; margin-top: 14px;">
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                        <div>
+                            <label class="admin-label" for="mgr-cash-split-cash">Cash (৳) *</label>
+                            <input type="number" id="mgr-cash-split-cash" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="0" inputmode="decimal" step="any" oninput="syncManagerCashSplit('cash')" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off" required aria-required="true">
+                        </div>
+                        <div>
+                            <label class="admin-label" for="mgr-cash-split-mfs">MFS (৳) *</label>
+                            <input type="number" id="mgr-cash-split-mfs" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="0" inputmode="decimal" step="any" oninput="syncManagerCashSplit('mfs')" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off" required aria-required="true">
+                        </div>
+                    </div>
+                </div>
+                <div id="mgr-cash-total-wrapper" class="cash-action-total" style="display: none;">
+                    <span>Total</span>
+                    <span id="mgr-cash-total" class="tabular-nums">৳0</span>
                 </div>
                 <div id="mgr-cash-notes-wrapper" style="margin-top: 14px;">
                     <label class="admin-label" for="mgr-cash-notes">Note (Optional)</label>
                     <input type="text" id="mgr-cash-notes" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="Optional note" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off">
                 </div>
             </div>
-            
+
             <div style="display: flex; flex-direction: column; gap: 10px;">
-                <button type="button" class="btn-primary-full" style="height: 48px; border-radius: 14px; font-weight: 700; background: #047857;" onclick="saveManagerCash()">SAVE</button>
+                <button type="button" id="mgr-cash-save" class="btn-primary-full" style="height: 48px; border-radius: 14px; font-weight: 700; background: #047857; display: none;" onclick="saveManagerCash()">SAVE</button>
                 <button type="button" class="modal-close" style="color: var(--text-secondary); margin-top: 4px;" onclick="requestCloseModal('modal-manager-cash')">Cancel</button>
             </div>
         </div>
     </div>
-
 
     <!-- STOCK IN MODAL (Admin / Manager / Owner) -->
     <div id="modal-stock-in" class="modal-overlay" data-dirty-guard="true" style="z-index: 9500;">

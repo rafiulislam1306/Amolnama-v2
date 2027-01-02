@@ -147,9 +147,9 @@ test('source: new sessions cash 0, receive-cash entry, desk alerts', () => {
     assert.match(deskSrc, /Manager drop = counted cash\./);
     assert.match(deskSrc, /priorDayCash = computeTransactionCashTotal\(rolloverTxs\)/);
 
-    const transfersSrc = fs.readFileSync(path.join(ROOT, 'src/features/transfers.js'), 'utf8');
-    assert.match(transfersSrc, /txName = 'Receive Cash from Manager'/);
-    assert.match(transfersSrc, /paymentLabel = 'Cash In'/);
+    const transfersSrc = fs.readFileSync(path.join(ROOT, 'src/features/cash-actions.js'), 'utf8');
+    assert.match(transfersSrc, /name: `Receive Cash from \$\{sourceRole\}`/);
+    assert.match(transfersSrc, /payment: 'Cash In'/);
     assert.doesNotMatch(transfersSrc, /Manager Float|Cash In \(Float\)/);
 
     for (const rel of ['src/features/transactions.js', 'src/features/recycle.js']) {

@@ -257,7 +257,7 @@ test('Deep Resilience & Adversarial Stress Suite', async (t) => {
         // 5a. Infinity / NaN / negative amount rejected
         for (const badAmt of ['Infinity', '-Infinity', 'NaN', '0', '-500', 'abc']) {
             ensureEl('mgr-cash-amount').value = badAmt;
-            ensureEl('mgr-cash-action').value = 'cash_handover';
+            ensureEl('mgr-cash-action').value = 'cash_drop';
             await transfers.saveManagerCash();
             assert.equal(ensureEl('app-alert-title').innerText, 'Invalid Input', `Amount "${badAmt}" must be rejected`);
         }
@@ -268,14 +268,20 @@ test('Deep Resilience & Adversarial Stress Suite', async (t) => {
         await transfers.saveManagerCash();
         assert.equal(ensureEl('app-alert-title').innerText, 'Invalid Selection');
 
-        // 5c. Device Sale payment is Cash or MFS only; Split is rejected.
+        // 5c. Device Sale Split must add up to Total; a mismatched
+        // split (and a legacy handover action) is rejected, not saved.
         ensureEl('mgr-cash-amount').value = '1000';
         ensureEl('mgr-cash-action').value = 'device_sale';
         ensureEl('mgr-cash-payment').value = 'Split';
+        ensureEl('mgr-cash-split-cash').value = '600';
+        ensureEl('mgr-cash-split-mfs').value = '300';
         ensureEl('mgr-cash-device-qty').value = '1';
         ensureEl('mgr-cash-handset-model').value = 'GDL G2';
         await transfers.saveManagerCash();
-        assert.equal(ensureEl('app-alert-title').innerText, 'Invalid Selection', 'Split device payment must be rejected');
+        assert.equal(ensureEl('app-alert-title').innerText, 'Invalid Input', 'Mismatched split must be rejected');
+        ensureEl('mgr-cash-action').value = 'cash_handover';
+        await transfers.saveManagerCash();
+        assert.equal(ensureEl('app-alert-title').innerText, 'Invalid Selection', 'Handover is not a Cash Action');
 
         // 5d. Malformed targetVal & selectedIndex = -1 in executeDeskTransfer must not throw or deadlock isSaving
         const targetSelect = ensureEl('desk-transfer-target', 'select');

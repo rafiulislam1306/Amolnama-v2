@@ -6,7 +6,11 @@ import { generateReceiptNo, generateTxId, generateUuid, roundMoney, num, getStri
 import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
 import { selectTodaysOpenSessions, shouldIncludeTransferDestination, resolveDrawerDisplay, isPersonalDrawerId, isAgentLessSession } from '../utils/desk-session.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, setButtonLoading, refreshCustomDropdowns, markInputError, clearInputError } from '../utils/ui-helpers.js';
-import { passStockFirewall, getPhysicalItems, getNormalizedTrackAs, getAvailableStock, getDrawerCash, getDrawerMfs, getInventoryChange } from './inventory.js';
+import { passStockFirewall, getPhysicalItems, getNormalizedTrackAs, getAvailableStock, getDrawerCash, getInventoryChange } from './inventory.js';
+import {
+    buildCashAction, deviceSaleTotal, normalizeCashAction,
+    MAX_CASH_ACTION_AMOUNT
+} from './cash-actions.js';
 import { DEVICE_MODELS } from '../core/constants.js';
 import {
     attachModelCombobox, exactModelMatch, loadCustomDeviceModels,
@@ -29,7 +33,7 @@ function blockIfOffline(action) {
 let isSaving = false;
 
 export const PRIVILEGED_ROLES = ['manager', 'center_manager', 'admin', 'owner'];
-export const MAX_CASH_AMOUNT = 999999;
+export const MAX_CASH_AMOUNT = MAX_CASH_ACTION_AMOUNT;
 export const MAX_TRANSFER_QTY = 10000;
 
 export function isPrivilegedRole(role = AppState.currentUserRole) {
@@ -124,19 +128,162 @@ function syncDeviceModelHint() {
         : '';
 }
 
+const CASH_SAVE_LABELS = {
+    device_sale: 'Save Device Sale',
+    cash_drop: 'Save Cash Drop',
+    receive_cash: 'Save Receive Cash'
+};
+
+function cashActionValue() {
+    return normalizeCashAction(
+        document.getElementById('mgr-cash-action')?.value);
+}
+
+export function syncManagerCashTotal() {
+    const action = cashActionValue();
+    const totalWrapper = document.getElementById('mgr-cash-total-wrapper');
+    const totalEl = document.getElementById('mgr-cash-total');
+    const isDevice = action === 'device_sale';
+    if (totalWrapper) totalWrapper.style.display = isDevice ? 'flex' : 'none';
+    if (!isDevice || !totalEl) return;
+    const total = deviceSaleTotal(
+        document.getElementById('mgr-cash-device-qty')?.value,
+        document.getElementById('mgr-cash-amount')?.value);
+    totalEl.textContent = `৳${total.toLocaleString('en-US', {
+        maximumFractionDigits: 2 })}`;
+    // Qty/price changed under a Split: keep Cash, MFS is the rest.
+    // Save still validates the exact sum; nothing is clamped there.
+    if (document.getElementById('mgr-cash-payment')?.value === 'Split') {
+        const cashEl = document.getElementById('mgr-cash-split-cash');
+        const mfsEl = document.getElementById('mgr-cash-split-mfs');
+        if (cashEl && mfsEl && total > 0) {
+            if (cashEl.value === '') {
+                cashEl.value = total;
+                mfsEl.value = 0;
+            } else {
+                mfsEl.value = roundMoney(
+                    Math.max(0, total - num(cashEl.value)));
+            }
+        }
+    }
+}
+
+export function syncManagerCashPayment() {
+    const isSplit = cashActionValue() === 'device_sale'
+        && document.getElementById('mgr-cash-payment')?.value === 'Split';
+    const splitWrapper = document.getElementById('mgr-cash-split-wrapper');
+    if (splitWrapper) splitWrapper.style.display = isSplit ? 'block' : 'none';
+    if (!isSplit) return;
+    const total = deviceSaleTotal(
+        document.getElementById('mgr-cash-device-qty')?.value,
+        document.getElementById('mgr-cash-amount')?.value);
+    const cashEl = document.getElementById('mgr-cash-split-cash');
+    const mfsEl = document.getElementById('mgr-cash-split-mfs');
+    if (cashEl && mfsEl
+        && Math.abs(roundMoney(num(cashEl.value) + num(mfsEl.value)) - total) > 0.01) {
+        cashEl.value = total || '';
+        mfsEl.value = total ? 0 : '';
+    }
+    syncManagerCashTotal();
+}
+
+// Editing one split side sets the other to the remainder of Total.
+export function syncManagerCashSplit(changed) {
+    const total = deviceSaleTotal(
+        document.getElementById('mgr-cash-device-qty')?.value,
+        document.getElementById('mgr-cash-amount')?.value);
+    const cashEl = document.getElementById('mgr-cash-split-cash');
+    const mfsEl = document.getElementById('mgr-cash-split-mfs');
+    if (!cashEl || !mfsEl || !(total > 0)) return;
+    if (changed === 'mfs') {
+        cashEl.value = roundMoney(Math.max(0, total - num(mfsEl.value)));
+    } else {
+        mfsEl.value = roundMoney(Math.max(0, total - num(cashEl.value)));
+    }
+}
+
 function syncManagerCashFields(action) {
-    const isDevice = action === 'device_sale' || action === 'handset_cash';
-    const modelWrapper = document.getElementById('handset-model-wrapper');
-    const qtyWrapper = document.getElementById('device-qty-wrapper');
-    const payWrapper = document.getElementById('mgr-cash-payment-wrapper');
+    const isDevice = action === 'device_sale';
+    const isDrop = action === 'cash_drop';
+    const isReceive = action === 'receive_cash';
+    const show = (id, on, display = 'block') => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = on ? display : 'none';
+    };
+    show('mgr-cash-form', Boolean(action));
+    show('handset-model-wrapper', isDevice);
+    show('device-qty-wrapper', isDevice);
+    show('mgr-cash-counterparty-wrapper', isDrop || isReceive);
+    show('mgr-cash-payment-wrapper', isDevice);
+    const amountWrapper = document.getElementById('mgr-cash-amount-wrapper');
+    if (amountWrapper) amountWrapper.style.marginTop = isDevice ? '14px' : '0';
     const amountLabel = document.getElementById('mgr-cash-amount-label');
-    if (modelWrapper) modelWrapper.style.display = isDevice ? 'block' : 'none';
-    if (qtyWrapper) qtyWrapper.style.display = isDevice ? 'block' : 'none';
-    if (payWrapper) payWrapper.style.display = isDevice ? 'block' : 'none';
     if (amountLabel) {
         amountLabel.textContent = isDevice
-            ? 'Selling Price / Device (৳) *' : 'Amount (৳) *';
+            ? 'Price / Device (৳) *' : 'Amount (৳) *';
     }
+    const counterpartyLabel = document.getElementById(
+        'mgr-cash-counterparty-label');
+    if (counterpartyLabel) {
+        counterpartyLabel.textContent = isDrop ? 'Recipient *' : 'Source *';
+    }
+    document.getElementById('mgr-cash-counterparty-trigger')
+        ?.setAttribute('aria-label', isDrop ? 'Recipient' : 'Source');
+    document.querySelectorAll('[data-cash-action]').forEach(btn => {
+        btn.setAttribute('aria-pressed',
+            btn.dataset.cashAction === action ? 'true' : 'false');
+    });
+    const saveBtn = document.getElementById('mgr-cash-save');
+    if (saveBtn) {
+        saveBtn.style.display = action ? '' : 'none';
+        saveBtn.textContent = CASH_SAVE_LABELS[action] || 'SAVE';
+    }
+    syncManagerCashPayment();
+    syncManagerCashTotal();
+}
+
+// Big-button selection. Switching action clears the money fields so
+// a device price can never become a Cash Drop amount by accident.
+export function selectManagerCashAction(action) {
+    const next = normalizeCashAction(action);
+    if (!next) return;
+    const actionEl = document.getElementById('mgr-cash-action');
+    const previous = cashActionValue();
+    if (actionEl) actionEl.value = next;
+    if (previous && previous !== next) {
+        for (const id of ['mgr-cash-amount', 'mgr-cash-payment',
+            'mgr-cash-counterparty', 'mgr-cash-split-cash',
+            'mgr-cash-split-mfs']) {
+            const el = document.getElementById(id);
+            if (el) { el.value = ''; clearInputError(el); }
+        }
+        refreshCustomDropdowns(document.getElementById('mgr-cash-payment'));
+        refreshCustomDropdowns(
+            document.getElementById('mgr-cash-counterparty'));
+    }
+    syncManagerCashFields(next);
+    const focusId = next === 'device_sale'
+        ? 'mgr-cash-handset-model' : 'mgr-cash-amount';
+    setTimeout(() => document.getElementById(focusId)?.focus(), 50);
+}
+
+// Cash Handover lives only on the Center card. This link goes
+// there and opens that card; it never writes a handover entry.
+export function openCashHandoverFromCashActions() {
+    closeModal('modal-manager-cash');
+    if (typeof window !== 'undefined'
+        && typeof window.switchTab === 'function') {
+        window.switchTab('report', 'Center Report');
+    }
+    setTimeout(() => {
+        const toggle = document.querySelector(
+            '#cash-handover-root [data-ho-card-toggle]');
+        if (toggle && toggle.getAttribute('aria-expanded') === 'false') {
+            toggle.click();
+        }
+        document.getElementById('cash-handover-root')
+            ?.scrollIntoView?.({ block: 'start' });
+    }, 50);
 }
 
 export function openManagerCashModal() {
@@ -148,9 +295,12 @@ export function openManagerCashModal() {
         showAppAlert("Desk Closed", "Desk not open.");
         return;
     }
-    document.getElementById('mgr-cash-amount').value = '';
-    const notesInput = document.getElementById('mgr-cash-notes');
-    if (notesInput) notesInput.value = '';
+    for (const id of ['mgr-cash-action', 'mgr-cash-amount',
+        'mgr-cash-notes', 'mgr-cash-payment', 'mgr-cash-counterparty',
+        'mgr-cash-split-cash', 'mgr-cash-split-mfs']) {
+        const el = document.getElementById(id);
+        if (el) { el.value = ''; clearInputError(el); }
+    }
 
     const modelInput = document.getElementById('mgr-cash-handset-model');
     if (modelInput) {
@@ -170,33 +320,24 @@ export function openManagerCashModal() {
     const qtyInput = document.getElementById('mgr-cash-device-qty');
     if (qtyInput) { qtyInput.value = '1'; clearInputError(qtyInput); }
 
-    const paySelect = document.getElementById('mgr-cash-payment');
-    if (paySelect) paySelect.value = '';
     syncManagerCashFields('');
-
-    const actionSelect = document.getElementById('mgr-cash-action');
-    clearInputError(document.getElementById('mgr-cash-amount'));
-    clearInputError(actionSelect);
-    clearInputError(paySelect);
-    if (actionSelect) {
-        actionSelect.value = '';
-        if (!actionSelect.dataset.listenerBound) {
-            actionSelect.addEventListener('change', (e) => {
-                clearInputError(actionSelect);
-                syncManagerCashFields(e.target.value);
-            });
-            actionSelect.dataset.listenerBound = 'true';
-        }
-    }
-
-    refreshCustomDropdowns(actionSelect);
-    refreshCustomDropdowns(paySelect);
+    refreshCustomDropdowns(document.getElementById('mgr-cash-payment'));
+    refreshCustomDropdowns(document.getElementById('mgr-cash-counterparty'));
     openModal('modal-manager-cash');
     setTimeout(() => {
-        const amtInput = document.getElementById('mgr-cash-amount');
-        if (amtInput) { amtInput.focus(); }
+        document.querySelector('[data-cash-action="device_sale"]')?.focus();
     }, 100);
 }
+
+const CASH_FIELD_IDS = {
+    action: null,
+    amount: 'mgr-cash-amount',
+    model: 'mgr-cash-handset-model',
+    qty: 'mgr-cash-device-qty',
+    payment: 'mgr-cash-payment',
+    split: 'mgr-cash-split-cash',
+    counterparty: 'mgr-cash-counterparty'
+};
 
 export async function saveManagerCash() {
     if (blockIfOffline('Cash actions')) return;
@@ -224,111 +365,56 @@ export async function saveManagerCash() {
         if (AppState.currentDeskId) {
             await ensureFreshTodaySession({ silent: true });
         }
-        const actionEl = document.getElementById('mgr-cash-action');
-        clearInputError(actionEl);
-        let action = actionEl ? actionEl.value : '';
-        // Legacy cached screens: map old names, never accept Expense.
-        if (action === 'drop_manager') action = 'cash_handover';
-        if (action === 'handset_cash') action = 'device_sale';
-        const allowedActions = ['cash_handover', 'mfs_handover', 'receive_float', 'device_sale'];
-        if (!action || !allowedActions.includes(action)) {
-            markInputError(actionEl);
-            showAppAlert("Invalid Selection", "Select an action.");
+        const rawAction = document.getElementById('mgr-cash-action')?.value || '';
+        const action = normalizeCashAction(rawAction);
+        const counterparty = document.getElementById(
+            'mgr-cash-counterparty')?.value || '';
+        // Device model must be an exact existing model; the pure
+        // builder then validates qty / price / payment / split.
+        let model = '';
+        if (action === 'device_sale') {
+            model = exactModelMatch(
+                deviceModelOptions(),
+                document.getElementById('mgr-cash-handset-model')?.value);
+        }
+        const built = buildCashAction({
+            action: rawAction,
+            amount: document.getElementById('mgr-cash-amount')?.value,
+            model,
+            qty: document.getElementById('mgr-cash-device-qty')?.value,
+            payment: document.getElementById('mgr-cash-payment')?.value,
+            splitCash: document.getElementById('mgr-cash-split-cash')?.value,
+            splitMfs: document.getElementById('mgr-cash-split-mfs')?.value,
+            recipient: counterparty,
+            source: counterparty
+        });
+        if (!built.ok) {
+            const fieldEl = CASH_FIELD_IDS[built.field]
+                ? document.getElementById(CASH_FIELD_IDS[built.field])
+                : null;
+            if (fieldEl) markInputError(fieldEl);
+            showAppAlert(built.field === 'action'
+                ? "Invalid Selection" : "Invalid Input", built.error);
             return;
         }
-
-        const amtInput = document.getElementById('mgr-cash-amount');
-        clearInputError(amtInput);
-        const rawAmount = Number(amtInput?.value);
-        if (!Number.isFinite(rawAmount) || rawAmount <= 0 || rawAmount > MAX_CASH_AMOUNT) {
-            markInputError(amtInput);
-            showAppAlert("Invalid Input", action === 'device_sale'
-                ? `Enter a selling price up to ৳${MAX_CASH_AMOUNT}.`
-                : `Enter an amount up to ৳${MAX_CASH_AMOUNT}.`);
-            return;
-        }
-        const unitAmount = roundMoney(rawAmount);
-        let amount = unitAmount;
-        let qty = 1;
-        let finalCash = 0;
-        let finalMfs = 0;
-        let txName = 'Cash Adjustment';
-        let txType = 'adjustment';
-        let trackAs = 'Physical Cash';
-        let paymentLabel = '';
-        let deviceModel = '';
-
-        if (action === 'cash_handover') {
-            txName = 'Cash Handover';
-            paymentLabel = 'Cash Handover';
-            finalCash = -amount;
-        } else if (action === 'mfs_handover') {
-            txName = 'MFS Handover';
-            paymentLabel = 'MFS Handover';
-            finalMfs = -amount;
-        } else if (action === 'receive_float') {
-            txName = 'Receive Cash from Manager';
-            paymentLabel = 'Cash In';
-            finalCash = amount;
-        } else if (action === 'device_sale') {
-            const modelInput = document.getElementById('mgr-cash-handset-model');
-            clearInputError(modelInput);
-            deviceModel = exactModelMatch(
-                deviceModelOptions(), modelInput?.value);
-            if (!deviceModel) {
-                markInputError(modelInput);
-                showAppAlert("Missing Input",
-                    "Select existing model. New model: Stock In first.");
-                return;
-            }
-            const qtyInput = document.getElementById('mgr-cash-device-qty');
-            clearInputError(qtyInput);
-            qty = Number(qtyInput?.value);
-            if (!Number.isInteger(qty) || qty < 1 || qty > MAX_TRANSFER_QTY) {
-                markInputError(qtyInput);
-                showAppAlert("Invalid Input", `Enter qty 1–${MAX_TRANSFER_QTY}.`);
-                return;
-            }
-            amount = roundMoney(unitAmount * qty);
-            if (amount > MAX_CASH_AMOUNT) {
-                markInputError(amtInput);
-                showAppAlert("Invalid Input", `Total must be up to ৳${MAX_CASH_AMOUNT}.`);
-                return;
-            }
-            const payEl = document.getElementById('mgr-cash-payment');
-            clearInputError(payEl);
-            const method = payEl ? payEl.value : '';
-            if (!['Cash', 'MFS'].includes(method)) {
-                markInputError(payEl);
-                showAppAlert("Invalid Selection", "Select Cash or MFS.");
-                return;
-            }
-            txName = deviceModel;
-            txType = 'Item';
-            trackAs = deviceModel;
-            paymentLabel = method;
-            if (method === 'MFS') finalMfs = amount;
-            else finalCash = amount;
-        }
+        const fields = built.fields;
 
         const notes = document.getElementById('mgr-cash-notes')
             ? document.getElementById('mgr-cash-notes').value.trim() : '';
 
-        // Drawer floor: a handover above the recorded balance needs a
-        // recorded manager override reason.
+        // Drawer floor: a Cash Drop above the recorded drawer cash
+        // needs a recorded manager override reason (same rule the
+        // old cash-out handover entry had).
         let overrideReason = '';
-        if ((action === 'cash_handover' || action === 'mfs_handover')
-            && AppState.currentSessionId) {
-            const isMfs = action === 'mfs_handover';
-            const balance = roundMoney(num(isMfs ? getDrawerMfs() : getDrawerCash()));
-            if (amount > balance) {
-                const label = isMfs ? 'drawer MFS' : 'drawer cash';
+        if (built.action === 'cash_drop' && AppState.currentSessionId) {
+            const balance = roundMoney(num(getDrawerCash()));
+            if (fields.amount > balance) {
                 const reason = (typeof window !== 'undefined' && typeof window.prompt === 'function')
-                    ? window.prompt(`This ${txName} (৳${amount}) is over ${label} (৳${balance}). Manager override reason:`)
+                    ? window.prompt(`This Cash Drop (৳${fields.amount}) is over drawer cash (৳${balance}). Manager override reason:`)
                     : null;
                 if (!reason || !String(reason).trim()) {
-                    showAppAlert(isMfs ? "Insufficient Drawer MFS" : "Insufficient Drawer Cash",
-                        `${isMfs ? 'Drawer MFS' : 'Drawer cash'} is ৳${balance}. ${txName} ৳${amount} needs a manager override reason.`);
+                    showAppAlert("Insufficient Drawer Cash",
+                        `Drawer cash is ৳${balance}. Cash Drop ৳${fields.amount} needs a manager override reason.`);
                     return;
                 }
                 overrideReason = String(reason).trim();
@@ -336,10 +422,9 @@ export async function saveManagerCash() {
         }
 
         const tx = {
-            id: generateTxId(), receiptNo: generateReceiptNo(), type: txType,
-            name: txName, trackAs, amount, qty,
-            payment: paymentLabel, cashAmt: roundMoney(finalCash),
-            mfsAmt: roundMoney(finalMfs), isDeleted: false,
+            id: generateTxId(), receiptNo: generateReceiptNo(),
+            ...fields,
+            isDeleted: false,
             time: new Date().toLocaleTimeString('en-GB', {hour: '2-digit', minute:'2-digit'}),
             dateStr: getStrictDate(),
             deskId: AppState.currentDeskId || null,
@@ -348,11 +433,6 @@ export async function saveManagerCash() {
             agentName: AppState.userNickname || AppState.userDisplayName || 'Floor Manager',
             timestamp: serverTimestamp()
         };
-        if (action === 'device_sale') {
-            tx.cat = 'device';
-            tx.deviceModel = deviceModel;
-            tx.unitPrice = unitAmount;
-        }
         if (notes) tx.notes = notes;
         if (overrideReason) tx.overrideReason = overrideReason;
 
@@ -360,7 +440,7 @@ export async function saveManagerCash() {
         await writeTx(tx);
         invalidateDeskCaches();
         closeModal('modal-manager-cash');
-        showFlashMessage(navigator.onLine ? `${txName} saved.` : "Offline · Action queued");
+        showFlashMessage(navigator.onLine ? `${fields.name} saved.` : "Offline · Action queued");
     } catch(e) {
         showAppAlert("Save Failed", isStockGuardError(e)
             ? `Insufficient balance: ${e.message} Nothing saved. Manager override reason needed.`

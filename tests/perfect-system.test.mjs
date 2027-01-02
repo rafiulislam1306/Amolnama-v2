@@ -265,9 +265,12 @@ test('Apps Script Stock In: appends once, idempotent, rejects bad role/month', (
 test('UI contracts: no Expense option, model select, Stock In, notice, flag OFF', () => {
     const html = fs.readFileSync('index.html', 'utf8');
     assert.doesNotMatch(html, /Expense \/ Donation|value="expense"/);
-    assert.match(html, /value="cash_handover">Cash Handover/);
-    assert.match(html, /value="mfs_handover">MFS Handover/);
-    assert.match(html, /value="device_sale">Device Sale/);
+    // Cash Actions standard: big buttons, handover only Center link.
+    assert.match(html, /data-cash-action="device_sale"[^>]*>Device Sale/);
+    assert.match(html, /data-cash-action="cash_drop"[^>]*>Cash Drop/);
+    assert.match(html, /data-cash-action="receive_cash"[^>]*>Receive Cash/);
+    assert.doesNotMatch(html, /value="cash_handover"|value="mfs_handover"/);
+    assert.match(html, /class="cash-handover-link"/);
     assert.match(html, /<input type="text" id="mgr-cash-handset-model"/);
     assert.match(html, /id="mgr-cash-device-qty"/);
     assert.match(html, /id="modal-stock-in"/);

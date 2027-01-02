@@ -140,6 +140,8 @@ const APP_ITEM_LOOKUP = new Map(
 
 const ADJUSTMENT_NAMES = new Set([
     'cash handover', 'mfs handover', 'manager drop', 'closing',
+    'cash drop', 'receive cash', 'receive cash from manager',
+    'receive cash from owner',
     'expense', 'expense / donation', 'float', 'manager float',
     'handset cash', 'system auto-handover', 'physical cash'
 ]);

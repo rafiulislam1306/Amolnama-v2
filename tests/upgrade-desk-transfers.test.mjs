@@ -110,7 +110,7 @@ test('transfers source invariants: deterministic ids, guards, revalidation', () 
     assert.match(transfersSrc, /createdByUid: realUid\(\)/);
     assert.match(transfersSrc, /getDrawerCash\(\)/);
     assert.match(transfersSrc, /overrideReason/);
-    assert.match(transfersSrc, /MAX_CASH_AMOUNT = 999999/);
+    assert.match(transfersSrc, /MAX_CASH_AMOUNT = MAX_CASH_ACTION_AMOUNT/);
     assert.match(transfersSrc, /MAX_TRANSFER_QTY = 10000/);
     assert.match(transfersSrc, /targetData\.status !== 'open'/);
     assert.match(transfersSrc, /sentByUid: realUid\(\)/);

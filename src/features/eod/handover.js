@@ -31,6 +31,9 @@ export const identityKey = (name, uid) => {
 
 // App cash/MFS per agent from day transactions. Handover adjustments
 // are excluded so declaring never changes the expected figure.
+// Cash Drop and Receive Cash DO count: a drop already left the
+// drawer (expected remaining cash falls) and received cash is in
+// the drawer (expected rises). Only the handover itself is out.
 export function expectedByAgent(transactions, dateStr) {
     const map = new Map();
     for (const tx of transactions || []) {

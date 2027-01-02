@@ -212,8 +212,10 @@ test('UI: one Item / Model field, no Add option, auto-add on save', () => {
 
     const sale = fs.readFileSync('src/features/transfers.js', 'utf8');
     assert.match(sale, /attachModelCombobox\(/);
-    assert.match(sale, /exactModelMatch\(\s*deviceModelOptions\(\), modelInput\?\.value\)/);
+    assert.match(sale, /exactModelMatch\(\s*deviceModelOptions\(\),/);
     assert.match(sale, /Select existing model\. New model: Stock In first\./);
+    assert.match(fs.readFileSync('src/features/cash-actions.js', 'utf8'),
+        /Select existing model\. New model: Stock In first\./);
     assert.equal(sale.includes('+ New model'), false);
 
     const stock = fs.readFileSync('src/features/stock-in.js', 'utf8');

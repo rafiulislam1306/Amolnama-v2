@@ -23,6 +23,9 @@ import {
     shouldUseRealtimeTxListener,
     shouldReuseActiveTxListener
 } from '../utils/read-cache.js';
+import {
+    classifyCashAction, isDeviceSaleTx
+} from './cash-actions.js';
 
 const userCurrency = '৳';
 // Coerce type-confused stored values (audit P0-3) and cap at paisa precision.
@@ -251,10 +254,11 @@ function getOnboardingBadge(tx) {
 
 let centerCashActionsExpanded = false;
 let centerCashCategoriesExpanded = {
-    cash_handover: false,
-    mfs_handover: false,
     device_sale: false,
-    receive_float: false
+    cash_drop: false,
+    receive_float: false,
+    cash_handover: false,
+    mfs_handover: false
 };
 
 export function toggleCenterCashActions() {
@@ -293,18 +297,6 @@ export function toggleCenterCashCategory(catKey) {
 if (typeof window !== 'undefined') {
     window.toggleCenterCashActions = toggleCenterCashActions;
     window.toggleCenterCashCategory = toggleCenterCashCategory;
-}
-
-function classifyCashAction(tx) {
-    if (tx.type !== 'adjustment') return null;
-    const name = String(tx.name || '').toLowerCase();
-    const pay = String(tx.payment || '').toLowerCase();
-    if (name.includes('handset') || tx.handsetModel) return 'device_sale';
-    if (name === 'mfs handover' || pay === 'mfs handover') return 'mfs_handover';
-    if (name.includes('float') || name.includes('receive cash') || pay.includes('float') || pay.includes('cash in')) return 'receive_float';
-    // Legacy Manager Drop / Closing / Expense cash-outs display as
-    // Cash Handover. There is no Expense option or label.
-    return 'cash_handover';
 }
 
 const ledgerFiltersByScope = {
@@ -464,10 +456,11 @@ export async function renderPersonalReport() {
 
     let floorManagerDrops = 0;
     let cashActionCategories = {
-        cash_handover: { total: 0, items: [] },
-        mfs_handover: { total: 0, items: [] },
         device_sale: { total: 0, items: [] },
-        receive_float: { total: 0, items: [] }
+        cash_drop: { total: 0, items: [] },
+        receive_float: { total: 0, items: [] },
+        cash_handover: { total: 0, items: [] },
+        mfs_handover: { total: 0, items: [] }
     };
     
     let floorInvStats = {};
@@ -521,6 +514,17 @@ export async function renderPersonalReport() {
                     ? safeMfsAmt
                     : catKey === 'device_sale' ? safeCashAmt + safeMfsAmt : safeCashAmt;
                 cashActionCategories[catKey].items.push(tx);
+            }
+        } else if (isDeviceSaleTx(tx) && tx.type !== 'transfer_out' && tx.type !== 'transfer_in') {
+            // Device Sale is a Cash Action but a normal Item sale for
+            // money/stock: show it in its bucket, count money once
+            // here (same as the generic sale branch below).
+            myCash += safeCashAmt;
+            myMfs += safeMfsAmt;
+            cashActionCategories.device_sale.total += safeCashAmt + safeMfsAmt;
+            cashActionCategories.device_sale.items.push(tx);
+            if (tx.name !== 'Physical Cash') {
+                myItemsSold[tx.name] = (myItemsSold[tx.name] || 0) + Math.abs(num(tx.qty));
             }
         } else if (tx.type !== 'transfer_out' && tx.type !== 'transfer_in') {
             myCash += safeCashAmt; 
@@ -661,10 +665,11 @@ export async function renderPersonalReport() {
     let expectedCenterCash = roundMoney(myCash + floorManagerDrops);
     
     const catConfigs = [
-        { key: 'cash_handover', title: 'Cash Handover' },
-        { key: 'mfs_handover', title: 'MFS Handover' },
         { key: 'device_sale', title: 'Device Sale' },
-        { key: 'receive_float', title: 'Receive Cash from Manager' }
+        { key: 'cash_drop', title: 'Cash Drop' },
+        { key: 'receive_float', title: 'Receive Cash' },
+        { key: 'cash_handover', title: 'Cash Handover' },
+        { key: 'mfs_handover', title: 'MFS Handover' }
     ];
 
     function formatSignedMoney(val) {
@@ -724,7 +729,7 @@ export async function renderPersonalReport() {
                         <div style="background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.02);">
                             <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; min-width: 0;">
                                 <div style="font-weight: 700; font-size: 0.82rem; color: var(--text-primary); overflow-wrap: anywhere; min-width: 0;">
-                                    ${escapeHtml(cfg.key === 'cash_handover' || cfg.key === 'mfs_handover' ? cfg.title : (tx.name || cfg.title))}
+                                    ${escapeHtml(cfg.key === 'cash_handover' || cfg.key === 'mfs_handover' ? cfg.title : (tx.payment && cfg.key === 'cash_drop' ? tx.payment : (tx.name || cfg.title)))}
                                 </div>
                                 <div class="tabular-nums" style="font-weight: 800; font-size: 0.85rem; color: ${signedCashColor}; white-space: nowrap; flex-shrink: 0;">
                                     ${signedCashText}

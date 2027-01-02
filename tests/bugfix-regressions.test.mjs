@@ -84,7 +84,7 @@ test('Suite: Bugfix & Security Regression Verification', async (t) => {
 
         assert.doesNotMatch(reportsCode, /document\.evaluate\s*\(/);
         assert.match(reportsCode, /matchesLedgerFilters\(/);
-        assert.match(ledgerFiltersCode, /category === 'cash_actions'\)\s*return tx\.type === 'adjustment'/);
+        assert.match(ledgerFiltersCode, /category === 'cash_actions'\) \{[\s\S]*?return tx\.type === 'adjustment'/);
         assert.doesNotMatch(reportsCode, /cash_actions' && tx\.type === 'adjustment' && tx\.name === 'Physical Cash'/);
         assert.equal(matchesLedgerCategory({ type: 'adjustment', name: 'Handset Cash Collection' }, 'cash_actions'), true);
         assert.equal(matchesLedgerCategory({ type: 'adjustment', name: 'Physical Cash' }, 'cash_actions'), true);
