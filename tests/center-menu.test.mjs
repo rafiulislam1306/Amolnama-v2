@@ -77,7 +77,7 @@ test('center V9 layout: hero, handover, tools, open Items Stock Transactions', (
         'id="items-services-section"',
         'id="inventory-list"', 'data-report-more="items"', 'Show all items',
         // 4 Stock open table, signed In/Out one column
-        'id="floor-stock-section"', '>Stock<', 'Floor · Expected',
+        'id="floor-stock-section"', '>Floor Stock<',
         'id="stock-low-summary"', 'class="stock-table"',
         '<th scope="col">Item</th>', '<th scope="col">Start</th>',
         '<th scope="col">In/Out</th>', '<th scope="col">Sold</th>',
@@ -227,8 +227,10 @@ test('center V10: Stock table flush, low row marked, rest unchanged', () => {
     const html = fs.readFileSync('index.html', 'utf8');
     const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
     assert.match(center, /center-stock-card" id="floor-stock-section"/);
-    assert.match(center, /center-stock-head-text.*>Stock<.*Floor · Expected/s);
-    assert.match(center, /center-stock-low-sum" id="stock-low-summary"/);
+    assert.match(center, /<span class="center-card-title">Floor Stock<\/span>/);
+    assert.ok(!center.includes('Floor · Expected'));
+    assert.ok(!center.includes('center-stock-head-text'));
+    assert.match(center, /center-stock-low-sum" id="stock-low-summary" hidden/);
     assert.match(center, /center-card-body center-stock-body/);
     assert.ok(!center.includes('stock-table-wrap'));
     assert.match(center, /<colgroup><col style="width:37%"><col><col><col><col style="width:17%"><\/colgroup>/);
@@ -244,6 +246,8 @@ test('center V10: Stock table flush, low row marked, rest unchanged', () => {
     const reports = fs.readFileSync('src/features/reports.js', 'utf8');
     assert.match(reports, /low \? ' low-row' : ''/);
     assert.match(reports, /classList\.toggle\('is-low', lowStockCount > 0\)/);
+    assert.match(reports, /stockLowEl\.hidden = lowStockCount === 0/);
+    assert.match(css, /\.center-stock-low-sum\[hidden\] \{ display: none; \}/);
 });
 
 test('center Items flush like Stock: list to card border, no nested card', () => {

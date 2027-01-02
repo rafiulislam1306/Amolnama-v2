@@ -4957,12 +4957,7 @@ header { box-shadow: var(--shadow-sm); }
 #tab-report .center-stock-card .center-card-head {
   min-height: 58px; padding: 14px 18px 10px;
 }
-#tab-report .center-stock-head-text {
-  display: flex; align-items: baseline; gap: 8px; min-width: 0;
-}
-#tab-report .center-stock-head-text small {
-  margin: 0; white-space: nowrap;
-}
+#tab-report .center-stock-low-sum[hidden] { display: none; }
 #tab-report .center-stock-low-sum.is-low {
   color: #9a4b08; background: #fff4e5; border-color: #f3ddbd;
 }

@@ -887,6 +887,7 @@ export async function renderPersonalReport() {
     const stockLowEl = document.getElementById('stock-low-summary');
     if (stockLowEl) {
         stockLowEl.textContent = `${fmt(lowStockCount)} low`;
+        stockLowEl.hidden = lowStockCount === 0;
         stockLowEl.classList.toggle('is-low', lowStockCount > 0);
     }
     const stockMoreBtn = document.querySelector('[data-report-more="stock"]');
