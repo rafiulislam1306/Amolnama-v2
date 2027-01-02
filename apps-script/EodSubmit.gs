@@ -28,6 +28,15 @@
  *   Commission, Supplier, StockInId); ERS lifting commission 2.75%
  *   auto in column G (Master G2 sums column G), idempotent by
  *   stockInId, read-back proof, reversal blanks the appended rows.
+ * - Stock In model registry: an unknown model sent with
+ *   isNewModel/modelCategory gets one Items row (next HND/ALO/DEV
+ *   code) and one Master Database row (first blank A row, B-H
+ *   live/received/sold/weighted-avg/fixed/commission/value
+ *   formulas). Every non-ERS Master item receiving Stock In has
+ *   Master E ensured as the weighted average lifting price
+ *   (SUMIFS Stock In total / received qty, 0 when none); ERS is
+ *   preserved. Duplicate retries create nothing twice; reversal
+ *   blanks Stock In only and keeps Items/Master searchable.
  * - App payload accepted exactly, aliases included (see README):
  *   submit v1 devices [{item,qty,price}] + handovers
  *   [{name,amount}] with the app quantities hash, and Stock In
@@ -287,11 +296,20 @@ function eodHandoverTypeOfLabel_(text) {
 // ---- Item registry (Items tab) --------------------------------------------------
 // Columns: A Code · B Sheet Name · C App Name · D Category ·
 // E Lifting source · F Fixed selling price · G Commission rule · H Active
-function eodLoadRegistry_(env) {
-  if (!env || typeof env.getSheet !== 'function') return null;
+// Raw Items state for Stock In model creation: the sheet itself
+// (null when the adapter cannot reach it) plus every registry row,
+// inactive rows included, with 1-based sheet row numbers. Duplicate
+// checks and next-code generation must see inactive rows too, or a
+// retry could create a second row / reuse a code.
+function eodRegistryState_(env) {
+  if (!env || typeof env.getSheet !== 'function') {
+    return { sheet: null, rows: [], values: [] };
+  }
   var sheet = env.getSheet('Items');
-  if (!sheet || typeof sheet.getAllValues !== 'function') return null;
-  var values = sheet.getAllValues();
+  if (!sheet || typeof sheet.getAllValues !== 'function') {
+    return { sheet: null, rows: [], values: [] };
+  }
+  var values = sheet.getAllValues(1200) || [];
   var rows = [];
   for (var i = 1; i < values.length; i++) {
     var code = eodClean_(values[i][0]);
@@ -300,13 +318,20 @@ function eodLoadRegistry_(env) {
     if (!code && !sheetName && !appName) continue;
     var active = eodClean_(values[i][7]).toLowerCase();
     rows.push({
+      row: i + 1,
       code: code, sheetName: sheetName || appName, appName: appName || sheetName,
       category: eodClean_(values[i][3]),
+      liftingSource: eodClean_(values[i][4]),
       fixedPrice: eodNum_(values[i][5]),
+      commissionRule: values[i][6],
       active: !(active === 'no' || active === 'false' || active === '0'
         || active === 'inactive')
     });
   }
+  return { sheet: sheet, rows: rows, values: values };
+}
+function eodLoadRegistry_(env) {
+  var rows = eodRegistryState_(env).rows;
   return rows.length ? rows : null;
 }
 // Resolve one payload item to {code, sheetName, category} or null.
@@ -346,7 +371,8 @@ function eodResolveItem_(registry, item) {
 function eodRegistryHit_(row) {
   return {
     code: row.code, sheetName: row.sheetName, appName: row.appName,
-    category: row.category, fixedPrice: row.fixedPrice, fromRegistry: true
+    category: row.category, fixedPrice: row.fixedPrice, fromRegistry: true,
+    registryRow: row.row || 0, liftingSource: row.liftingSource || ''
   };
 }
 
@@ -482,11 +508,31 @@ function eodStockMode_(p) {
   return '';
 }
 function eodStockItems_(p) {
-  if (p && Array.isArray(p.items)) return p.items;
+  if (p && Array.isArray(p.items)) {
+    // Top-level isNewModel/modelCategory act as defaults for item
+    // rows that do not carry their own (app single-item shape sent
+    // through the script items[] shape keeps working).
+    return p.items.map(function (item) {
+      var copy = {};
+      Object.keys(item || {}).forEach(function (key) { copy[key] = item[key]; });
+      if (copy.isNewModel === undefined && p.isNewModel !== undefined) {
+        copy.isNewModel = p.isNewModel;
+      }
+      if (copy.modelCategory === undefined && p.modelCategory !== undefined) {
+        copy.modelCategory = p.modelCategory;
+      }
+      if (copy.category === undefined && p.category !== undefined) {
+        copy.category = p.category;
+      }
+      return copy;
+    });
+  }
   if (p && p.item !== undefined) {
     return [{
       name: p.item, qty: p.qty, liftingPrice: p.liftingPrice,
-      invoice: p.invoice, supplier: p.supplier
+      invoice: p.invoice, supplier: p.supplier,
+      isNewModel: p.isNewModel, modelCategory: p.modelCategory,
+      category: p.category
     }];
   }
   return [];
@@ -501,12 +547,66 @@ function eodStockBy_(p) {
 function eodStockItemName_(item) {
   return eodClean_(item && (item.name || item.item || item.model));
 }
+// Model category as sent (modelCategory, category alias accepted),
+// '' when absent. Presence matters for the hash, so callers check
+// eodStockHasModelFields_ before reading values.
+function eodStockModelCategoryRaw_(item) {
+  if (!item) return '';
+  if (item.modelCategory !== undefined) return eodClean_(item.modelCategory);
+  if (item.category !== undefined) return eodClean_(item.category);
+  return '';
+}
+function eodStockHasModelFields_(item) {
+  return !!item && (item.isNewModel !== undefined
+    || item.modelCategory !== undefined || item.category !== undefined);
+}
+// Canonical device category + Items code prefix. Accepts the app
+// group labels (Handsets, Router / Modem, Alo) and singular/slug
+// spellings. Returns null for anything else: a model category the
+// endpoint does not know must never guess a code prefix.
+function eodNormalizeModelCategory_(raw) {
+  var key = eodClean_(raw).toLowerCase().replace(/[^a-z]+/g, '');
+  var map = {
+    handset: { label: 'Handset', prefix: 'HND' },
+    handsets: { label: 'Handset', prefix: 'HND' },
+    phone: { label: 'Handset', prefix: 'HND' },
+    mobile: { label: 'Handset', prefix: 'HND' },
+    smartphone: { label: 'Handset', prefix: 'HND' },
+    alo: { label: 'Alo', prefix: 'ALO' },
+    alocamera: { label: 'Alo', prefix: 'ALO' },
+    aloccamera: { label: 'Alo', prefix: 'ALO' },
+    camera: { label: 'Alo', prefix: 'ALO' },
+    router: { label: 'Router', prefix: 'DEV' },
+    pocketrouter: { label: 'Router', prefix: 'DEV' },
+    modem: { label: 'Modem', prefix: 'DEV' },
+    routermodem: { label: 'Router / Modem', prefix: 'DEV' },
+    modemrouter: { label: 'Router / Modem', prefix: 'DEV' },
+    device: { label: 'Device', prefix: 'DEV' },
+    devices: { label: 'Device', prefix: 'DEV' },
+    other: { label: 'Device', prefix: 'DEV' }
+  };
+  return map[key] || null;
+}
+// Hash suffix for the model fields, appended only when either field
+// is present so pre-model payloads keep their exact old hash. The
+// new-model form matches the app exactly (stockInHashOf):
+// "|new-model|Handset" with the canonical category. Known-model /
+// category-only script rows use "|0|Handset" / "||Handset".
+function eodStockModelHashSuffix_(item) {
+  if (!eodStockHasModelFields_(item)) return '';
+  var category = eodNormalizeModelCategory_(
+    eodStockModelCategoryRaw_(item));
+  var label = category ? category.label : '';
+  if (item.isNewModel === true) return '|new-model|' + label;
+  var flag = item.isNewModel === undefined ? '' : '0';
+  return '|' + flag + '|' + label;
+}
 function eodStockCanonical_(p) {
   var lines = ['stock|' + p.dateKey];
   eodStockItems_(p).forEach(function (item) {
     lines.push('si|' + (eodClean_(item.code) || eodStockItemName_(item)) + '|'
       + eodFmtNum_(item.qty) + '|' + eodFmtNum_(eodStockUnitPrice_(item)) + '|'
-      + eodClean_(item.invoice));
+      + eodClean_(item.invoice) + eodStockModelHashSuffix_(item));
   });
   return lines.join('\n');
 }
@@ -515,13 +615,14 @@ function eodStockUnitPrice_(item) {
   return eodRound2_(item.unitPrice !== undefined ? item.unitPrice
     : (item.liftingPrice !== undefined ? item.liftingPrice : item.price));
 }
-// App Stock In hash: dateKey|item|qty|liftingPrice|invoice|actorUid.
+// App Stock In hash: dateKey|item|qty|liftingPrice|invoice|actorUid,
+// plus "|new-model|modelCategory" for a new model (app exact).
 function eodAppStockHash_(p) {
   return eodHash_([
     p.dateKey, eodClean_(p.item), String(eodNum_(p.qty)),
     eodFmtNum_(p.liftingPrice), eodClean_(p.invoice),
     eodClean_(p.actor && p.actor.uid)
-  ].join('|'));
+  ].join('|') + eodStockModelHashSuffix_(p));
 }
 function eodStockHash_(p) {
   // The hash stored in EOD Log / returned in the proof: the caller's
@@ -554,6 +655,10 @@ function eodValidateStockIn_(p) {
         || name.length > 80 || /^[=]/.test(name)) {
       errors.push('Invalid stock item.');
     }
+    if (item && item.code !== undefined && eodClean_(item.code)
+        && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(eodClean_(item.code))) {
+      errors.push('Invalid stock item code for ' + (name || 'item') + '.');
+    }
     if (!(eodNum_(item.qty) > 0) || eodNum_(item.qty) > 1000000
         || (appId && !Number.isInteger(item.qty))) {
       errors.push('Invalid stock quantity for ' + (name || 'item') + '.');
@@ -563,6 +668,29 @@ function eodValidateStockIn_(p) {
     }
     if (appId && !eodClean_(item.invoice)) {
       errors.push('Invoice number is required.');
+    }
+    // Model fields: exact types, known category, category required
+    // for a new model, and the Sheet generates the code (a sent
+    // code for a new model would fight the next-code rule).
+    if (item && item.isNewModel !== undefined
+        && typeof item.isNewModel !== 'boolean') {
+      errors.push('Invalid isNewModel for ' + (name || 'item') + '.');
+    }
+    if (eodStockHasModelFields_(item)) {
+      var categoryRaw = eodStockModelCategoryRaw_(item);
+      if (item.isNewModel === true && !categoryRaw) {
+        errors.push('Model category is required for new model '
+          + (name || 'item') + '.');
+      } else if (categoryRaw && !eodNormalizeModelCategory_(categoryRaw)) {
+        errors.push('Invalid model category for ' + (name || 'item') + '.');
+      }
+      if (item.isNewModel === true && eodClean_(item.code)) {
+        errors.push('New model code is generated by the Sheet for '
+          + (name || 'item') + '.');
+      }
+      if (/^[=+\-@]/.test(name)) {
+        errors.push('Invalid model name: ' + name + '.');
+      }
     }
   });
   if (appId) {
@@ -1379,6 +1507,13 @@ function eodReversal_(payload, env) {
 // H Supplier · I StockInId (trace). The app's own append was A-F
 // only; G/H/I are added here so commission lands where Master
 // reads it and every row stays traceable/reversible by stockInId.
+//
+// Master Database columns: A Item · B Live Stock (=C-D) ·
+// C Received (SUMIFS Stock In D) · D Sold (SUMIF daily tabs A/B) ·
+// E Avg Lifting (weighted: SUMIFS Stock In F / C, 0 when C=0) ·
+// F Fixed selling price (blank for devices: agent price) ·
+// G Commission (SUMIFS Stock In G; 0 for non-ERS models) ·
+// H Stock Value (=ROUND(B*E,2)).
 function eodIsErsItem_(hit, item) {
   var code = eodClean_((hit && hit.code) || (item && item.code)).toUpperCase();
   var nameKey = eodNameKey_((hit && hit.sheetName) || eodStockItemName_(item));
@@ -1394,6 +1529,440 @@ function eodStockSheet_(env) {
     return env.getStockInSheet();
   }
   return null;
+}
+function eodMasterSheet_(env) {
+  if (!env || typeof env.getSheet !== 'function') return null;
+  return env.getSheet('Master Database') || env.getSheet('Master') || null;
+}
+function eodSheetValues_(sheet, maxRows) {
+  if (!sheet || typeof sheet.getAllValues !== 'function') return [];
+  return sheet.getAllValues(maxRows || 1200) || [];
+}
+function eodSheetFormulas_(sheet, maxRows) {
+  if (!sheet || typeof sheet.getAllFormulas !== 'function') return [];
+  return sheet.getAllFormulas(maxRows || 1200) || [];
+}
+function eodSheetCanWrite_(sheet) {
+  return !!sheet && (typeof sheet.setValue === 'function'
+    || typeof sheet.setFormula === 'function');
+}
+function eodSheetWriteValue_(sheet, cell, value) {
+  if (typeof sheet.setValue === 'function') { sheet.setValue(cell, value); return; }
+  sheet.setFormula(cell, value);
+}
+function eodSheetWriteFormula_(sheet, cell, formula) {
+  if (typeof sheet.setFormula === 'function') { sheet.setFormula(cell, formula); return; }
+  sheet.setValue(cell, formula);
+}
+// Daily tabs that actually exist in this workbook (Feb has 28):
+// a sold formula referencing a missing tab would be #REF!.
+function eodDailySheetNames_(env) {
+  var names = [];
+  if (env && typeof env.getAllSheets === 'function') {
+    (env.getAllSheets() || []).forEach(function (entry) {
+      var name = String(entry && entry.name);
+      if (/^(?:[1-9]|[12]\d|3[01])$/.test(name)) names.push(name);
+    });
+  }
+  if (!names.length && env) {
+    for (var day = 1; day <= 31; day++) {
+      var sheet = (typeof env.getSheet === 'function' && env.getSheet(String(day)))
+        || (typeof env.getDaySheet === 'function' && env.getDaySheet(String(day)));
+      if (sheet) names.push(String(day));
+    }
+  }
+  return names.sort(function (a, b) { return Number(a) - Number(b); });
+}
+function eodMasterFormulas_(row, dailyNames) {
+  var sold = (dailyNames || []).map(function (day) {
+    return "SUMIF('" + day + "'!$A:$A,$A" + row + ",'" + day + "'!$B:$B)";
+  }).join('+');
+  return {
+    liveStock: '=C' + row + '-D' + row,
+    received: "=SUMIFS('Stock In'!$D:$D,'Stock In'!$C:$C,$A" + row + ')',
+    sold: '=' + (sold || '0'),
+    avgLifting: '=IF(C' + row + "=0,0,SUMIFS('Stock In'!$F:$F,"
+      + "'Stock In'!$C:$C,$A" + row + ')/C' + row + ')',
+    commission: "=SUMIFS('Stock In'!$G:$G,'Stock In'!$C:$C,$A" + row + ')',
+    stockValue: '=ROUND(B' + row + '*E' + row + ',2)'
+  };
+}
+// Next HND/ALO/DEV code: max numeric suffix for the prefix + 1,
+// zero-padded to 3 (HND-001, ALO-003, DEV-010). Inactive rows
+// count, and the candidate is checked against every code, so a
+// retry or a hand-added row can never collide.
+function eodNextModelCode_(registryRows, prefix) {
+  var max = 0;
+  var taken = {};
+  (registryRows || []).forEach(function (row) {
+    var code = eodClean_(row.code);
+    taken[code.toLowerCase()] = true;
+    var m = new RegExp('^' + prefix + '-(\\d+)$', 'i').exec(code);
+    if (m) max = Math.max(max, Number(m[1]));
+  });
+  var next = max + 1;
+  var candidate;
+  do {
+    var digits = String(next);
+    while (digits.length < 3) digits = '0' + digits;
+    candidate = prefix + '-' + digits;
+    next++;
+  } while (taken[candidate.toLowerCase()]);
+  return candidate;
+}
+function eodFindRegistryRowAny_(registryRows, name) {
+  var key = eodNameKey_(name);
+  for (var i = 0; i < (registryRows || []).length; i++) {
+    var row = registryRows[i];
+    if (eodNameKey_(row.appName) === key
+        || eodNameKey_(row.sheetName) === key) return row;
+  }
+  return null;
+}
+function eodFindMasterRow_(values, sheetName) {
+  var key = eodNameKey_(sheetName);
+  for (var i = 1; i < (values || []).length; i++) {
+    if (key && eodNameKey_((values[i] || [])[0]) === key) return i + 1;
+  }
+  return 0;
+}
+// Existing Master row for an entry, matching sheet name first, then
+// app/item name variants, so a variant row is reused (and aligned
+// to the sheet name) instead of duplicated.
+function eodFindMasterRowForEntry_(values, entry) {
+  var names = [entry.hit.sheetName, entry.hit.appName,
+    eodStockItemName_(entry.item)];
+  for (var n = 0; n < names.length; n++) {
+    if (!names[n]) continue;
+    var row = eodFindMasterRow_(values, names[n]);
+    if (row) return row;
+  }
+  return 0;
+}
+// First blank-A Master row that is safe to claim: B-H blank, or
+// B-H holding item-row formulas (a prefilled expansion row). A
+// blank-A row carrying hard-coded totals, or a SUM total formula,
+// is skipped, never overwritten.
+function eodFirstBlankMasterRow_(values, formulas) {
+  var last = Math.max((values || []).length, (formulas || []).length);
+  for (var row = 2; row <= last + 1; row++) {
+    var valueRow = (values || [])[row - 1] || [];
+    var formulaRow = (formulas || [])[row - 1] || [];
+    if (eodClean_(valueRow[0])) continue;
+    var safe = true;
+    for (var col = 1; col <= 7; col++) {
+      var formula = eodClean_(formulaRow[col]);
+      if (formula) {
+        if (/SUM\(/i.test(formula) && !/SUMIF/i.test(formula)) safe = false;
+      } else if (eodClean_(valueRow[col]) !== '') {
+        safe = false;
+      }
+    }
+    if (safe) return row;
+  }
+  return last + 1;
+}
+function eodFirstBlankItemsRow_(values) {
+  for (var row = 2; row <= (values || []).length + 1; row++) {
+    var valueRow = (values || [])[row - 1] || [];
+    var blank = true;
+    for (var col = 0; col <= 7; col++) {
+      if (eodClean_(valueRow[col]) !== '') blank = false;
+    }
+    if (blank) return row;
+  }
+  return (values || []).length + 1;
+}
+// Expected Master numbers computed from Stock In + daily sales
+// (the same inputs the B-E formulas read), so the proof is exact
+// even before Sheets recalculates or in Node mocks. Stock In F is
+// a formula cell: use its value when numeric, else D*E.
+function eodMasterMetrics_(env, stockSheet, sheetName, dailyNames) {
+  var key = eodNameKey_(sheetName);
+  var received = 0;
+  var totalLifting = 0;
+  var commission = 0;
+  eodSheetValues_(stockSheet, 10000).forEach(function (rowValues, i) {
+    if (i === 0) return; // header
+    if (eodNameKey_((rowValues || [])[2]) !== key) return;
+    var qty = eodNum_(rowValues[3]);
+    received += qty;
+    totalLifting += typeof rowValues[5] === 'number'
+      ? rowValues[5] : qty * eodNum_(rowValues[4]);
+    commission += eodNum_(rowValues[6]);
+  });
+  var sold = 0;
+  (dailyNames || []).forEach(function (day) {
+    var sheet = (typeof env.getSheet === 'function' && env.getSheet(day))
+      || (typeof env.getDaySheet === 'function' && env.getDaySheet(day));
+    eodSheetValues_(sheet, 120).forEach(function (rowValues) {
+      if (eodNameKey_((rowValues || [])[0]) === key) {
+        sold += eodNum_((rowValues || [])[1]);
+      }
+    });
+  });
+  return {
+    received: eodRound2_(received),
+    sold: eodRound2_(sold),
+    liveStock: eodRound2_(received - sold),
+    totalLifting: eodRound2_(totalLifting),
+    commission: eodRound2_(commission),
+    avgLifting: received === 0 ? 0 : eodRound2_(totalLifting / received)
+  };
+}
+function eodMasterProof_(entry, env, stockSheet, dailyNames) {
+  if (!entry || entry.isErs || !entry.masterRow) return null;
+  var metrics = eodMasterMetrics_(env, stockSheet,
+    entry.hit.sheetName, dailyNames);
+  var intended = eodMasterFormulas_(entry.masterRow, dailyNames);
+  var master = eodMasterSheet_(env);
+  var formulaRow = eodSheetFormulas_(master)[entry.masterRow - 1] || [];
+  var valueRow = eodSheetValues_(master)[entry.masterRow - 1] || [];
+  function actual(colIndex, fallback) {
+    var formula = eodClean_(formulaRow[colIndex]);
+    if (formula) return formula;
+    var value = valueRow[colIndex];
+    if (typeof value === 'string' && value.charAt(0) === '=') return value;
+    return fallback || '';
+  }
+  return {
+    row: entry.masterRow,
+    received: metrics.received,
+    sold: metrics.sold,
+    liveStock: metrics.liveStock,
+    avgLifting: metrics.avgLifting,
+    totalLifting: metrics.totalLifting,
+    commission: metrics.commission,
+    stockValue: eodRound2_(metrics.liveStock * metrics.avgLifting),
+    createdModel: !!(entry.createdRegistry || entry.createdMaster),
+    createdRegistry: !!entry.createdRegistry,
+    createdMaster: !!entry.createdMaster,
+    reactivatedRegistry: !!entry.reactivatedRegistry,
+    code: entry.hit.code || '',
+    category: entry.hit.category || (entry.categoryInfo
+      ? entry.categoryInfo.label : ''),
+    formulas: {
+      liveStock: actual(1, entry.createdMaster ? intended.liveStock : ''),
+      received: actual(2, entry.createdMaster ? intended.received : ''),
+      sold: actual(3, entry.createdMaster ? intended.sold : ''),
+      avgLifting: actual(4, intended.avgLifting),
+      commission: actual(6, entry.createdMaster ? intended.commission : ''),
+      stockValue: actual(7, entry.createdMaster ? intended.stockValue : '')
+    }
+  };
+}
+// Create/reactivate the Items row and create/ensure the Master row
+// for one planned Stock In entry. Re-reads both sheets on every
+// call, so a retry (or a second row for the same model in one
+// payload) reuses what is already there and creates nothing twice.
+// ERS is preserved untouched. Returns '' or an error message.
+function eodEnsureStockModel_(entry, env, dailyNames) {
+  if (entry.isErs) return '';
+  if (entry.createRegistry) {
+    var state = eodRegistryState_(env);
+    if (!state.sheet) return 'Items tab not found. Nothing was written.';
+    var activeHit = eodResolveItem_(state.rows.length ? state.rows : null, {
+      name: eodStockItemName_(entry.item)
+    });
+    if (activeHit && activeHit.fromRegistry) {
+      entry.hit = activeHit;
+    } else {
+      var inactive = eodFindRegistryRowAny_(state.rows,
+        eodStockItemName_(entry.item));
+      if (inactive) {
+        // Known but inactive: reactivate the one row, never add a
+        // duplicate. Exact names/code/fixed price are preserved.
+        eodSheetWriteValue_(state.sheet, 'D' + inactive.row,
+          entry.categoryInfo.label);
+        eodSheetWriteValue_(state.sheet, 'E' + inactive.row, 'Stock In');
+        eodSheetWriteValue_(state.sheet, 'G' + inactive.row, 0);
+        eodSheetWriteValue_(state.sheet, 'H' + inactive.row, 'Yes');
+        entry.hit = {
+          code: inactive.code, sheetName: inactive.sheetName,
+          appName: inactive.appName, category: entry.categoryInfo.label,
+          fixedPrice: inactive.fixedPrice, fromRegistry: true,
+          registryRow: inactive.row, liftingSource: 'Stock In'
+        };
+        entry.reactivatedRegistry = true;
+      } else {
+        var name = eodStockItemName_(entry.item);
+        var code = eodNextModelCode_(state.rows, entry.categoryInfo.prefix);
+        var rowValues = [code, name, name, entry.categoryInfo.label,
+          'Stock In', '', 0, 'Yes'];
+        var itemsRow = eodFirstBlankItemsRow_(state.values);
+        if (itemsRow <= state.values.length
+            || typeof state.sheet.appendRow !== 'function') {
+          rowValues.forEach(function (value, col) {
+            eodSheetWriteValue_(state.sheet,
+              eodColName_(col + 1) + itemsRow, value);
+          });
+        } else {
+          state.sheet.appendRow(rowValues);
+        }
+        entry.hit = {
+          code: code, sheetName: name, appName: name,
+          category: entry.categoryInfo.label, fixedPrice: 0,
+          fromRegistry: true, registryRow: itemsRow,
+          liftingSource: 'Stock In'
+        };
+        entry.createdRegistry = true;
+      }
+    }
+  }
+  var master = eodMasterSheet_(env);
+  if (!master) return ''; // legacy adapter without Master access
+  var values = eodSheetValues_(master);
+  var formulas = eodSheetFormulas_(master);
+  var masterRow = eodFindMasterRowForEntry_(values, entry);
+  if (masterRow) {
+    // Existing Master item (device or product): ensure E is the
+    // weighted-average formula. Only this row; a hard-coded
+    // lifting price in E is replaced. B/C/D/G/H formulas are
+    // filled only when blank (never overwriting a value/formula),
+    // F fixed price is preserved, and a variant A name is aligned
+    // to the registry sheet name the SUMIFS/SUMIF formulas read.
+    var rowFormulas = eodMasterFormulas_(masterRow, dailyNames);
+    if (eodClean_((values[masterRow - 1] || [])[0])
+        !== entry.hit.sheetName) {
+      eodSheetWriteValue_(master, 'A' + masterRow, entry.hit.sheetName);
+    }
+    var fillBlank = [
+      [1, 'B', rowFormulas.liveStock], [2, 'C', rowFormulas.received],
+      [3, 'D', rowFormulas.sold], [6, 'G', rowFormulas.commission],
+      [7, 'H', rowFormulas.stockValue]
+    ];
+    fillBlank.forEach(function (spec) {
+      var hasFormula = eodClean_((formulas[masterRow - 1] || [])[spec[0]]);
+      var hasValue = eodClean_((values[masterRow - 1] || [])[spec[0]]) !== '';
+      if (!hasFormula && !hasValue) {
+        eodSheetWriteFormula_(master, spec[1] + masterRow, spec[2]);
+      }
+    });
+    var currentAvg = eodClean_((formulas[masterRow - 1] || [])[4]);
+    if (eodNormalizeFormula_(currentAvg)
+        !== eodNormalizeFormula_(rowFormulas.avgLifting)) {
+      eodSheetWriteFormula_(master, 'E' + masterRow, rowFormulas.avgLifting);
+    }
+    entry.masterRow = masterRow;
+    return '';
+  }
+  // No Master row yet: claim the first blank A row and write the
+  // full B-H formula set (F fixed price blank, G commission 0 via
+  // SUMIFS of Stock In G).
+  var row = eodFirstBlankMasterRow_(values, formulas);
+  var rowFormulas = eodMasterFormulas_(row, dailyNames);
+  if (row <= Math.max(values.length, formulas.length)
+      || typeof master.appendRow !== 'function') {
+    eodSheetWriteValue_(master, 'A' + row, entry.hit.sheetName);
+    eodSheetWriteFormula_(master, 'B' + row, rowFormulas.liveStock);
+    eodSheetWriteFormula_(master, 'C' + row, rowFormulas.received);
+    eodSheetWriteFormula_(master, 'D' + row, rowFormulas.sold);
+    eodSheetWriteFormula_(master, 'E' + row, rowFormulas.avgLifting);
+    eodSheetWriteValue_(master, 'F' + row, '');
+    eodSheetWriteFormula_(master, 'G' + row, rowFormulas.commission);
+    eodSheetWriteFormula_(master, 'H' + row, rowFormulas.stockValue);
+    entry.masterRow = row;
+  } else {
+    var appended = master.appendRow([entry.hit.sheetName,
+      rowFormulas.liveStock, rowFormulas.received, rowFormulas.sold,
+      rowFormulas.avgLifting, '', rowFormulas.commission,
+      rowFormulas.stockValue]);
+    var appendedRow = (appended && typeof appended === 'number')
+      ? appended : row;
+    if (appendedRow !== row) {
+      var fixed = eodMasterFormulas_(appendedRow, dailyNames);
+      eodSheetWriteFormula_(master, 'B' + appendedRow, fixed.liveStock);
+      eodSheetWriteFormula_(master, 'C' + appendedRow, fixed.received);
+      eodSheetWriteFormula_(master, 'D' + appendedRow, fixed.sold);
+      eodSheetWriteFormula_(master, 'E' + appendedRow, fixed.avgLifting);
+      eodSheetWriteFormula_(master, 'G' + appendedRow, fixed.commission);
+      eodSheetWriteFormula_(master, 'H' + appendedRow, fixed.stockValue);
+    }
+    entry.masterRow = appendedRow;
+  }
+  entry.createdMaster = true;
+  return '';
+}
+// Resolve + preflight every Stock In entry before any write.
+// Returns {entries, errors, dailyNames}; entries carry the
+// registry hit, category, ERS flag and creation intent.
+function eodPlanStockEntries_(payload, env) {
+  var errors = [];
+  var entries = [];
+  var dailyNames = eodDailySheetNames_(env);
+  var registryState = eodRegistryState_(env);
+  var registry = registryState.rows.length ? registryState.rows : null;
+  var master = eodMasterSheet_(env);
+  var masterValues = master ? eodSheetValues_(master) : [];
+  eodStockItems_(payload).forEach(function (item) {
+    var name = eodStockItemName_(item);
+    var categoryInfo = eodNormalizeModelCategory_(
+      eodStockModelCategoryRaw_(item));
+    var hit = eodResolveItem_(registry, {
+      code: item.code, name: name
+    });
+    if (!hit) {
+      if (eodClean_(item.code)) {
+        errors.push('Item not in Items registry: ' + eodClean_(item.code)
+          + '. Add it to Items first. Nothing was written.');
+        hit = { code: eodClean_(item.code), sheetName: name, appName: name,
+          category: '', fromRegistry: false };
+      } else {
+        // Name-only item with no registry row writes under its own
+        // name, as the app did; with a model category (or
+        // isNewModel) it also gets its Items + Master rows below.
+        hit = { code: '', sheetName: name, appName: name,
+          category: categoryInfo ? categoryInfo.label : '',
+          fromRegistry: false };
+      }
+    }
+    var entry = {
+      item: item, hit: hit, categoryInfo: categoryInfo,
+      isNewModel: item.isNewModel,
+      hasModelFields: eodStockHasModelFields_(item),
+      isErs: eodIsErsItem_(hit, item),
+      createRegistry: false, createdRegistry: false,
+      createdMaster: false, reactivatedRegistry: false, masterRow: 0
+    };
+    if (entry.isErs && (item.isNewModel === true || categoryInfo)) {
+      errors.push('Model category is for device models only: ' + name + '.');
+    }
+    if (hit.fromRegistry && categoryInfo && hit.category) {
+      var registryCategory = eodNormalizeModelCategory_(hit.category);
+      if (!registryCategory
+          || registryCategory.prefix !== categoryInfo.prefix) {
+        errors.push('Model category does not match Items registry for '
+          + name + ' (' + hit.category + '). Nothing was written.');
+      }
+    }
+    entry.createRegistry = !entry.isErs && !hit.fromRegistry
+      && (item.isNewModel === true || !!categoryInfo);
+    if (entry.createRegistry && !registryState.sheet) {
+      errors.push('Items tab not found. Nothing was written.');
+    }
+    if (entry.createRegistry && registryState.sheet
+        && !eodSheetCanWrite_(registryState.sheet)
+        && (typeof registryState.sheet.appendRow !== 'function'
+          || eodFindRegistryRowAny_(registryState.rows, name))) {
+      // Append-only can create a row but cannot reactivate one.
+      errors.push('Items tab cannot be edited by this endpoint. '
+        + 'Nothing was written.');
+    }
+    if (!entry.isErs && typeof env.getSheet === 'function' && !master) {
+      errors.push('Master Database tab not found. Nothing was written.');
+    }
+    if (!entry.isErs && master && !eodSheetCanWrite_(master)) {
+      errors.push('Master Database tab cannot be edited by this endpoint. '
+        + 'Nothing was written.');
+    }
+    if (!entry.isErs && master
+        && !eodFindMasterRowForEntry_(masterValues, entry)
+        && !dailyNames.length) {
+      errors.push('Daily tabs not found. Nothing was written.');
+    }
+    entries.push(entry);
+  });
+  return { entries: entries, errors: errors, dailyNames: dailyNames };
 }
 // Written-rows record from EOD Log, either dialect: v2 array of row
 // objects, or the app script's single {row, item, qty, ...} object.
@@ -1417,6 +1986,111 @@ function eodFindStockLog_(rows, modes, stockInId, result) {
     if (found) return found;
   }
   return null;
+}
+// Proof rows for a duplicate retry: the logged rows, with Master
+// formulas re-read/rebuilt (the log stores Master metrics/code/row
+// without the long sold formula, to stay inside one log cell).
+function eodStockDuplicateRows_(payload, env, stockSheet, loggedRows) {
+  var dailyNames = eodDailySheetNames_(env);
+  var planned = null;
+  return (loggedRows || []).map(function (row, i) {
+    var copy = {};
+    Object.keys(row || {}).forEach(function (key) { copy[key] = row[key]; });
+    if (!copy.master && stockSheet) {
+      // Pre-model log row: best-effort current Master proof.
+      try {
+        if (!planned) planned = eodPlanStockEntries_(payload, env).entries;
+        var entry = planned[i];
+        if (entry && !entry.isErs) {
+          var master = eodMasterSheet_(env);
+          entry.masterRow = master
+            ? eodFindMasterRowForEntry_(eodSheetValues_(master), entry)
+            : 0;
+          copy.master = eodMasterProof_(entry, env, stockSheet, dailyNames);
+        }
+      } catch (ignored) { copy.master = null; }
+    } else if (copy.master && copy.master.row
+        && !(copy.master.formulas && copy.master.formulas.avgLifting)) {
+      var intended = eodMasterFormulas_(copy.master.row, dailyNames);
+      var masterSheet = eodMasterSheet_(env);
+      var formulaRow = eodSheetFormulas_(masterSheet)[copy.master.row - 1] || [];
+      var valueRow = eodSheetValues_(masterSheet)[copy.master.row - 1] || [];
+      function actualFormula(colIndex, fallback) {
+        var formula = eodClean_(formulaRow[colIndex]);
+        if (formula) return formula;
+        var value = valueRow[colIndex];
+        if (typeof value === 'string' && value.charAt(0) === '=') return value;
+        return fallback || '';
+      }
+      copy.master.formulas = {
+        liveStock: actualFormula(1,
+          copy.master.createdMaster ? intended.liveStock : ''),
+        received: actualFormula(2,
+          copy.master.createdMaster ? intended.received : ''),
+        sold: actualFormula(3,
+          copy.master.createdMaster ? intended.sold : ''),
+        avgLifting: actualFormula(4, intended.avgLifting),
+        commission: actualFormula(6,
+          copy.master.createdMaster ? intended.commission : ''),
+        stockValue: actualFormula(7,
+          copy.master.createdMaster ? intended.stockValue : '')
+      };
+    }
+    if (copy.master === undefined) copy.master = null;
+    return copy;
+  });
+}
+function eodStockProofTop_(proofRows) {
+  var masters = (proofRows || []).map(function (row) {
+    return row.master || null;
+  });
+  return {
+    master: masters.length ? masters[0] : null,
+    masters: masters
+  };
+}
+// Backup, formula repair, then Items/Master ensure — in that order,
+// before the Stock In append. Returns {backup, repair} or {error}.
+function eodStockPrepare_(payload, env, logSheet, entries, dailyNames) {
+  var backup = '';
+  try {
+    backup = env.backupOnce(payload) || '';
+  } catch (err) {
+    return { error: 'Workbook backup failed. Nothing was written.' };
+  }
+  var repair = { repairs: [], checked: [], skipped: [] };
+  try {
+    repair = eodRepairFormulas_(env);
+  } catch (repairErr) {
+    return {
+      error: 'Formula repair failed. Stock In was not written. Check the Sheet.'
+    };
+  }
+  eodLogRepair_(logSheet, env, payload.stockInId, payload.date, 'Stock In',
+    eodStockBy_(payload), repair);
+  for (var i = 0; i < entries.length; i++) {
+    var ensureError = eodEnsureStockModel_(entries[i], env, dailyNames);
+    if (ensureError) return { error: ensureError };
+  }
+  return { backup: backup, repair: repair };
+}
+function eodStockCreatedNote_(entries) {
+  var notes = [];
+  entries.forEach(function (entry) {
+    var master = entry.masterRow ? ', Master row ' + entry.masterRow : '';
+    if (entry.createdRegistry) {
+      notes.push('Created model ' + entry.hit.code + ' '
+        + entry.hit.sheetName + ' (' + entry.hit.category + ')' + master + '.');
+    } else if (entry.reactivatedRegistry) {
+      notes.push('Reactivated model ' + entry.hit.code + ' '
+        + entry.hit.sheetName + master + '.');
+    } else if (entry.createdMaster) {
+      notes.push('Created Master row ' + entry.masterRow + ' for '
+        + entry.hit.sheetName
+        + (entry.hit.code ? ' (' + entry.hit.code + ')' : '') + '.');
+    }
+  });
+  return notes.join(' ');
 }
 
 function eodStockIn_(payload, env) {
@@ -1442,32 +2116,6 @@ function eodStockIn_(payload, env) {
       if (monthError) return { ok: false, error: monthError };
     }
   }
-  var registry = eodLoadRegistry_(env);
-  var planned = [];
-  var items = eodStockItems_(payload);
-  for (var i = 0; i < items.length; i++) {
-    var item = items[i];
-    var hit = eodResolveItem_(registry, {
-      code: item.code, name: eodStockItemName_(item)
-    });
-    if (!hit) {
-      if (eodClean_(item.code)) {
-        return {
-          ok: false,
-          error: 'Item not in Items registry: ' + eodClean_(item.code)
-            + '. Add it to Items first. Nothing was written.'
-        };
-      }
-      // Name-only item (app Stock In list / device model) with no
-      // registry row writes under its own name, as the app did.
-      hit = {
-        code: '', sheetName: eodStockItemName_(item),
-        appName: eodStockItemName_(item), category: ''
-      };
-    }
-    planned.push({ item: item, hit: hit });
-  }
-
   var logSheet = env.getLogSheet(true);
   var rows = eodLogRows_(logSheet);
   var hash = eodStockHash_(payload);
@@ -1477,40 +2125,98 @@ function eodStockIn_(payload, env) {
     if (existing[5] !== hash) {
       return { ok: false, error: 'Stock In ID already used with different rows.' };
     }
-    var dupRows = eodStockWrittenRows_(existing) || [];
+    var dupRows = eodStockDuplicateRows_(payload, env, stockSheet,
+      eodStockWrittenRows_(existing) || []);
+    var dupTop = eodStockProofTop_(dupRows);
     return {
       ok: true, duplicate: true, stockInId: payload.stockInId,
       row: dupRows.length ? dupRows[0].row : 0,
-      rows: dupRows, hash: hash, backup: '', repairs: 0
+      rows: dupRows, master: dupTop.master, masters: dupTop.masters,
+      hash: hash, backup: '', repairs: 0
     };
   }
 
-  var backup = '';
-  try {
-    backup = env.backupOnce(payload) || '';
-  } catch (err) {
-    return { ok: false, error: 'Workbook backup failed. Nothing was written.' };
-  }
-  var repair = { repairs: [], checked: [], skipped: [] };
-  try {
-    repair = eodRepairFormulas_(env);
-  } catch (repairErr) {
+  var plan = eodPlanStockEntries_(payload, env);
+  if (plan.errors.length) return { ok: false, error: plan.errors[0] };
+  var entries = plan.entries;
+  var dailyNames = plan.dailyNames;
+
+  // Partial-failure duplicate safety: Stock In rows already carry
+  // this stockInId in column I but the EOD Log row never landed.
+  // Matching rows are completed (Items/Master ensured, log written)
+  // and returned as duplicate; nothing is appended twice.
+  var stockValuesBefore = eodSheetValues_(stockSheet, 10000);
+  var markedRows = [];
+  stockValuesBefore.forEach(function (rowValues, i) {
+    if (eodClean_((rowValues || [])[8]) === payload.stockInId) {
+      markedRows.push({ row: i + 1, values: rowValues });
+    }
+  });
+  if (markedRows.length) {
+    var matches = markedRows.length === entries.length
+      && markedRows.every(function (marked, i) {
+        var entry = entries[i];
+        return eodNameKey_(marked.values[2])
+            === eodNameKey_(entry.hit.sheetName)
+          && eodNum_(marked.values[3]) === eodNum_(entry.item.qty)
+          && eodRound2_(marked.values[4])
+            === eodStockUnitPrice_(entry.item)
+          && eodUnsafeText_(marked.values[1])
+            === eodClean_(entry.item.invoice);
+      });
+    if (!matches) {
+      return { ok: false, error: 'Stock In ID already used with different rows.' };
+    }
+    var recovered = eodStockPrepare_(payload, env, logSheet, entries,
+      dailyNames);
+    if (recovered.error) return { ok: false, error: recovered.error };
+    var recoveredRows = markedRows.map(function (marked, i) {
+      var entry = entries[i];
+      var qty = eodNum_(entry.item.qty);
+      var unitPrice = eodStockUnitPrice_(entry.item);
+      return {
+        row: marked.row, code: entry.hit.code, name: entry.hit.sheetName,
+        qty: qty, unitPrice: unitPrice,
+        total: eodRound2_(qty * unitPrice),
+        commission: entry.isErs
+          ? eodRound2_(qty * unitPrice * EOD_ERS_COMMISSION_RATE) : 0,
+        invoice: eodClean_(entry.item.invoice),
+        supplier: eodClean_(entry.item.supplier),
+        totalCell: 'F' + marked.row,
+        commissionCell: entry.isErs ? 'G' + marked.row : '',
+        master: eodMasterProof_(entry, env, stockSheet, dailyNames)
+      };
+    });
+    logSheet.appendRow([
+      env.nowIso(), 'stockIn', payload.stockInId, payload.date, 'Stock In',
+      hash, eodStockBy_(payload).slice(0, 80),
+      JSON.stringify(eodStockLogRows_(recoveredRows)), 'written',
+      'Recovered duplicate Stock In. ' + eodStockCreatedNote_(entries)
+    ]);
+    var recoveredTop = eodStockProofTop_(recoveredRows);
     return {
-      ok: false,
-      error: 'Formula repair failed. Stock In was not written. Check the Sheet.'
+      ok: true, duplicate: true, stockInId: payload.stockInId,
+      row: recoveredRows.length ? recoveredRows[0].row : 0,
+      rows: recoveredRows, master: recoveredTop.master,
+      masters: recoveredTop.masters, hash: hash,
+      backup: recovered.backup, repairs: recovered.repair.repairs.length
     };
   }
-  eodLogRepair_(logSheet, env, payload.stockInId, payload.date, 'Stock In',
-    eodStockBy_(payload), repair);
+
+  var prepared = eodStockPrepare_(payload, env, logSheet, entries,
+    dailyNames);
+  if (prepared.error) return { ok: false, error: prepared.error };
+  var backup = prepared.backup;
+  var repair = prepared.repair;
 
   var parts = payload.dateKey.split('-');
   var dateValue = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
   var writtenRows = [];
-  planned.forEach(function (entry) {
+  entries.forEach(function (entry) {
     var stockItem = entry.item;
     var qty = eodNum_(stockItem.qty);
     var unitPrice = eodStockUnitPrice_(stockItem);
-    var isErs = eodIsErsItem_(entry.hit, stockItem);
+    var isErs = entry.isErs;
     // Next row first so the F/G formulas can ride in the append
     // itself (one write per row; no setFormula needed).
     var valuesBefore = stockSheet.getAllValues(10000);
@@ -1546,6 +2252,7 @@ function eodStockIn_(payload, env) {
       }
     }
     writtenRows.push({
+      entry: entry,
       row: rowNum, code: entry.hit.code, name: entry.hit.sheetName,
       qty: qty, unitPrice: unitPrice,
       total: eodRound2_(qty * unitPrice), commission: commission,
@@ -1556,23 +2263,15 @@ function eodStockIn_(payload, env) {
     });
   });
 
-  logSheet.appendRow([
-    env.nowIso(), 'stockIn', payload.stockInId, payload.date, 'Stock In',
-    hash, eodStockBy_(payload).slice(0, 80),
-    JSON.stringify(writtenRows), 'written',
-    (backup ? 'Backup: ' + backup + ' ' : '')
-      + writtenRows.length + ' Stock In row(s).'
-      + (repair.repairs.length
-        ? ' Repaired ' + repair.repairs.length + ' formula(s).' : '')
-  ]);
-
   // Read-back proof (total/commission are formula cells; the proof
   // carries their computed values, name/qty/price/invoice/id are
-  // read back from the sheet).
+  // read back from the sheet). Master proof is computed from
+  // Stock In + daily sales after the append, so received/live/avg
+  // already include this receipt.
   var values = stockSheet.getAllValues(10000);
   var proofRows = writtenRows.map(function (written) {
     var rowValues = values[written.row - 1] || [];
-    return {
+    var proof = {
       row: written.row, code: written.code,
       name: eodClean_(rowValues[2]), qty: eodNum_(rowValues[3]),
       unitPrice: eodRound2_(rowValues[4]),
@@ -1580,15 +2279,56 @@ function eodStockIn_(payload, env) {
       invoice: eodUnsafeText_(rowValues[1]),
       supplier: eodUnsafeText_(rowValues[7]),
       stockInId: eodClean_(rowValues[8]),
-      totalCell: written.totalCell, commissionCell: written.commissionCell
+      totalCell: written.totalCell, commissionCell: written.commissionCell,
+      master: eodMasterProof_(written.entry, env, stockSheet, dailyNames)
     };
+    if (written.entry.hasModelFields) {
+      proof.isNewModel = written.entry.isNewModel;
+      proof.modelCategory = written.entry.categoryInfo
+        ? written.entry.categoryInfo.label : '';
+    }
+    return proof;
   });
+  var createdNote = eodStockCreatedNote_(entries);
+  logSheet.appendRow([
+    env.nowIso(), 'stockIn', payload.stockInId, payload.date, 'Stock In',
+    hash, eodStockBy_(payload).slice(0, 80),
+    JSON.stringify(eodStockLogRows_(proofRows)), 'written',
+    (backup ? 'Backup: ' + backup + ' ' : '')
+      + writtenRows.length + ' Stock In row(s).'
+      + (createdNote ? ' ' + createdNote : '')
+      + (repair.repairs.length
+        ? ' Repaired ' + repair.repairs.length + ' formula(s).' : '')
+  ]);
+  var top = eodStockProofTop_(proofRows);
   return {
     ok: true, duplicate: false, stockInId: payload.stockInId,
     row: proofRows.length ? proofRows[0].row : 0,
-    rows: proofRows, hash: hash, backup: backup,
+    rows: proofRows, master: top.master, masters: top.masters,
+    hash: hash, backup: backup,
     repairs: repair.repairs.length
   };
+}
+// Log copy of proof rows: Master formulas stripped (the sold
+// formula alone is ~1.5k chars; 50 rows would overflow the log
+// cell). Duplicate proof rebuilds formulas from the Master row.
+function eodStockLogRows_(proofRows) {
+  return (proofRows || []).map(function (row) {
+    var copy = {};
+    Object.keys(row || {}).forEach(function (key) {
+      if (key !== 'master') copy[key] = row[key];
+    });
+    if (row.master) {
+      var master = {};
+      Object.keys(row.master).forEach(function (key) {
+        if (key !== 'formulas') master[key] = row.master[key];
+      });
+      copy.master = master;
+    } else {
+      copy.master = null;
+    }
+    return copy;
+  });
 }
 
 function eodStockInReversal_(payload, env) {
@@ -1603,14 +2343,33 @@ function eodStockInReversal_(payload, env) {
   }
   var logSheet = env.getLogSheet(false);
   var rows = eodLogRows_(logSheet);
-  if (eodFindStockLog_(rows, ['stockInReversal', 'stock-in-reversal'],
-      payload.stockInId, 'reversed')) {
-    return { ok: true, duplicate: true, stockInId: payload.stockInId, blanked: 0 };
-  }
   var submitted = eodFindStockLog_(rows, ['stockIn', 'stock-in'],
     payload.stockInId, 'written');
+  var submittedRows = submitted
+    ? eodStockDuplicateRows_(payload, env, eodStockSheet_(env),
+      eodStockWrittenRows_(submitted) || [])
+    : [];
+  var keptTop = eodStockProofTop_(submittedRows);
+  var keptRegistry = submittedRows.some(function (row) {
+    return row.master && (row.master.createdRegistry
+      || row.master.reactivatedRegistry || row.master.code);
+  });
+  var keptMaster = submittedRows.some(function (row) {
+    return row.master && row.master.row;
+  });
+  if (eodFindStockLog_(rows, ['stockInReversal', 'stock-in-reversal'],
+      payload.stockInId, 'reversed')) {
+    return {
+      ok: true, duplicate: true, stockInId: payload.stockInId, blanked: 0,
+      master: keptTop.master, masters: keptTop.masters,
+      keptRegistry: keptRegistry, keptMaster: keptMaster
+    };
+  }
   if (!submitted) {
-    return { ok: true, notFound: true, stockInId: payload.stockInId, blanked: 0 };
+    return {
+      ok: true, notFound: true, stockInId: payload.stockInId, blanked: 0,
+      master: null, masters: [], keptRegistry: false, keptMaster: false
+    };
   }
   var stockSheet = eodStockSheet_(env);
   if (!stockSheet) return { ok: false, error: 'Stock In tab not found.' };
@@ -1638,13 +2397,24 @@ function eodStockInReversal_(payload, env) {
     });
     blanked++;
   });
+  // Reversal blanks Stock In only. The Items registry row and the
+  // Master row stay, so the model remains searchable and a later
+  // Stock In reuses them (received/avg recompute without the
+  // blanked receipt).
+  var keptNote = (keptRegistry || keptMaster)
+    ? 'Items/Master kept.' : '';
   logSheet.appendRow([
     env.nowIso(), 'stockInReversal', payload.stockInId, payload.date || '',
     'Stock In', submitted[5] || '', eodStockBy_(payload).slice(0, 80),
     JSON.stringify(writtenRows), 'reversed',
-    eodClean_(payload.reason).slice(0, 120)
+    [eodClean_(payload.reason).slice(0, 120), keptNote]
+      .filter(Boolean).join(' ')
   ]);
-  return { ok: true, duplicate: false, stockInId: payload.stockInId, blanked: blanked };
+  return {
+    ok: true, duplicate: false, stockInId: payload.stockInId,
+    blanked: blanked, master: keptTop.master, masters: keptTop.masters,
+    keptRegistry: keptRegistry, keptMaster: keptMaster
+  };
 }
 
 // ---- Google Apps Script adapter -------------------------------------------------------
