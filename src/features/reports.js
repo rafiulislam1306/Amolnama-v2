@@ -834,9 +834,6 @@ export async function renderPersonalReport() {
 
     const inventoryListEl = document.getElementById('inventory-list');
     if (inventoryListEl) inventoryListEl.innerHTML = invHTML || '<div class="report-row" style="color: var(--text-secondary); font-style: italic; padding: 12px 4px;">No Items Sold</div>';
-    const soldTotal = Object.values(myItemsSold).reduce((sum, qty) => sum + num(qty), 0);
-    const itemsSummaryEl = document.getElementById('items-sold-summary');
-    if (itemsSummaryEl) itemsSummaryEl.textContent = `${fmt(soldTotal)} sold`;
     const itemsMoreBtn = document.querySelector('[data-report-more="items"]');
     if (itemsMoreBtn) {
         itemsMoreBtn.hidden = sortedPersonalItems.length <= 4;

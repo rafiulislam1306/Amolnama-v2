@@ -73,8 +73,8 @@ test('center V9 layout: hero, handover, tools, open Items Stock Transactions', (
         'data-center-panel="stock-in" hidden', 'id="stock-in-bar"',
         'data-center-panel="month-setup" hidden', 'id="month-setup-root"',
         // 3 Items open card
-        'id="center-items-card"', '>Items<', 'Items &amp; Services',
-        'id="items-sold-summary"', 'id="items-services-section"',
+        'id="center-items-card"', 'Items &amp; Services Sold',
+        'id="items-services-section"',
         'id="inventory-list"', 'data-report-more="items"', 'Show all items',
         // 4 Stock open table, signed In/Out one column
         'id="floor-stock-section"', '>Stock<', 'Floor · Expected',
@@ -163,7 +163,7 @@ test('center V9: Stock manager only, signed In/Out, hero + PDF preserved', () =>
     assert.match(fs.readFileSync('index.html', 'utf8'),
         /downloadReportAsPDF\('tab-report', 'Center_Report'\)/);
     assert.ok(!reports.includes('Sales Dashboard'));
-    assert.match(reports, /items-sold-summary/);
+    assert.ok(!reports.includes('items-sold-summary'));
     assert.match(reports, /stock-low-summary/);
     assert.match(reports, /transactions-summary/);
     assert.match(reports, /<tr class="report-stock-row/);
@@ -250,6 +250,9 @@ test('center Items flush like Stock: list to card border, no nested card', () =>
     const html = fs.readFileSync('index.html', 'utf8');
     const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
     assert.match(center, /center-items-card" id="center-items-card"/);
+    assert.match(center, /<span class="center-card-title">Items &amp; Services Sold<\/span>/);
+    assert.ok(!center.includes('items-sold-summary'));
+    assert.ok(!center.includes('<small>Items &amp; Services</small>'));
     assert.match(center, /center-card-body center-items-body/);
     assert.match(center, /class="report-more items-more" data-report-more="items"/);
     const css = fs.readFileSync('src/style.css', 'utf8');
