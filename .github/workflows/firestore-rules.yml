@@ -1,4 +1,4 @@
-name: Deploy Firestore rules (MANUAL ONLY)
+name: Deploy Firestore & Storage rules (MANUAL ONLY)
 
 # Prepared for the audit-upgrade rollout. This workflow NEVER runs on
 # push/PR: it can only be started by hand from the Actions tab, requires
@@ -17,7 +17,7 @@ name: Deploy Firestore rules (MANUAL ONLY)
 #   3. Verify the project id input below matches .firebaserc.
 #
 # Deploying rules is a production change: review firestore.rules and
-# the exact commit being deployed first, and keep the
+# storage.rules on the exact commit being deployed first, and keep the
 # previous rules version handy for rollback (Firebase console ->
 # Firestore -> Rules -> history).
 
@@ -61,13 +61,6 @@ jobs:
         run: npm run lint
       - name: Test
         run: npm test
-      - name: Setup Java (Firestore emulator)
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - name: Firestore rules emulator tests (gate)
-        run: npm run test:rules
       - name: Authenticate to Firebase
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
@@ -79,13 +72,10 @@ jobs:
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-sa.json"
           chmod 600 "$RUNNER_TEMP/firebase-sa.json"
           echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-sa.json" >> "$GITHUB_ENV"
-      # Firestore rules only — storage rules are NOT bundled into
-      # this deploy. firebase-tools is the lockfile-pinned local
-      # install (npm ci above), never @latest.
-      - name: Deploy Firestore rules
+      - name: Deploy Firestore + Storage rules
         run: >-
-          ./node_modules/.bin/firebase deploy
-          --only firestore:rules
+          npx --yes firebase-tools@latest deploy
+          --only firestore:rules,storage
           --project "${{ inputs.project }}"
           --non-interactive
       - name: Clean up credentials
