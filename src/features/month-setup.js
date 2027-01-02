@@ -447,6 +447,9 @@ export function deriveMonthSetup({
         rollbackState,
         canShare,
         shareTargets,
+        canConnectSource: canShareMonthSetup(actorRole) && endpointConfigured && Boolean(doc),
+        connectSourceKey: sourceKey,
+        connectSourceLabel: sourceLabel,
         idempotencyKey: monthIdempotencyKey(targetKey),
         steps
     };
@@ -522,6 +525,17 @@ export function buildMonthPayload(action, { nextKey, currentKey, actor = {}, pro
 }
 export const buildMonthRolloverPayload = (input) => buildMonthPayload('monthRollover', input);
 export const buildMonthStatusPayload = (input) => buildMonthPayload('monthStatus', input);
+export const buildMonthConnectPayload = (input) => buildMonthPayload('monthConnect', input);
+export function parseMonthConnectResult(data, sourceKey) {
+    const parsed = parseMonthKey(sourceKey);
+    if (!parsed || !data || data.ok !== true || data.connected !== true
+        || data.sourceMonthKey !== parsed.key) {
+        return { ok: false, error: String((data && data.error) || 'Connect failed. Nothing changed.').slice(0, 300) };
+    }
+    return { ok: true, connected: true, sourceMonthKey: parsed.key,
+        targetName: String(data.targetName || parsed.label).slice(0, 60),
+        url: typeof data.url === 'string' && data.url.startsWith('https://') ? data.url.slice(0, 300) : '' };
+}
 export function buildMonthSharePayload({ monthKey, recipient, actor = {} } = {}) {
     const parsed = parseMonthKey(monthKey);
     const target = monthShareRecipient(recipient);

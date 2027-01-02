@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {
     activeMonthGuard, activeMonthKeyOf, buildMonthAudit, buildMonthRolloverPayload, buildMonthSetupDoc,
-    buildMonthSharePayload, buildMonthStatusPayload, canManageMonthSetup,
+    buildMonthConnectPayload, buildMonthSharePayload, buildMonthStatusPayload, canManageMonthSetup,
     canShareMonthSetup, compareOpening, deriveMonthSetup,
     isMonthSetupEnabled, lastDayGate, monthContext, monthIdempotencyKey,
-    MONTH_SHARE_RECIPIENTS, parseMonthResult, parseMonthShareResult,
+    MONTH_SHARE_RECIPIENTS, parseMonthConnectResult, parseMonthResult, parseMonthShareResult,
     planActivate, planCreate, planRollback, verifyReportOk
 } from '../src/features/month-setup.js';
 
@@ -570,4 +570,37 @@ test('active month: rollback Dec governs writes on 2 Jan', () => {
     }), '2027-01');
     assert.match(activeMonthGuard('2027-01-02', '2026-12'), /Active sheet is Dec 2026/);
     assert.equal(activeMonthGuard('2026-12-31', '2026-12'), '');
+});
+
+
+test('monthConnect: Admin only, exact source, registry self-register guard', () => {
+    const payload = buildMonthConnectPayload({
+        nextKey: '2027-01', currentKey: '2026-12', actor
+    });
+    assert.equal(payload.action, 'monthConnect');
+    assert.equal(payload.fromMonthKey, '2026-12');
+    assert.equal(parseMonthConnectResult({
+        ok: true, connected: true, sourceMonthKey: '2026-12',
+        targetName: 'Dec 2026', url: 'https://docs.google.com/x'
+    }, '2026-12').ok, true);
+    const ctx = loadScripts();
+    const calls = [];
+    const env = {
+        secret: monthPayload().secret,
+        monthConnect: (sourceKey) => {
+            calls.push(sourceKey);
+            return { connected: true, targetName: 'Dec 2026', url: 'https://docs.google.com/dec' };
+        }
+    };
+    assert.match(ctx.eodExecute_(monthPayload({
+        action: 'monthConnect',
+        actor: { uid: 'u2', name: 'Manager', role: 'manager' }
+    }), env).error, /Admin only/);
+    const ok = ctx.eodExecute_(monthPayload({ action: 'monthConnect' }), env);
+    assert.equal(ok.connected, true);
+    assert.deepEqual(calls, ['2026-12']);
+    const eod = read('apps-script/EodSubmit.gs');
+    assert.match(eod, /activeKey && !registry\[activeKey\]/);
+    assert.match(eod, /candidate\.getName\(\) !== targetName/);
+    assert.match(eod, /getSheetByName\('Items'\)/);
 });

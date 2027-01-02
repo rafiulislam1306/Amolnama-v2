@@ -146,6 +146,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             ? `Confirm share ${shareConfirmTarget.label} to ${shareConfirmRecipient.label}`
             : {
                 create: `Confirm create ${d.targetLabel}`,
+                connect: `Confirm connect ${d.connectSourceLabel} sheet`,
                 activate: `Confirm activate ${d.targetLabel}`,
                 rollback: `Confirm rollback to ${d.rollbackSourceLabel}`
             }[confirmAction];
@@ -205,6 +206,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             </div>` : `<div class="ms-actions">
                 <button type="button" class="primary" data-ms-create ${d.canCreate && !busy ? '' : 'disabled'}>Create ${escapeHtml(d.targetLabel)} Sheet</button>
                 ${d.canCheckStatus ? `<button type="button" data-ms-check ${busy ? 'disabled' : ''}>Check Status</button>` : ''}
+                ${d.canConnectSource ? `<button type="button" data-ms-connect ${busy ? 'disabled' : ''}>Connect ${escapeHtml(d.connectSourceLabel)} sheet</button>` : ''}
                 ${['created', 'verified', 'rolled-back'].includes(d.status)
                     ? `<button type="button" class="primary" data-ms-activate ${d.canActivate && !busy ? '' : 'disabled'}>Activate ${escapeHtml(d.targetLabel)}</button>` : ''}
                 ${d.canRollback ? `<button type="button" class="danger" data-ms-rollback ${busy ? 'disabled' : ''}>Rollback to ${escapeHtml(d.rollbackSourceLabel)}</button>` : ''}
@@ -277,6 +279,9 @@ export function initMonthSetupCard({ embedded = false } = {}) {
         root.querySelector('[data-ms-create]')?.addEventListener('click', () => {
             if (d.canCreate) { confirmAction = 'create'; render(); }
         });
+        root.querySelector('[data-ms-connect]')?.addEventListener('click', () => {
+            if (d.canConnectSource) { confirmAction = 'connect'; render(); }
+        });
         root.querySelector('[data-ms-activate]')?.addEventListener('click', () => {
             if (d.canActivate) { confirmAction = 'activate'; render(); }
         });
@@ -301,6 +306,9 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             if (confirmAction === 'create') {
                 act(store => store.createNextMonth({ todayISO }),
                     `${now.targetLabel} sheet ready`);
+            } else if (confirmAction === 'connect') {
+                act(store => store.connectMonthSource({ todayISO }),
+                    `${now.connectSourceLabel} sheet connected`);
             } else if (confirmAction === 'activate') {
                 act(store => store.activateMonthSetup({ todayISO, newEndpointConfirmed }),
                     `${now.targetLabel} Active`);

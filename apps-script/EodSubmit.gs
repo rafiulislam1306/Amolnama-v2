@@ -1277,7 +1277,7 @@ function eodFindLog_(rows, mode, submitId, result) {
 function eodMonthAction_(payload) {
   var action = eodClean_(payload && (payload.action || payload.mode));
   return (action === 'monthRollover' || action === 'monthStatus'
-    || action === 'monthShare') ? action : '';
+    || action === 'monthShare' || action === 'monthConnect') ? action : '';
 }
 function eodMonthShareRoleOk_(role) {
   return ['admin', 'super_admin'].indexOf(eodNormalizeRole_(role)) !== -1;
@@ -1309,11 +1309,13 @@ function eodValidateMonth_(payload) {
   if (eodClean_(payload.fromMonthKey) !== prevKey) {
     errors.push('Source month must be the previous month.');
   }
-  if (eodMonthAction_(payload) === 'monthShare') {
+  if (eodMonthAction_(payload) === 'monthShare'
+      || eodMonthAction_(payload) === 'monthConnect') {
     if (!eodMonthShareRoleOk_(payload.actor && payload.actor.role)) {
       errors.push('Admin only.');
     }
-    if (!EOD_MONTH_SHARE_RECIPIENTS[eodClean_(payload.recipient)]) {
+    if (eodMonthAction_(payload) === 'monthShare'
+        && !EOD_MONTH_SHARE_RECIPIENTS[eodClean_(payload.recipient)]) {
       errors.push('Invalid share recipient.');
     }
   } else if (!eodMonthRoleOk_(payload.actor && payload.actor.role)) {
@@ -1363,11 +1365,29 @@ function eodMonthShare_(payload, env) {
   };
 }
 
+function eodMonthConnect_(payload, env) {
+  if (typeof env.monthConnect !== 'function') {
+    return { ok: false, error: 'Connect is not available in this script version. Update both script files, then deploy a new version.' };
+  }
+  var result = env.monthConnect(payload.fromMonthKey, payload);
+  if (!result || result.connected !== true) {
+    return { ok: false, error: eodClean_(result && result.error) || 'Connect failed. Nothing changed.' };
+  }
+  return {
+    ok: true, connected: true, sourceMonthKey: payload.fromMonthKey,
+    targetName: eodClean_(result.targetName).slice(0, 60),
+    url: typeof result.url === 'string' && result.url.indexOf('https://') === 0 ? result.url.slice(0, 300) : '',
+    monthKey: payload.monthKey, idempotencyKey: payload.idempotencyKey,
+    action: 'monthConnect'
+  };
+}
+
 function eodMonth_(payload, env) {
   var errors = eodValidateMonth_(payload);
   if (errors.length) return { ok: false, error: errors[0] };
   var action = eodMonthAction_(payload);
   if (action === 'monthShare') return eodMonthShare_(payload, env);
+  if (action === 'monthConnect') return eodMonthConnect_(payload, env);
   // Source guard: create only from the previous month workbook
   // (Jan 2027 from Dec 2026). Endpoint already on the target month
   // = existing sheet, never a second copy. Unknown source (old
@@ -2761,6 +2781,7 @@ function eodPayloadMonthKey_(payload) {
   if (!payload) return '';
   var action = eodClean_(payload.action || payload.mode);
   if (action === 'monthShare') return eodClean_(payload.monthKey);
+  if (action === 'monthConnect') return eodClean_(payload.fromMonthKey);
   if (action === 'monthRollover' || action === 'monthStatus') {
     return eodClean_(payload.fromMonthKey);
   }
@@ -2799,7 +2820,7 @@ function eodGasEnv_(payload) {
     var fm = /DATE\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,/i.exec(f);
     if (fm) activeKey = fm[1] + '-' + ('0' + fm[2]).slice(-2);
   }
-  if (activeKey) eodRegisterMonth_(props, activeKey, active.getId());
+  if (activeKey && !registry[activeKey]) eodRegisterMonth_(props, activeKey, active.getId());
   var workbookMonthCache = null;
   return {
     secret: props.getProperty('EOD_SHARED_SECRET') || '',
@@ -2874,6 +2895,39 @@ function eodGasEnv_(payload) {
     monthStatusProbe: function (year, month) {
       if (typeof mtMonthProbe_ !== 'function') return null;
       return mtMonthProbe_(year, month, ss);
+    },
+    monthConnect: function (sourceMonthKey) {
+      var names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      var parts = String(sourceMonthKey).split('-');
+      var targetName = names[Number(parts[1]) - 1] + ' ' + parts[0];
+      var files = DriveApp.getFilesByName(targetName);
+      var valid = [];
+      while (files.hasNext()) {
+        var candidate = files.next();
+        if (candidate.isTrashed() || candidate.getName() !== targetName) continue;
+        try {
+          var candidateSs = SpreadsheetApp.openById(candidate.getId());
+          var dayOne = candidateSs.getSheetByName('1');
+          var formula = dayOne ? dayOne.getRange('G70').getFormula() || '' : '';
+          var fm = /DATE\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,/i.exec(formula);
+          var key = fm ? fm[1] + '-' + ('0' + fm[2]).slice(-2) : '';
+          if (key === sourceMonthKey
+              && candidateSs.getSheetByName('31')
+              && candidateSs.getSheetByName('Master Database')
+              && candidateSs.getSheetByName('Stock In')
+              && candidateSs.getSheetByName('Items')) {
+            valid.push({ file: candidate, ss: candidateSs });
+          }
+        } catch (ignored) { /* unreadable candidate is not valid */ }
+      }
+      if (valid.length !== 1) {
+        return { connected: false, error: valid.length
+          ? 'More than one ' + targetName + ' sheet found. Nothing changed.'
+          : targetName + ' sheet not found or not ready. Nothing changed.' };
+      }
+      eodRegisterMonth_(props, sourceMonthKey, valid[0].file.getId());
+      return { connected: true, targetName: targetName, url: valid[0].file.getUrl() };
     },
     monthShare: function (monthKey, recipientKey, recipient) {
       var registryNow = eodMonthRegistry_(props);

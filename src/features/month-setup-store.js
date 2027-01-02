@@ -34,10 +34,10 @@ import { endpointConfig } from '../utils/sheet-endpoint.js';
 import { getBusinessISODate } from '../utils/helpers.js';
 import {
     activeMonthKeyOf, buildMonthAudit, buildMonthRolloverPayload, buildMonthSetupDoc,
-    buildMonthSharePayload, buildMonthStatusPayload, canManageMonthSetup,
+    buildMonthConnectPayload, buildMonthSharePayload, buildMonthStatusPayload, canManageMonthSetup,
     canShareMonthSetup, deriveMonthSetup, monthContext, monthLabel,
     monthSetupPath, monthShareRecipient, normalizeSetupDoc, parseMonthKey,
-    parseMonthResult, parseMonthShareResult, planActivate, planCreate,
+    parseMonthConnectResult, parseMonthResult, parseMonthShareResult, planActivate, planCreate,
     planRollback, previousMonthKey
 } from './month-setup.js';
 
@@ -403,6 +403,29 @@ async function transition(ctx, act) {
         } catch (error) {
             throw wrap(error, 'Could not save Month Setup. Nothing changed.');
         }
+    });
+}
+
+// Admin-only: register the existing real source workbook (exact
+// month title) in the central endpoint registry. No sharing, no
+// data write; script validates title/month/tabs before registering.
+export async function connectMonthSource(ctx = {}) {
+    const actor = ctx.actor || currentActor();
+    assertShareActor(actor);
+    const monthCtx = contextOf(ctx);
+    const config = ctx.config || endpointConfig(AppState);
+    if (!config.configured) throw new MonthSetupError(config.error);
+    return guard(`month-connect_${monthCtx.currentKey}`, async () => {
+        const loaded = await loadMonthSetup({ ...ctx, actor, config });
+        if (!loaded.derived.canConnectSource) throw new MonthSetupError('Admin only.');
+        const payload = buildMonthConnectPayload({
+            nextKey: loaded.targetKey, currentKey: loaded.sourceKey, actor
+        });
+        const data = await postMonthEndpoint(config, payload,
+            { fetchImpl: ctx.fetchImpl, timeoutMs: 60000 });
+        const result = parseMonthConnectResult(data, loaded.sourceKey);
+        if (!result.ok) throw new MonthSetupError(scrub(result.error, config.secret));
+        return { result, sourceLabel: loaded.sourceLabel };
     });
 }
 
