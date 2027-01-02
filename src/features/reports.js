@@ -567,13 +567,10 @@ export async function renderPersonalReport() {
     populateLedgerAgentSelect('personal', personalScopeTxs);
     syncLedgerFilterUI('personal');
     const personalFilterState = getLedgerFilterState('personal');
-    const personalTotalCount = personalScopeTxs.length;
     const filteredPersonalTxs = sortLedgerTransactions(
         personalScopeTxs.filter(tx => matchesLedgerFilters(tx, personalFilterState, AppState.globalCatalog)),
         personalFilterState.sort
     );
-    const personalShownCount = filteredPersonalTxs.length;
-    const personalFilteredVolume = computeFilteredLedgerTotal(filteredPersonalTxs, personalFilterState.payment);
     const personalIsFiltered = isLedgerFiltered(personalFilterState);
 
     filteredPersonalTxs.forEach(tx => {
@@ -900,13 +897,6 @@ export async function renderPersonalReport() {
         stockMoreBtn.textContent = open ? 'Show less' : 'Show all stock';
     }
 
-    const personalCountLabel = !personalIsFiltered
-        ? `${personalShownCount} transaction${personalShownCount === 1 ? '' : 's'} &middot; ৳${fmt(personalFilteredVolume)}`
-        : `${personalShownCount} of ${personalTotalCount} &middot; ৳${fmt(personalFilteredVolume)}`;
-    const personalCountBar = historyHTML
-        ? `<div class="ledger-count-bar" role="status" aria-live="polite"><span>${personalCountLabel}</span>${personalIsFiltered ? '<button type="button" class="ledger-reset-link" onclick="resetPersonalFilter()">Reset Filters</button>' : ''}</div>`
-        : '';
-
     const personalEmptyHTML = `
             <div class="empty-state">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
@@ -920,7 +910,7 @@ export async function renderPersonalReport() {
 
     const historyLogEl = document.getElementById('history-log');
     if (historyLogEl) {
-        historyLogEl.innerHTML = historyHTML ? (personalCountBar + historyHTML) : personalEmptyHTML;
+        historyLogEl.innerHTML = historyHTML || personalEmptyHTML;
     }
 }
 

@@ -282,7 +282,8 @@ test('center Transactions flush like Items/Stock: single header, no nested card'
     assert.match(css, /\.center-transactions-card \.report-trash \{[^}]*margin: 0;[^}]*border-top: 1px solid var\(--hairline\); border-radius: 0;/s);
     const reports = fs.readFileSync('src/features/reports.js', 'utf8');
     assert.ok(!reports.includes('transactions-summary'));
-    assert.match(reports, /personalCountLabel/);
+    assert.ok(!reports.includes('personalCountLabel'));
+    assert.ok(!reports.includes('personalCountBar'));
 });
 
 test('center V11 Transactions filter: compact chips, badge, Reset and Show results', () => {

@@ -5105,12 +5105,6 @@ header { box-shadow: var(--shadow-sm); }
 #tab-report .center-transactions-card #history-log {
   display: flex; flex-direction: column; margin: 0 !important; padding: 0;
 }
-#tab-report .center-transactions-card #history-log .ledger-count-bar {
-  margin: 0; padding: 10px 18px; border: 0;
-  border-top: 1px solid var(--hairline);
-  border-bottom: 1px solid var(--hairline); border-radius: 0;
-  box-sizing: border-box;
-}
 #tab-report .center-transactions-card #history-log .tx-row {
   margin: 0 !important; padding: 11px 18px !important;
   border: 0 !important; border-bottom: 1px solid var(--hairline) !important;
@@ -5140,7 +5134,6 @@ header { box-shadow: var(--shadow-sm); }
   #tab-report .center-transactions-card .ledger-active-chips {
     margin-inline: -15px; padding-inline: 15px;
   }
-  #tab-report .center-transactions-card #history-log .ledger-count-bar,
   #tab-report .center-transactions-card #history-log .tx-row,
   #tab-report .center-transactions-card #history-log .empty-state {
     padding-inline: 15px !important;
