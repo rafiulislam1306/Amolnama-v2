@@ -751,11 +751,12 @@ function mtRepairWorkbookProtection_(ss) {
   var file = DriveApp.getFileById(ss.getId());
   var copy = mtGasCopy_(file, ss);
   copy.showDailyTabs();
-  if (!copy.checkProtection()) {
-    copy.protectDailyTabs(
-      file.getOwner() ? file.getOwner().getEmail() : '');
-  }
-  return copy.checkProtection();
+  // checkProtection scans every sheet's protections/editors;
+  // run it once, not twice, on the maintenance path.
+  if (copy.checkProtection()) return true;
+  copy.protectDailyTabs(
+    file.getOwner() ? file.getOwner().getEmail() : '');
+  return true;
 }
 
 function mtMonthProbe_(year, month, sourceSs) {

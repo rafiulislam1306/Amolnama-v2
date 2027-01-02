@@ -313,7 +313,7 @@ function eodRegistryState_(env) {
   if (!sheet || typeof sheet.getAllValues !== 'function') {
     return { sheet: null, rows: [], values: [] };
   }
-  var values = sheet.getAllValues(1200) || [];
+  var values = sheet.getAllValues(1200, 8) || [];
   var rows = [];
   for (var i = 1; i < values.length; i++) {
     var code = eodClean_(values[i][0]);
@@ -1124,13 +1124,15 @@ function eodShiftFormulaRows_(formula, delta) {
     });
 }
 
-function eodSheetGrid_(sheet, maxRows) {
+function eodSheetGrid_(sheet, maxRows, maxCols, formulasOnly) {
   if (!sheet || typeof sheet.getAllFormulas !== 'function'
       || typeof sheet.getAllValues !== 'function'
       || typeof sheet.setFormula !== 'function') return null;
   return {
-    formulas: sheet.getAllFormulas(maxRows),
-    values: sheet.getAllValues(maxRows)
+    formulas: sheet.getAllFormulas(maxRows, maxCols),
+    // Daily repair compares formulas only; reading the same grid as
+    // values doubled every Final Submit scan for no decision value.
+    values: formulasOnly ? [] : sheet.getAllValues(maxRows, maxCols)
   };
 }
 
@@ -1152,7 +1154,7 @@ function eodRepairFormulas_(env, onlyNames) {
       if (candidate) { templateSheet = candidate; templateName = name; }
     }
   });
-  var templateGrid = templateSheet ? eodSheetGrid_(templateSheet, 120) : null;
+  var templateGrid = templateSheet ? eodSheetGrid_(templateSheet, 120, 20, true) : null;
   var maxRepairs = 5000;
 
   env.getAllSheets().forEach(function (entry) {
@@ -1167,7 +1169,8 @@ function eodRepairFormulas_(env, onlyNames) {
       return;
     }
     var isDaily = /^(?:[1-9]|[12]\d|3[01])$/.test(name);
-    var grid = eodSheetGrid_(sheet, isDaily ? 120 : 1200);
+    var grid = eodSheetGrid_(sheet, isDaily ? 120 : 1200,
+      isDaily ? 20 : 30, isDaily && !!templateGrid);
     if (!grid) { result.skipped.push(name); return; }
     result.checked.push(name);
 
@@ -1186,7 +1189,7 @@ function eodRepairFormulas_(env, onlyNames) {
             continue;
           }
           if (result.repairs.length >= maxRepairs) return;
-          var prior = actual || ((grid.values[r] || [])[c]);
+          var prior = actual || '';
           sheet.setFormula(cell, wanted);
           result.repairs.push({
             sheet: name, cell: cell,
@@ -1253,7 +1256,7 @@ function eodLogRepair_(logSheet, env, id, date, tab, by, repair) {
 
 function eodLogRows_(logSheet) {
   if (!logSheet) return [];
-  var values = logSheet.getAllValues(10000);
+  var values = logSheet.getAllValues(10000, 10);
   return values.slice(1).filter(function (row) { return eodClean_(row[2]); });
 }
 function eodFindLog_(rows, mode, submitId, result) {
@@ -1421,11 +1424,19 @@ function eodExecute_(payload, env) {
   if (!payload || payload.secret !== env.secret) {
     return { ok: false, error: 'Unauthorized.' };
   }
-  // Repair daily tabs inherited hidden from Master_Template.
-  // Only after secret validation; template itself stays hidden.
-  if (typeof env.showDailyTabs === 'function') env.showDailyTabs();
-  if (typeof env.repairProtection === 'function') env.repairProtection();
-  if (eodMonthAction_(payload)) return eodMonth_(payload, env);
+  // Metrics cache is per-request only (env may be reused in tests).
+  if (env._eodMetricsCache) delete env._eodMetricsCache;
+  // Workbook maintenance (unhide daily tabs + protection repair)
+  // scans every sheet and its protections. It belongs to Month
+  // Setup/status/share, not every Stock In / Final Submit: running
+  // it on each write made ordinary submits take far too long.
+  // Month create already shows/protects tabs; Month Setup opening
+  // (monthStatus) repairs an existing routed workbook.
+  if (eodMonthAction_(payload)) {
+    if (typeof env.showDailyTabs === 'function') env.showDailyTabs();
+    if (typeof env.repairProtection === 'function') env.repairProtection();
+    return eodMonth_(payload, env);
+  }
   if (payload.mode === 'submit') return eodSubmit_(payload, env);
   if (payload.mode === 'reversal') return eodReversal_(payload, env);
   if (eodStockMode_(payload) === 'stockIn') return eodStockIn_(payload, env);
@@ -1483,6 +1494,45 @@ function eodMonthCheck_(payload, sheet, env) {
       + '. Open the correct month Sheet.';
   }
   return '';
+}
+
+
+// Write planned cells in contiguous column runs. GAS setValue is a
+// separate service call per cell (~100 on Final Submit); one
+// setValues per run is the same validated write, far fewer calls.
+// Adapters without writeRange (Node mocks) keep per-cell writes.
+function eodWriteCells_(sheet, writes) {
+  var parsed = (writes || []).map(function (w) {
+    var m = /^([A-Z]+)(\d+)$/.exec(w.cell);
+    return m ? { cell: w.cell, col: m[1], row: Number(m[2]), value: w.value } : null;
+  }).filter(Boolean);
+  if (!sheet || typeof sheet.writeRange !== 'function') {
+    parsed.forEach(function (w) { sheet.setValue(w.cell, w.value); });
+    return;
+  }
+  var lastByCell = {};
+  parsed.forEach(function (w) { lastByCell[w.cell] = w; });
+  parsed = Object.keys(lastByCell).map(function (cell) { return lastByCell[cell]; });
+  var byCol = {};
+  parsed.forEach(function (w) {
+    if (!byCol[w.col]) byCol[w.col] = [];
+    byCol[w.col].push(w);
+  });
+  Object.keys(byCol).forEach(function (col) {
+    var rows = byCol[col].sort(function (a, b) { return a.row - b.row; });
+    var run = [rows[0]];
+    function flushRun() {
+      if (!run.length) return;
+      sheet.writeRange(col + run[0].row + ':' + col + run[run.length - 1].row,
+        run.map(function (w) { return [w.value]; }));
+      run = [];
+    }
+    for (var i = 1; i < rows.length; i++) {
+      if (rows[i].row === run[run.length - 1].row + 1) run.push(rows[i]);
+      else { flushRun(); run = [rows[i]]; }
+    }
+    flushRun();
+  });
 }
 
 function eodSubmit_(payload, env) {
@@ -1549,7 +1599,7 @@ function eodSubmit_(payload, env) {
   if (typeof sheet.clearValidations === 'function') {
     sheet.clearValidations('A39:C53');
   }
-  plan.writes.forEach(function (w) { sheet.setValue(w.cell, w.value); });
+  eodWriteCells_(sheet, plan.writes);
 
   var notes = [];
   if (backup) notes.push('Backup: ' + backup);
@@ -1615,9 +1665,9 @@ function eodReversal_(payload, env) {
   var beforeReversal = prior.map(function (entry) {
     return { cell: entry.cell, value: sheet.getValue(entry.cell) };
   });
-  prior.forEach(function (entry) {
-    sheet.setValue(entry.cell, entry.value === undefined ? '' : entry.value);
-  });
+  eodWriteCells_(sheet, prior.map(function (entry) {
+    return { cell: entry.cell, value: entry.value === undefined ? '' : entry.value };
+  }));
   var cells = prior.map(function (entry) {
     return {
       section: 'reversal', name: entry.cell, cell: entry.cell,
@@ -1670,13 +1720,13 @@ function eodMasterSheet_(env) {
   if (!env || typeof env.getSheet !== 'function') return null;
   return env.getSheet('Master Database') || env.getSheet('Master') || null;
 }
-function eodSheetValues_(sheet, maxRows) {
+function eodSheetValues_(sheet, maxRows, maxCols) {
   if (!sheet || typeof sheet.getAllValues !== 'function') return [];
-  return sheet.getAllValues(maxRows || 1200) || [];
+  return sheet.getAllValues(maxRows || 1200, maxCols) || [];
 }
-function eodSheetFormulas_(sheet, maxRows) {
+function eodSheetFormulas_(sheet, maxRows, maxCols) {
   if (!sheet || typeof sheet.getAllFormulas !== 'function') return [];
-  return sheet.getAllFormulas(maxRows || 1200) || [];
+  return sheet.getAllFormulas(maxRows || 1200, maxCols) || [];
 }
 function eodSheetCanWrite_(sheet) {
   return !!sheet && (typeof sheet.setValue === 'function'
@@ -1815,28 +1865,40 @@ function eodFirstBlankItemsRow_(values) {
 // a formula cell: use its value when numeric, else D*E.
 function eodMasterMetrics_(env, stockSheet, sheetName, dailyNames) {
   var key = eodNameKey_(sheetName);
-  var received = 0;
-  var totalLifting = 0;
-  var commission = 0;
-  eodSheetValues_(stockSheet, 10000).forEach(function (rowValues, i) {
-    if (i === 0) return; // header
-    if (eodNameKey_((rowValues || [])[2]) !== key) return;
-    var qty = eodNum_(rowValues[3]);
-    received += qty;
-    totalLifting += typeof rowValues[5] === 'number'
-      ? rowValues[5] : qty * eodNum_(rowValues[4]);
-    commission += eodNum_(rowValues[6]);
-  });
-  var sold = 0;
-  (dailyNames || []).forEach(function (day) {
-    var sheet = (typeof env.getSheet === 'function' && env.getSheet(day))
-      || (typeof env.getDaySheet === 'function' && env.getDaySheet(day));
-    eodSheetValues_(sheet, 120).forEach(function (rowValues) {
-      if (eodNameKey_((rowValues || [])[0]) === key) {
-        sold += eodNum_((rowValues || [])[1]);
-      }
+  // One Stock In scan + one A:B scan per daily tab per request,
+  // shared by every entry proof. Re-scanning all 31 daily tabs
+  // (120x30 each) for each model dominated Stock In latency.
+  var cache = env && env._eodMetricsCache;
+  if (!cache) {
+    cache = { stock: {}, sold: {} };
+    eodSheetValues_(stockSheet, 10000, 9).forEach(function (rowValues, i) {
+      if (i === 0) return; // header
+      var rowKey = eodNameKey_((rowValues || [])[2]);
+      if (!rowKey) return;
+      var bucket = cache.stock[rowKey]
+        || (cache.stock[rowKey] = { received: 0, totalLifting: 0, commission: 0 });
+      var qty = eodNum_(rowValues[3]);
+      bucket.received += qty;
+      bucket.totalLifting += typeof rowValues[5] === 'number'
+        ? rowValues[5] : qty * eodNum_(rowValues[4]);
+      bucket.commission += eodNum_(rowValues[6]);
     });
-  });
+    (dailyNames || []).forEach(function (day) {
+      var sheet = (typeof env.getSheet === 'function' && env.getSheet(day))
+        || (typeof env.getDaySheet === 'function' && env.getDaySheet(day));
+      eodSheetValues_(sheet, 120, 2).forEach(function (rowValues) {
+        var rowKey = eodNameKey_((rowValues || [])[0]);
+        if (rowKey) cache.sold[rowKey] = (cache.sold[rowKey] || 0)
+          + eodNum_((rowValues || [])[1]);
+      });
+    });
+    if (env) env._eodMetricsCache = cache;
+  }
+  var stock = cache.stock[key] || { received: 0, totalLifting: 0, commission: 0 };
+  var received = stock.received;
+  var totalLifting = stock.totalLifting;
+  var commission = stock.commission;
+  var sold = cache.sold[key] || 0;
   return {
     received: eodRound2_(received),
     sold: eodRound2_(sold),
@@ -1852,8 +1914,8 @@ function eodMasterProof_(entry, env, stockSheet, dailyNames) {
     entry.hit.sheetName, dailyNames);
   var intended = eodMasterFormulas_(entry.masterRow, dailyNames);
   var master = eodMasterSheet_(env);
-  var formulaRow = eodSheetFormulas_(master)[entry.masterRow - 1] || [];
-  var valueRow = eodSheetValues_(master)[entry.masterRow - 1] || [];
+  var formulaRow = eodSheetFormulas_(master, 1200, 8)[entry.masterRow - 1] || [];
+  var valueRow = eodSheetValues_(master, 1200, 8)[entry.masterRow - 1] || [];
   function actual(colIndex, fallback) {
     var formula = eodClean_(formulaRow[colIndex]);
     if (formula) return formula;
@@ -1947,8 +2009,8 @@ function eodEnsureStockModel_(entry, env, dailyNames) {
   }
   var master = eodMasterSheet_(env);
   if (!master) return ''; // legacy adapter without Master access
-  var values = eodSheetValues_(master);
-  var formulas = eodSheetFormulas_(master);
+  var values = eodSheetValues_(master, 1200, 8);
+  var formulas = eodSheetFormulas_(master, 1200, 8);
   var masterRow = eodFindMasterRowForEntry_(values, entry);
   if (masterRow) {
     // Existing Master item (device or product): ensure E is the
@@ -2029,7 +2091,7 @@ function eodPlanStockEntries_(payload, env) {
   var registryState = eodRegistryState_(env);
   var registry = registryState.rows.length ? registryState.rows : null;
   var master = eodMasterSheet_(env);
-  var masterValues = master ? eodSheetValues_(master) : [];
+  var masterValues = master ? eodSheetValues_(master, 1200, 8) : [];
   eodStockItems_(payload).forEach(function (item) {
     var name = eodStockItemName_(item);
     var categoryInfo = eodNormalizeModelCategory_(
@@ -2144,7 +2206,7 @@ function eodStockDuplicateRows_(payload, env, stockSheet, loggedRows) {
         if (entry && !entry.isErs) {
           var master = eodMasterSheet_(env);
           entry.masterRow = master
-            ? eodFindMasterRowForEntry_(eodSheetValues_(master), entry)
+            ? eodFindMasterRowForEntry_(eodSheetValues_(master, 1200, 8), entry)
             : 0;
           copy.master = eodMasterProof_(entry, env, stockSheet, dailyNames);
         }
@@ -2153,8 +2215,8 @@ function eodStockDuplicateRows_(payload, env, stockSheet, loggedRows) {
         && !(copy.master.formulas && copy.master.formulas.avgLifting)) {
       var intended = eodMasterFormulas_(copy.master.row, dailyNames);
       var masterSheet = eodMasterSheet_(env);
-      var formulaRow = eodSheetFormulas_(masterSheet)[copy.master.row - 1] || [];
-      var valueRow = eodSheetValues_(masterSheet)[copy.master.row - 1] || [];
+      var formulaRow = eodSheetFormulas_(masterSheet, 1200, 8)[copy.master.row - 1] || [];
+      var valueRow = eodSheetValues_(masterSheet, 1200, 8)[copy.master.row - 1] || [];
       function actualFormula(colIndex, fallback) {
         var formula = eodClean_(formulaRow[colIndex]);
         if (formula) return formula;
@@ -2273,7 +2335,7 @@ function eodStockIn_(payload, env) {
   // this stockInId in column I but the EOD Log row never landed.
   // Matching rows are completed (Items/Master ensured, log written)
   // and returned as duplicate; nothing is appended twice.
-  var stockValuesBefore = eodSheetValues_(stockSheet, 10000);
+  var stockValuesBefore = eodSheetValues_(stockSheet, 10000, 9);
   var markedRows = [];
   stockValuesBefore.forEach(function (rowValues, i) {
     if (eodClean_((rowValues || [])[8]) === payload.stockInId) {
@@ -2352,7 +2414,7 @@ function eodStockIn_(payload, env) {
     // so write the row directly instead of appending. A blank
     // row only counts when the next 20 rows are also data-blank,
     // so small historical gaps inside the data are not filled.
-    var valuesBefore = stockSheet.getAllValues(10000);
+    var valuesBefore = stockValuesBefore;
     var isDataRow = function (rowValues) {
       return [0, 1, 2, 3, 4, 7, 8].some(function (col) {
         return eodClean_((rowValues || [])[col]) !== '';
@@ -2393,6 +2455,8 @@ function eodStockIn_(payload, env) {
         }
       });
     }
+    while (stockValuesBefore.length < nextRow) stockValuesBefore.push([]);
+    stockValuesBefore[nextRow - 1] = rowValues.slice();
     var rowNum = nextRow;
     writtenRows.push({
       entry: entry,
@@ -2411,9 +2475,12 @@ function eodStockIn_(payload, env) {
   // read back from the sheet). Master proof is computed from
   // Stock In + daily sales after the append, so received/live/avg
   // already include this receipt.
-  var values = stockSheet.getAllValues(10000);
   var proofRows = writtenRows.map(function (written) {
-    var rowValues = values[written.row - 1] || [];
+    // Read back only the written row, not the whole Stock In grid.
+    var rowValues = typeof stockSheet.getValues === 'function'
+      ? ((stockSheet.getValues(
+        'A' + written.row + ':I' + written.row) || [])[0] || [])
+      : (stockValuesBefore[written.row - 1] || []);
     var proof = {
       row: written.row, code: written.code,
       name: eodClean_(rowValues[2]), qty: eodNum_(rowValues[3]),
@@ -2523,7 +2590,7 @@ function eodStockInReversal_(payload, env) {
   if (typeof stockSheet.setValue !== 'function') {
     return { ok: false, error: 'Stock In tab cannot be edited by this endpoint.' };
   }
-  var values = stockSheet.getAllValues(10000);
+  var values = stockSheet.getAllValues(10000, 9);
   var blanked = 0;
   writtenRows.forEach(function (written) {
     var rowValues = values[written.row - 1] || [];
@@ -2588,15 +2655,32 @@ function eodGasSheet_(sheet) {
     setFormula: function (a1, formula) {
       writeCell(a1, function (range) { range.setFormula(formula); });
     },
-    getAllValues: function (maxRows) {
-      var rows = Math.min(sheet.getMaxRows(), maxRows || 1200);
-      var cols = Math.min(sheet.getMaxColumns(), 30);
+    getAllValues: function (maxRows, maxCols) {
+      // Used range only, narrow columns: the old 1000x30 grid on
+      // every scan (log/registry/master/stock/daily) was the main
+      // submit latency. Callers pass the columns they actually read.
+      var rows = Math.min(sheet.getMaxRows(), maxRows || 1200,
+        Math.max(sheet.getLastRow(), 1));
+      var cols = Math.min(sheet.getMaxColumns(), maxCols || 20,
+        Math.max(sheet.getLastColumn(), 1));
       return sheet.getRange(1, 1, rows, cols).getValues();
     },
-    getAllFormulas: function (maxRows) {
-      var rows = Math.min(sheet.getMaxRows(), maxRows || 1200);
-      var cols = Math.min(sheet.getMaxColumns(), 30);
+    getAllFormulas: function (maxRows, maxCols) {
+      var rows = Math.min(sheet.getMaxRows(), maxRows || 1200,
+        Math.max(sheet.getLastRow(), 1));
+      var cols = Math.min(sheet.getMaxColumns(), maxCols || 20,
+        Math.max(sheet.getLastColumn(), 1));
       return sheet.getRange(1, 1, rows, cols).getFormulas();
+    },
+    writeRange: function (a1, values) {
+      var range = sheet.getRange(a1);
+      try {
+        range.setValues(values);
+      } catch (err) {
+        range.clearDataValidations();
+        SpreadsheetApp.flush();
+        range.setValues(values);
+      }
     },
     clearValidations: function (a1) {
       sheet.getRange(a1).clearDataValidations();
@@ -2676,6 +2760,7 @@ function eodGasEnv_(payload) {
     if (fm) activeKey = fm[1] + '-' + ('0' + fm[2]).slice(-2);
   }
   if (activeKey) eodRegisterMonth_(props, activeKey, active.getId());
+  var workbookMonthCache = null;
   return {
     secret: props.getProperty('EOD_SHARED_SECRET') || '',
     nowIso: function () { return new Date().toISOString(); },
@@ -2698,14 +2783,17 @@ function eodGasEnv_(payload) {
     },
     getWorkbookName: function () { return ss.getName(); },
     getWorkbookMonthKey: function () {
+      if (workbookMonthCache !== null) return workbookMonthCache;
+      workbookMonthCache = '';
       var sheet = ss.getSheetByName('1');
-      if (!sheet) return '';
+      if (!sheet) return workbookMonthCache;
       var formula = sheet.getRange('G70').getFormula() || '';
       var match = /DATE\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,/i.exec(formula);
-      if (!match) return '';
+      if (!match) return workbookMonthCache;
       var month = Number(match[2]);
-      if (month < 1 || month > 12) return '';
-      return match[1] + '-' + (month < 10 ? '0' : '') + month;
+      if (month < 1 || month > 12) return workbookMonthCache;
+      workbookMonthCache = match[1] + '-' + (month < 10 ? '0' : '') + month;
+      return workbookMonthCache;
     },
     getAllSheets: function () {
       return ss.getSheets().map(function (sheet) {

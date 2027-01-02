@@ -663,7 +663,14 @@ test('Monthly daily tabs: hidden template copies are shown and existing books re
   assert.equal(shown, 0); // no repair before secret validation
   assert.match(context.eodExecute_({ secret: SECRET, mode: 'unknown' }, env).error,
     /Unknown mode/);
-  assert.equal(shown, 11); // central endpoint repairs routed workbook
+  assert.equal(shown, 0); // writes/unknown never pay maintenance scan
+  context.eodExecute_({
+    secret: SECRET, action: 'monthStatus', monthKey: '2027-02',
+    fromMonthKey: '2027-01', year: 2027, month: 2,
+    idempotencyKey: 'month_2027-02',
+    actor: { uid: 'u1', name: 'Rafi', role: 'admin' }
+  }, { ...env, monthStatus: () => ({ ok: true }) });
+  assert.equal(shown, 11); // Month Setup repairs routed workbook
 });
 
 test('Monthly onEdit: exact code match, fill price only if blank, never overwrite', () => {
