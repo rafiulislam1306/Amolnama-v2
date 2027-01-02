@@ -1363,6 +1363,9 @@ function eodExecute_(payload, env) {
   if (!payload || payload.secret !== env.secret) {
     return { ok: false, error: 'Unauthorized.' };
   }
+  // Repair daily tabs inherited hidden from Master_Template.
+  // Only after secret validation; template itself stays hidden.
+  if (typeof env.showDailyTabs === 'function') env.showDailyTabs();
   if (eodMonthAction_(payload)) return eodMonth_(payload, env);
   if (payload.mode === 'submit') return eodSubmit_(payload, env);
   if (payload.mode === 'reversal') return eodReversal_(payload, env);
@@ -2586,6 +2589,15 @@ function eodPayloadMonthKey_(payload) {
   var m = /^(\d{4}-\d{2})-\d{2}/.exec(dateKey);
   return m ? m[1] : '';
 }
+function eodShowDailyTabs_(ss) {
+  var shown = 0;
+  ss.getSheets().forEach(function (sheet) {
+    if (!/^(?:[1-9]|[12]\d|3[01])$/.test(sheet.getName())) return;
+    if (sheet.isSheetHidden()) { sheet.showSheet(); shown++; }
+  });
+  if (shown) SpreadsheetApp.flush();
+  return shown;
+}
 function eodGasEnv_(payload) {
   var props = PropertiesService.getScriptProperties();
   var active = SpreadsheetApp.getActiveSpreadsheet();
@@ -2607,6 +2619,7 @@ function eodGasEnv_(payload) {
   return {
     secret: props.getProperty('EOD_SHARED_SECRET') || '',
     nowIso: function () { return new Date().toISOString(); },
+    showDailyTabs: function () { return eodShowDailyTabs_(ss); },
     getDaySheet: function (tab) {
       var sheet = ss.getSheetByName(String(tab));
       return sheet ? eodGasSheet_(sheet) : null;

@@ -532,7 +532,7 @@ test('Script v2 submit with expenses omitted: expense rows preserved, proof hash
 
 // ---- MonthlyTemplateAndCalc ---------------------------------------------------------
 
-function rolloverEnv({ duplicate = false, verifyFail = false, lock = true } = {}) {
+function rolloverEnv({ duplicate = false, verifyFail = false, lock = true, hiddenDailyTabs = 0 } = {}) {
   const calls = [];
   const copy = {
     name: 'Jan 2027', url: 'https://example.invalid/jan',
@@ -544,6 +544,7 @@ function rolloverEnv({ duplicate = false, verifyFail = false, lock = true } = {}
       ? [{ item: 'No. 1 Plan', qty: 1 }]
       : [{ item: 'No. 1 Plan', qty: 10 }, { item: 'ERS', qty: 5000 }]),
     countFormulaMismatches: () => 0,
+    countHiddenDailyTabs: () => hiddenDailyTabs,
     checkProtection: () => true,
     getEditors: () => ['eric@example.com', 'manager@example.com'],
     log: (row) => calls.push(`log:${row[1]}:${row[8]}`),
@@ -582,6 +583,8 @@ test('Monthly: pre-checks, duplicate block, lock, copy-only, verify report, log'
   assert.equal(ok.ok, true, ok.error);
   assert.equal(ok.status, 'Done');
   assert.match(ok.report, /Opening matched: 3 \/ 3/);
+  assert.match(ok.report, /Daily tabs: visible/);
+  assert.equal(ok.verify.hiddenDailyTabs, 0);
   assert.deepEqual(r.calls, [
     'copy:Jan 2027', 'rebuild', 'opening', 'editors:2', 'protect',
     'log:rollover:done', 'unlock'
@@ -598,6 +601,13 @@ test('Monthly: pre-checks, duplicate block, lock, copy-only, verify report, log'
   assert.equal(locked.ok, false);
   assert.match(locked.error, /Another run/);
   assert.deepEqual(r.calls, []);
+
+  r = rolloverEnv({ hiddenDailyTabs: 31 });
+  const hidden = context.mtExecuteRollover_(2027, 1, r.env);
+  assert.equal(hidden.ok, false);
+  assert.equal(hidden.verify.hiddenDailyTabs, 31);
+  assert.match(hidden.error, /Daily tabs: 31 hidden/);
+  assert.ok(r.calls.includes('trash'));
 
   r = rolloverEnv({ verifyFail: true });
   const failed = context.mtExecuteRollover_(2027, 1, r.env);
@@ -628,6 +638,24 @@ test('Monthly: TEST Master header Item Name & Model is recognized', () => {
     { item: cols.item, live: cols.live, lifting: cols.lifting, headerRow: cols.headerRow },
     { item: 1, live: 2, lifting: 5, headerRow: 1 }
   );
+});
+
+test('Monthly daily tabs: hidden template copies are shown and existing books repaired', () => {
+  const monthly = fs.readFileSync('apps-script/MonthlyTemplateAndCalc.gs', 'utf8');
+  const eod = fs.readFileSync('apps-script/EodSubmit.gs', 'utf8');
+  assert.match(monthly, /sheet\.setName\(String\(day\)\);[\s\S]{0,220}sheet\.showSheet\(\);/);
+  assert.match(monthly, /copy\.showDailyTabs\(\);[\s\S]{0,500}hiddenDailyTabs: copy\.countHiddenDailyTabs\(\)/);
+  assert.match(eod, /function eodShowDailyTabs_\(ss\)/);
+  assert.match(eod, /showDailyTabs: function \(\) \{ return eodShowDailyTabs_\(ss\); \}/);
+
+  const context = loadGs('apps-script/EodSubmit.gs');
+  let shown = 0;
+  const env = { secret: SECRET, showDailyTabs: () => { shown++; } };
+  assert.equal(context.eodExecute_({ secret: 'wrong' }, env).error, 'Unauthorized.');
+  assert.equal(shown, 0); // no repair before secret validation
+  assert.match(context.eodExecute_({ secret: SECRET, mode: 'unknown' }, env).error,
+    /Unknown mode/);
+  assert.equal(shown, 1); // central endpoint repairs routed workbook
 });
 
 test('Monthly onEdit: exact code match, fill price only if blank, never overwrite', () => {

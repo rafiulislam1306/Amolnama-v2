@@ -152,8 +152,10 @@ function mtVerify_(input) {
   var missingEditors = editorsBefore.filter(function (e) {
     return !editorsAfter[mtClean_(e).toLowerCase()];
   });
+  var hiddenDailyTabs = mtNum_(input.hiddenDailyTabs);
   var failed = mismatches.length > 0
     || mtNum_(input.formulaMismatches) > 0
+    || hiddenDailyTabs > 0
     || input.protectionOk === false
     || missingEditors.length > 0;
   var warnings = (input.warnings || []).slice();
@@ -166,6 +168,7 @@ function mtVerify_(input) {
     openingTotal: (input.expectedOpening || []).length,
     mismatches: mismatches,
     formulaMismatches: mtNum_(input.formulaMismatches),
+    hiddenDailyTabs: hiddenDailyTabs,
     protectionOk: input.protectionOk !== false,
     missingEditors: missingEditors,
     warnings: warnings
@@ -181,6 +184,8 @@ function mtReportText_(targetName, verify) {
     lines.push('Opening mismatch: ' + verify.mismatches.slice(0, 10).join('; '));
   }
   lines.push('Formula mismatches: ' + verify.formulaMismatches);
+  lines.push('Daily tabs: ' + (mtNum_(verify.hiddenDailyTabs)
+    ? verify.hiddenDailyTabs + ' hidden' : 'visible'));
   lines.push('Protection: ' + (verify.protectionOk ? 'OK' : 'check needed'));
   verify.warnings.forEach(function (w) { lines.push('Warning: ' + w); });
   return lines.join('\n');
@@ -272,6 +277,8 @@ function mtExecuteRollover_(year, month, env) {
       expectedOpening: state.opening,
       actualOpening: copy.readOpeningBalances(),
       formulaMismatches: copy.countFormulaMismatches(),
+      hiddenDailyTabs: copy.countHiddenDailyTabs
+        ? copy.countHiddenDailyTabs() : 0,
       protectionOk: copy.checkProtection(),
       editorsBefore: state.editors || [],
       editorsAfter: copy.getEditors(),
@@ -426,6 +433,9 @@ function mtGasCopy_(file, ss) {
       for (var day = 1; day <= days; day++) {
         var sheet = template.copyTo(ss);
         sheet.setName(String(day));
+        // Master_Template is hidden; copyTo inherits that state.
+        // Daily tabs must always be visible in the new month.
+        sheet.showSheet();
         // Keep the day DATE formula correct when the template uses one.
         var g70 = sheet.getRange('G70').getFormula();
         if (g70 && g70.toUpperCase().indexOf('DATE(') !== -1) {
@@ -434,6 +444,21 @@ function mtGasCopy_(file, ss) {
         }
       }
       SpreadsheetApp.flush();
+    },
+    showDailyTabs: function () {
+      var shown = 0;
+      ss.getSheets().forEach(function (sheet) {
+        if (!/^(?:[1-9]|[12]\d|3[01])$/.test(sheet.getName())) return;
+        if (sheet.isSheetHidden()) { sheet.showSheet(); shown++; }
+      });
+      if (shown) SpreadsheetApp.flush();
+      return shown;
+    },
+    countHiddenDailyTabs: function () {
+      return ss.getSheets().filter(function (sheet) {
+        return /^(?:[1-9]|[12]\d|3[01])$/.test(sheet.getName())
+          && sheet.isSheetHidden();
+      }).length;
     },
     writeOpeningBalances: function (opening, year, month) {
       var stockIn = ss.getSheetByName('Stock In');
@@ -635,6 +660,8 @@ function mtExistingMonthResult_(year, month, sourceSsIn) {
   var copyFile = files[0];
   var copySs = SpreadsheetApp.openById(copyFile.getId());
   var copy = mtGasCopy_(copyFile, copySs);
+  // Repair workbooks created before daily tabs were unhidden.
+  copy.showDailyTabs();
   var warnings = [];
   if (files.length > 1) {
     warnings.push(files.length + ' files named "' + targetName
@@ -644,6 +671,7 @@ function mtExistingMonthResult_(year, month, sourceSsIn) {
     expectedOpening: mtReadOpening_(sourceSs),
     actualOpening: copy.readOpeningBalances(),
     formulaMismatches: copy.countFormulaMismatches(),
+    hiddenDailyTabs: copy.countHiddenDailyTabs(),
     protectionOk: copy.checkProtection(),
     editorsBefore: sourceFile.getEditors().map(function (u) { return u.getEmail(); }),
     editorsAfter: copy.getEditors(),
