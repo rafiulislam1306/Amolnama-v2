@@ -364,8 +364,15 @@ async function transition(ctx, act) {
             ? planActivate(loaded.derived) : planRollback(loaded.derived);
         if (!plan.ok) throw new MonthSetupError(plan.error);
         try {
+            const saveCtx = act === 'rollback' ? {
+                ...loaded,
+                targetKey: plan.monthKey,
+                targetLabel: plan.monthLabel,
+                sourceKey: plan.sourceKey,
+                sourceLabel: plan.sourceLabel
+            } : loaded;
             const setup = await saveResult({
-                monthCtx: loaded, actor, act, status: plan.nextStatus || plan.status
+                monthCtx: saveCtx, actor, act, status: plan.nextStatus || plan.status
             });
             return { setup, plan };
         } catch (error) {

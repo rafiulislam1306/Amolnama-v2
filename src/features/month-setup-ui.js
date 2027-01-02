@@ -127,7 +127,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
         const confirmLabel = {
             create: `Confirm create ${d.targetLabel}`,
             activate: `Confirm activate ${d.targetLabel}`,
-            rollback: `Confirm rollback to ${d.sourceLabel}`
+            rollback: `Confirm rollback to ${d.rollbackSourceLabel}`
         }[confirmAction];
 
         // Row status in Manager Tools (no extra reads).
@@ -157,11 +157,11 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             ${verify ? `<div class="ms-meta">Opening ${verify.openingMatched}/${verify.openingTotal} matched · Formula mismatches ${verify.formulaMismatches} · Protection ${verify.protectionOk ? 'OK' : 'check needed'}${setup.duplicate ? ' · Existing sheet' : ''}</div>` : ''}
             ${setup && setup.url ? `<div class="ms-meta"><a href="${escapeHtml(setup.url)}" target="_blank" rel="noopener noreferrer">Open ${escapeHtml(setup.targetName)} sheet</a></div>` : ''}
             ${setup && setup.updatedBy ? `<div class="ms-meta">Last: ${escapeHtml(d.statusLabel)} · ${escapeHtml(setup.updatedBy.name || '')} · ${escapeHtml(String(setup.updatedAt || '').slice(0, 16).replace('T', ' '))}</div>` : ''}
-            ${d.status === 'active' ? `<div class="ms-guide">
+            ${d.canRollback ? `<div class="ms-guide">
                 <h4>Rollback</h4>
                 <ol>
                     <li>Tap Rollback below.</li>
-                                        <li>The ${escapeHtml(d.targetLabel)} sheet is kept, not deleted.</li>
+                    <li>The ${escapeHtml(d.rollbackMonthLabel)} sheet is kept, not deleted.</li>
                 </ol>
             </div>` : ''}
             ${confirmAction ? `<div class="ms-actions">
@@ -172,7 +172,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
                 ${d.canCheckStatus ? `<button type="button" data-ms-check ${busy ? 'disabled' : ''}>Check Status</button>` : ''}
                 ${['created', 'verified', 'rolled-back'].includes(d.status)
                     ? `<button type="button" class="primary" data-ms-activate ${d.canActivate && !busy ? '' : 'disabled'}>Activate ${escapeHtml(d.targetLabel)}</button>` : ''}
-                ${d.canRollback ? `<button type="button" class="danger" data-ms-rollback ${busy ? 'disabled' : ''}>Rollback to ${escapeHtml(d.sourceLabel)}</button>` : ''}
+                ${d.canRollback ? `<button type="button" class="danger" data-ms-rollback ${busy ? 'disabled' : ''}>Rollback to ${escapeHtml(d.rollbackSourceLabel)}</button>` : ''}
             </div>
             ${!d.canCreate && d.createReason ? `<div class="ms-reason">${escapeHtml(d.createReason)}</div>` : ''}
             ${['created', 'verified', 'rolled-back'].includes(d.status) && !d.canActivate && d.activateReason
@@ -265,7 +265,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
                     `${now.targetLabel} Active`);
             } else if (confirmAction === 'rollback') {
                 act(store => store.rollbackMonthSetup({ todayISO }),
-                    `Rolled back to ${now.sourceLabel}.`);
+                    `Rolled back to ${now.rollbackSourceLabel}.`);
             }
         });
     }

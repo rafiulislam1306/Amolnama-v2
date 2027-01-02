@@ -5,6 +5,14 @@
 // No Firestore reads/writes (Spark free tier).
 export const UPDATE_NOTICES = [
     {
+        id: '2027-01-02-month-rollback-protection',
+        date: '2027-01-02',
+        lines: [
+            'Month Setup now always shows Rollback for the active month.',
+            'Daily Sheet tabs are visible and locked except input cells.'
+        ]
+    },
+    {
         id: '2027-01-02-central-endpoint',
         date: '2027-01-02',
         lines: [

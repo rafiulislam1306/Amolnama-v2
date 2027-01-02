@@ -1366,6 +1366,7 @@ function eodExecute_(payload, env) {
   // Repair daily tabs inherited hidden from Master_Template.
   // Only after secret validation; template itself stays hidden.
   if (typeof env.showDailyTabs === 'function') env.showDailyTabs();
+  if (typeof env.repairProtection === 'function') env.repairProtection();
   if (eodMonthAction_(payload)) return eodMonth_(payload, env);
   if (payload.mode === 'submit') return eodSubmit_(payload, env);
   if (payload.mode === 'reversal') return eodReversal_(payload, env);
@@ -2620,6 +2621,10 @@ function eodGasEnv_(payload) {
     secret: props.getProperty('EOD_SHARED_SECRET') || '',
     nowIso: function () { return new Date().toISOString(); },
     showDailyTabs: function () { return eodShowDailyTabs_(ss); },
+    repairProtection: function () {
+      return typeof mtRepairWorkbookProtection_ === 'function'
+        ? mtRepairWorkbookProtection_(ss) : false;
+    },
     getDaySheet: function (tab) {
       var sheet = ss.getSheetByName(String(tab));
       return sheet ? eodGasSheet_(sheet) : null;

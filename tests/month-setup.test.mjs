@@ -14,7 +14,7 @@ const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 const SUBMITTED = { state: 'submitted', locked: true, sheet: { status: 'verified' } };
 const VERIFY_OK = {
     status: 'Done', openingMatched: 3, openingTotal: 3, mismatches: [],
-    formulaMismatches: 0, protectionOk: true, missingEditors: [], warnings: []
+    formulaMismatches: 0, protectionOk: true, missingEditors: [], missingViewers: [], hiddenDailyTabs: 0, warnings: []
 };
 const actor = { uid: 'u1', name: 'Rafi', role: 'super_admin' };
 
@@ -132,6 +132,13 @@ test('derive recovery: Jan 2027 from Dec endpoint when Jan sheet missing', () =>
         endpointConfigured: true
     });
     assert.equal(d.targetKey, '2027-02');
+    assert.equal(d.status, 'not-ready'); // Feb create still gated
+    assert.equal(d.canRollback, true); // Jan Active rollback always visible
+    assert.equal(d.rollbackMonthKey, '2027-01');
+    assert.equal(d.rollbackSourceKey, '2026-12');
+    assert.equal(d.rollbackSourceLabel, 'Dec 2026');
+    assert.equal(planRollback(d).monthKey, '2027-01');
+    assert.equal(planRollback(d).activeMonthKey, '2026-12');
     d = deriveMonthSetup({
         todayISO: '2027-01-02', currentSetup: janDoc('verified'),
         nextSetup: null, currentSheetExists: true,
@@ -201,6 +208,8 @@ test('opening compare + verify report rules', () => {
     assert.equal(verifyReportOk({ ...VERIFY_OK, status: 'Warnings', warnings: ['Negative opening stock: X'] }), true);
     assert.equal(verifyReportOk({ ...VERIFY_OK, status: 'Failed' }), false);
     assert.equal(verifyReportOk({ ...VERIFY_OK, openingTotal: 0, openingMatched: 0 }), false);
+    assert.equal(verifyReportOk({ ...VERIFY_OK, missingViewers: ['manager@example.com'] }), false);
+    assert.equal(verifyReportOk({ ...VERIFY_OK, hiddenDailyTabs: 31 }), false);
     assert.equal(verifyReportOk(null), false);
 });
 
@@ -412,6 +421,9 @@ test('store + UI + wiring contract', () => {
     assert.match(ui, /disabled/);
     assert.doesNotMatch(ui, /New endpoint \+ secret saved in Settings/); // central endpoint
     assert.match(ui, /Rollback to/);
+    assert.match(ui, /d\.canRollback \? `<div class="ms-guide">/);
+    assert.match(ui, /rollbackSourceLabel/);
+    assert.match(store, /targetKey: plan\.monthKey/); // rollback saves Jan doc, not Feb
     assert.ok(!ui.includes('prompt('), 'no prompt dialogs');
     for (const banned of ['setDoc', 'updateDoc', 'runTransaction']) {
         assert.ok(!ui.includes(banned), `ui must not use ${banned}`);

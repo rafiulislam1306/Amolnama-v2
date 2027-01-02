@@ -38,7 +38,7 @@ var MT_REQUIRED_TABS = [
   ['Commission Master', 'Commission']
 ];
 var MT_EDITABLE_RANGES = ['A3:B20', 'C24', 'B25:B34', 'G35',
-  'A39:C53', 'A57:D66'];
+  'A39:C53', 'A57:D66', 'I70'];
 
 function mtClean_(value) {
   return String(value === null || value === undefined ? '' : value)
@@ -152,15 +152,28 @@ function mtVerify_(input) {
   var missingEditors = editorsBefore.filter(function (e) {
     return !editorsAfter[mtClean_(e).toLowerCase()];
   });
+  var viewersAfter = {};
+  (input.viewersAfter || []).forEach(function (e) {
+    viewersAfter[mtClean_(e).toLowerCase()] = true;
+  });
+  // A source viewer preserved as editor also counts as preserved.
+  var missingViewers = (input.viewersBefore || []).filter(function (e) {
+    var key = mtClean_(e).toLowerCase();
+    return !viewersAfter[key] && !editorsAfter[key];
+  });
   var hiddenDailyTabs = mtNum_(input.hiddenDailyTabs);
   var failed = mismatches.length > 0
     || mtNum_(input.formulaMismatches) > 0
     || hiddenDailyTabs > 0
     || input.protectionOk === false
-    || missingEditors.length > 0;
+    || missingEditors.length > 0
+    || missingViewers.length > 0;
   var warnings = (input.warnings || []).slice();
   if (missingEditors.length) {
     warnings.push('Editors not preserved: ' + missingEditors.join(', ') + '.');
+  }
+  if (missingViewers.length) {
+    warnings.push('Viewers not preserved: ' + missingViewers.join(', ') + '.');
   }
   return {
     status: failed ? 'Failed' : (warnings.length ? 'Warnings' : 'Done'),
@@ -171,6 +184,7 @@ function mtVerify_(input) {
     hiddenDailyTabs: hiddenDailyTabs,
     protectionOk: input.protectionOk !== false,
     missingEditors: missingEditors,
+    missingViewers: missingViewers,
     warnings: warnings
   };
 }
@@ -270,8 +284,14 @@ function mtExecuteRollover_(year, month, env) {
     // Copy only from here. Source is never modified.
     copy.rebuildDailyTabs(year, month);
     copy.writeOpeningBalances(state.opening, year, month);
-    copy.preserveEditors(state.editors || []);
-    copy.protectDailyTabs(state.editors || []);
+    if (copy.preserveSharing) {
+      copy.preserveSharing({
+        editors: state.editors || [], viewers: state.viewers || []
+      });
+    } else {
+      copy.preserveEditors(state.editors || []);
+    }
+    copy.protectDailyTabs(state.owner || '');
 
     var verify = mtVerify_({
       expectedOpening: state.opening,
@@ -282,6 +302,8 @@ function mtExecuteRollover_(year, month, env) {
       protectionOk: copy.checkProtection(),
       editorsBefore: state.editors || [],
       editorsAfter: copy.getEditors(),
+      viewersBefore: state.viewers || [],
+      viewersAfter: copy.getViewers ? copy.getViewers() : [],
       warnings: pre.warnings
     });
 
@@ -495,21 +517,57 @@ function mtGasCopy_(file, ss) {
     preserveEditors: function (editors) {
       if (editors && editors.length) file.addEditors(editors);
     },
-    protectDailyTabs: function (editors) {
+    preserveSharing: function (sharing) {
+      var editors = (sharing && sharing.editors) || [];
+      var viewers = (sharing && sharing.viewers) || [];
+      // Exact roles: source editors stay editors, source viewers
+      // (manager/owner view) stay viewers. Owner already owns copy.
+      if (editors.length) file.addEditors(editors);
+      var editorKeys = {};
+      editors.forEach(function (e) {
+        editorKeys[mtClean_(e).toLowerCase()] = true;
+      });
+      var onlyViewers = viewers.filter(function (e) {
+        return !editorKeys[mtClean_(e).toLowerCase()];
+      });
+      if (onlyViewers.length) file.addViewers(onlyViewers);
+    },
+    protectDailyTabs: function (ownerEmail) {
+      var owner = mtClean_(ownerEmail)
+        || (file.getOwner() ? file.getOwner().getEmail() : '');
       ss.getSheets().forEach(function (sheet) {
         var name = sheet.getName();
         var isDaily = /^(?:[1-9]|[12]\d|3[01])$/.test(name);
+        if (!isDaily) {
+          // Preserve non-daily protection; restore warning-only
+          // sheet protection if an older create removed it.
+          var existing = sheet.getProtections(
+            SpreadsheetApp.ProtectionType.SHEET);
+          if (!existing.length) {
+            sheet.protect().setWarningOnly(true)
+              .setDescription(name + ': blue = input, white = auto');
+          }
+          return;
+        }
         sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET)
           .forEach(function (protection) { protection.remove(); });
-        if (isDaily) {
-          var protection = sheet.protect()
-            .setDescription('Daily inputs only. Blue cells are editable.');
-          protection.setUnprotectedRanges(MT_EDITABLE_RANGES.map(function (a1) {
-            return sheet.getRange(a1);
-          }));
-          if (editors && editors.length) protection.addEditors(editors);
-        }
+        var protection = sheet.protect()
+          .setDescription('Daily inputs only. Blue cells are editable.');
+        protection.setWarningOnly(false);
+        protection.setUnprotectedRanges(MT_EDITABLE_RANGES.map(function (a1) {
+          return sheet.getRange(a1);
+        }));
+        // Owner can edit every cell. Other file editors can edit
+        // only the unprotected input ranges; viewers only view.
+        var others = protection.getEditors().map(function (u) {
+          return u.getEmail();
+        }).filter(function (e) {
+          return mtClean_(e).toLowerCase() !== mtClean_(owner).toLowerCase();
+        });
+        if (others.length) protection.removeEditors(others);
+        if (owner) protection.addEditor(owner);
       });
+      SpreadsheetApp.flush();
     },
     readOpeningBalances: function () {
       // Opening written to Stock In must equal previous closing.
@@ -552,21 +610,36 @@ function mtGasCopy_(file, ss) {
     },
     checkProtection: function () {
       var ok = true;
+      var owner = file.getOwner() ? file.getOwner().getEmail() : '';
       ss.getSheets().forEach(function (sheet) {
-        if (!/^(?:[1-9]|[12]\d|3[01])$/.test(sheet.getName())) return;
+        var isDaily = /^(?:[1-9]|[12]\d|3[01])$/.test(sheet.getName());
         var protections = sheet.getProtections(
           SpreadsheetApp.ProtectionType.SHEET);
-        if (!protections.length) { ok = false; return; }
+        if (!isDaily) {
+          if (!protections.length || !protections[0].isWarningOnly()) ok = false;
+          return;
+        }
+        if (protections.length !== 1 || protections[0].isWarningOnly()) {
+          ok = false; return;
+        }
         var unprotected = protections[0].getUnprotectedRanges()
-          .map(function (range) { return range.getA1Notation(); });
-        MT_EDITABLE_RANGES.forEach(function (a1) {
-          if (unprotected.indexOf(a1) === -1) ok = false;
+          .map(function (range) { return range.getA1Notation(); })
+          .sort();
+        var wanted = MT_EDITABLE_RANGES.slice().sort();
+        if (unprotected.join(',') !== wanted.join(',')) ok = false;
+        var editors = protections[0].getEditors().map(function (u) {
+          return mtClean_(u.getEmail()).toLowerCase();
         });
+        if (owner && (editors.length !== 1
+            || editors[0] !== mtClean_(owner).toLowerCase())) ok = false;
       });
       return ok;
     },
     getEditors: function () {
       return file.getEditors().map(function (user) { return user.getEmail(); });
+    },
+    getViewers: function () {
+      return file.getViewers().map(function (user) { return user.getEmail(); });
     },
     log: function (row) {
       var log = ss.getSheetByName('EOD Log');
@@ -620,7 +693,9 @@ function mtGasEnv_(options) {
         sheetNames: ss.getSheets().map(function (s) { return s.getName(); }),
         registryRows: mtReadRegistry_(ss),
         opening: mtReadOpening_(ss),
+        owner: file.getOwner() ? file.getOwner().getEmail() : '',
         editors: file.getEditors().map(function (u) { return u.getEmail(); }),
+        viewers: file.getViewers().map(function (u) { return u.getEmail(); }),
         existingFileNames: existing
       };
     },
@@ -660,8 +735,15 @@ function mtExistingMonthResult_(year, month, sourceSsIn) {
   var copyFile = files[0];
   var copySs = SpreadsheetApp.openById(copyFile.getId());
   var copy = mtGasCopy_(copyFile, copySs);
-  // Repair workbooks created before daily tabs were unhidden.
+  // Repair workbooks created before daily tabs were unhidden,
+  // sharing was preserved, or I70 was editable.
   copy.showDailyTabs();
+  copy.preserveSharing({
+    editors: sourceFile.getEditors().map(function (u) { return u.getEmail(); }),
+    viewers: sourceFile.getViewers().map(function (u) { return u.getEmail(); })
+  });
+  copy.protectDailyTabs(
+    sourceFile.getOwner() ? sourceFile.getOwner().getEmail() : '');
   var warnings = [];
   if (files.length > 1) {
     warnings.push(files.length + ' files named "' + targetName
@@ -675,6 +757,8 @@ function mtExistingMonthResult_(year, month, sourceSsIn) {
     protectionOk: copy.checkProtection(),
     editorsBefore: sourceFile.getEditors().map(function (u) { return u.getEmail(); }),
     editorsAfter: copy.getEditors(),
+    viewersBefore: sourceFile.getViewers().map(function (u) { return u.getEmail(); }),
+    viewersAfter: copy.getViewers(),
     warnings: warnings
   });
   return {
@@ -712,6 +796,17 @@ function mtWorkbookMonthKey_(ssIn) {
       + (titleMonth < 10 ? '0' : '') + titleMonth;
   }
   return '';
+}
+
+function mtRepairWorkbookProtection_(ss) {
+  var file = DriveApp.getFileById(ss.getId());
+  var copy = mtGasCopy_(file, ss);
+  copy.showDailyTabs();
+  if (!copy.checkProtection()) {
+    copy.protectDailyTabs(
+      file.getOwner() ? file.getOwner().getEmail() : '');
+  }
+  return copy.checkProtection();
 }
 
 function mtMonthProbe_(year, month, sourceSs) {

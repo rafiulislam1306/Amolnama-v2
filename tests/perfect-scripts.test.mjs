@@ -539,14 +539,17 @@ function rolloverEnv({ duplicate = false, verifyFail = false, lock = true, hidde
     rebuildDailyTabs: () => calls.push('rebuild'),
     writeOpeningBalances: () => calls.push('opening'),
     preserveEditors: (editors) => calls.push(`editors:${editors.length}`),
-    protectDailyTabs: () => calls.push('protect'),
+    preserveSharing: ({ editors, viewers }) =>
+      calls.push(`share:${editors.length}:${viewers.length}`),
+    protectDailyTabs: (owner) => calls.push(`protect:${owner}`),
     readOpeningBalances: () => (verifyFail
       ? [{ item: 'No. 1 Plan', qty: 1 }]
       : [{ item: 'No. 1 Plan', qty: 10 }, { item: 'ERS', qty: 5000 }]),
     countFormulaMismatches: () => 0,
     countHiddenDailyTabs: () => hiddenDailyTabs,
     checkProtection: () => true,
-    getEditors: () => ['eric@example.com', 'manager@example.com'],
+    getEditors: () => ['eric@example.com'],
+    getViewers: () => ['manager@example.com', 'owner-view@example.com'],
     log: (row) => calls.push(`log:${row[1]}:${row[8]}`),
     trash: () => { calls.push('trash'); return true; },
     renameDoNotUse: () => calls.push('rename')
@@ -568,7 +571,9 @@ function rolloverEnv({ duplicate = false, verifyFail = false, lock = true, hidde
         { item: 'ERS', qty: 5000, price: 1 },
         { item: 'Pair SIM', qty: 0, price: 0 }
       ],
-      editors: ['eric@example.com', 'manager@example.com'],
+      owner: 'eric@example.com',
+      editors: ['eric@example.com'],
+      viewers: ['manager@example.com', 'owner-view@example.com'],
       existingFileNames: duplicate ? ['Jan 2027'] : ['Dec 2026']
     }),
     copyWorkbook: (name) => { calls.push(`copy:${name}`); return copy; }
@@ -586,7 +591,7 @@ test('Monthly: pre-checks, duplicate block, lock, copy-only, verify report, log'
   assert.match(ok.report, /Daily tabs: visible/);
   assert.equal(ok.verify.hiddenDailyTabs, 0);
   assert.deepEqual(r.calls, [
-    'copy:Jan 2027', 'rebuild', 'opening', 'editors:2', 'protect',
+    'copy:Jan 2027', 'rebuild', 'opening', 'share:1:2', 'protect:eric@example.com',
     'log:rollover:done', 'unlock'
   ]);
 
@@ -644,18 +649,24 @@ test('Monthly daily tabs: hidden template copies are shown and existing books re
   const monthly = fs.readFileSync('apps-script/MonthlyTemplateAndCalc.gs', 'utf8');
   const eod = fs.readFileSync('apps-script/EodSubmit.gs', 'utf8');
   assert.match(monthly, /sheet\.setName\(String\(day\)\);[\s\S]{0,220}sheet\.showSheet\(\);/);
-  assert.match(monthly, /copy\.showDailyTabs\(\);[\s\S]{0,500}hiddenDailyTabs: copy\.countHiddenDailyTabs\(\)/);
+  assert.match(monthly, /copy\.showDailyTabs\(\);[\s\S]{0,1200}hiddenDailyTabs: copy\.countHiddenDailyTabs\(\)/);
   assert.match(eod, /function eodShowDailyTabs_\(ss\)/);
   assert.match(eod, /showDailyTabs: function \(\) \{ return eodShowDailyTabs_\(ss\); \}/);
+  assert.match(monthly, /'A39:C53', 'A57:D66', 'I70'/);
+  assert.match(monthly, /file\.addViewers\(onlyViewers\)/);
+  assert.match(monthly, /protection\.removeEditors\(others\)/);
+  assert.match(monthly, /if \(!isDaily\) \{[\s\S]{0,500}setWarningOnly\(true\)/);
+  assert.match(monthly, /function mtRepairWorkbookProtection_\(ss\)/);
+  assert.match(eod, /env\.repairProtection\(\)/);
 
   const context = loadGs('apps-script/EodSubmit.gs');
   let shown = 0;
-  const env = { secret: SECRET, showDailyTabs: () => { shown++; } };
+  const env = { secret: SECRET, showDailyTabs: () => { shown++; }, repairProtection: () => { shown += 10; } };
   assert.equal(context.eodExecute_({ secret: 'wrong' }, env).error, 'Unauthorized.');
   assert.equal(shown, 0); // no repair before secret validation
   assert.match(context.eodExecute_({ secret: SECRET, mode: 'unknown' }, env).error,
     /Unknown mode/);
-  assert.equal(shown, 1); // central endpoint repairs routed workbook
+  assert.equal(shown, 11); // central endpoint repairs routed workbook
 });
 
 test('Monthly onEdit: exact code match, fill price only if blank, never overwrite', () => {

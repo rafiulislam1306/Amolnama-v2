@@ -195,8 +195,10 @@ export function verifyReportOk(verify) {
         && (Number(verify.openingMatched) || 0) === total
         && !(verify.mismatches || []).length
         && (Number(verify.formulaMismatches) || 0) === 0
+        && (Number(verify.hiddenDailyTabs) || 0) === 0
         && verify.protectionOk !== false
-        && !(verify.missingEditors || []).length;
+        && !(verify.missingEditors || []).length
+        && !(verify.missingViewers || []).length;
 }
 
 export function normalizeSetupDoc(data, nextKey) {
@@ -295,11 +297,25 @@ export function deriveMonthSetup({
         : !verified ? 'Activate only after Verified.'
         : '';
 
-    const canRollback = status === 'active' || status === 'verified';
+    // Rollback is always available for the active month, even when
+    // the card target has moved on to next month (Jan Active on
+    // 2 Jan, target Feb Not ready -> Rollback to Dec still shows).
+    const targetRollback = status === 'active' || status === 'verified';
+    const currentRollback = !recovery && currentDoc
+        && currentDoc.status === 'active';
+    const canRollback = targetRollback || currentRollback;
+    const rollbackMonthKey = targetRollback ? targetKey : ctx.currentKey;
+    const rollbackMonthLabel = targetRollback ? targetLabel : ctx.currentLabel;
+    const rollbackSourceKey = targetRollback ? sourceKey : ctx.previousKey;
+    const rollbackSourceLabel = targetRollback ? sourceLabel : ctx.previousLabel;
     const rollbackState = {
         status: 'rolled-back',
-        activeMonthKey: sourceKey,
-        previousLabel: sourceLabel
+        monthKey: rollbackMonthKey,
+        monthLabel: rollbackMonthLabel,
+        activeMonthKey: rollbackSourceKey,
+        sourceKey: rollbackSourceKey,
+        sourceLabel: rollbackSourceLabel,
+        previousLabel: rollbackSourceLabel
     };
 
     const steps = [
@@ -358,6 +374,10 @@ export function deriveMonthSetup({
         canActivate,
         activateReason,
         canRollback,
+        rollbackMonthKey,
+        rollbackMonthLabel,
+        rollbackSourceKey,
+        rollbackSourceLabel,
         rollbackState,
         idempotencyKey: monthIdempotencyKey(targetKey),
         steps
@@ -379,7 +399,7 @@ export function planActivate(derived) {
 export function planRollback(derived) {
     if (!derived) return { ok: false, error: 'Month not found.' };
     if (!derived.canRollback) {
-        return { ok: false, error: 'Rollback only from Verified or Active.' };
+        return { ok: false, error: 'Rollback only from an Active or Verified month.' };
     }
     return { ok: true, ...derived.rollbackState };
 }
@@ -460,6 +480,9 @@ function sanitizeVerify(verify) {
         protectionOk: verify.protectionOk !== false,
         missingEditors: (Array.isArray(verify.missingEditors) ? verify.missingEditors : [])
             .slice(0, 20).map(e => String(e).slice(0, 120)),
+        missingViewers: (Array.isArray(verify.missingViewers) ? verify.missingViewers : [])
+            .slice(0, 20).map(e => String(e).slice(0, 120)),
+        hiddenDailyTabs: Number(verify.hiddenDailyTabs) || 0,
         warnings: (Array.isArray(verify.warnings) ? verify.warnings : [])
             .slice(0, 20).map(w => String(w).slice(0, 200))
     };
