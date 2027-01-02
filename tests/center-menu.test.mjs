@@ -284,3 +284,25 @@ test('center Transactions flush like Items/Stock: single header, no nested card'
     assert.ok(!reports.includes('transactions-summary'));
     assert.match(reports, /personalCountLabel/);
 });
+
+test('center V11 Transactions filter: compact chips, badge, Reset and Show results', () => {
+    const html = fs.readFileSync('index.html', 'utf8');
+    const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
+    assert.match(center, /id="personal-filter-badge" class="ledger-filter-badge"/);
+    assert.match(center, /onclick="resetPersonalFilter\(\)">Reset<\/button>/);
+    assert.match(center, /onclick="toggleLedgerFilters\('personal'\)">Show results<\/button>/);
+    assert.ok(!center.includes('>Reset All</button>'));
+    assert.ok(!center.includes('>Done</button>'));
+    for (const label of ['Type', 'Payment', 'Status', 'Agent', 'Sort']) {
+        assert.match(center, new RegExp(`>${label}<`));
+    }
+    const css = fs.readFileSync('src/style.css', 'utf8');
+    assert.match(css, /Center V11 Transactions filter/);
+    assert.match(css, /\.center-transactions-card \.desk-filter-pill,\s+#tab-report \.center-transactions-card \.ledger-seg-btn \{\s+min-height: 34px; height: 34px; padding: 0 11px;/s);
+    assert.match(css, /\.center-transactions-card \.ledger-advanced-panel \{\s+margin: 12px -18px -12px; padding: 14px 18px 0;/s);
+    assert.match(css, /\.center-transactions-card \.ledger-advanced-footer \{\s+display: flex; gap: 9px; margin: 0 -18px; padding: 11px 18px;/s);
+    assert.match(css, /\.center-transactions-card \.ledger-reset-link \{\s+flex: 0 0 104px; min-height: 46px;/s);
+    assert.match(css, /\.center-transactions-card \.ledger-done-btn \{\s+flex: 1; min-height: 46px;/s);
+    const notices = fs.readFileSync('src/utils/update-notices.js', 'utf8');
+    assert.match(notices, /2027-01-02-center-v11/);
+});

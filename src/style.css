@@ -5146,3 +5146,91 @@ header { box-shadow: var(--shadow-sm); }
     padding-inline: 15px !important;
   }
 }
+
+/* Center V11 Transactions filter (approved preview): compact chips,
+   edge-to-edge panel, active-count badge, Reset · Show results. */
+#tab-report .center-transactions-card .ledger-search-row {
+  gap: 8px; padding: 0;
+}
+#tab-report .center-transactions-card .search-bar {
+  height: 44px; min-height: 44px; border-radius: 13px;
+}
+#tab-report .center-transactions-card .ledger-filter-toggle-btn {
+  min-height: 44px; height: 44px; border-radius: 13px; padding-inline: 13px;
+  position: relative;
+}
+#tab-report .center-transactions-card .ledger-filter-badge {
+  min-width: 20px; height: 20px; padding: 0 5px;
+  background: #075985; color: #fff; font-size: 11px; font-weight: 900;
+}
+#tab-report .center-transactions-card .ledger-filter-bar {
+  padding: 12px 18px; border-bottom: 1px solid var(--hairline);
+}
+#tab-report .center-transactions-card .ledger-advanced-panel {
+  margin: 12px -18px -12px; padding: 14px 18px 0;
+  max-height: none; overflow: visible;
+  border: 0; border-top: 1px solid var(--hairline); border-radius: 0;
+  background: var(--bg-color); box-sizing: border-box;
+}
+#tab-report .center-transactions-card .ledger-filter-grid { gap: 0; }
+#tab-report .center-transactions-card .ledger-filter-field {
+  gap: 0; padding-bottom: 13px;
+}
+#tab-report .center-transactions-card .ledger-filter-label {
+  margin: 0 0 7px; font-size: 10.5px; font-weight: 850;
+  letter-spacing: 0.12em; text-transform: uppercase;
+}
+#tab-report .center-transactions-card .ledger-filter-pills-scroll,
+#tab-report .center-transactions-card .ledger-seg-group {
+  display: flex; flex-wrap: wrap; overflow: visible; gap: 6px; padding: 0;
+}
+#tab-report .center-transactions-card .desk-filter-pill,
+#tab-report .center-transactions-card .ledger-seg-btn {
+  min-height: 34px; height: 34px; padding: 0 11px;
+  border: 1px solid var(--hairline); border-radius: 999px;
+  background: var(--surface-color); color: var(--text-secondary);
+  font-size: 12.5px; font-weight: 700; line-height: 1;
+  box-shadow: none; box-sizing: border-box;
+}
+#tab-report .center-transactions-card .desk-filter-pill.active,
+#tab-report .center-transactions-card .ledger-seg-btn.active {
+  background: #0f2f4a; border-color: #0f2f4a; color: #fff;
+  box-shadow: none;
+}
+#tab-report .center-transactions-card .ledger-filter-row-2col {
+  gap: 10px; padding-bottom: 14px;
+}
+#tab-report .center-transactions-card .ledger-filter-row-2col .ledger-filter-field {
+  padding-bottom: 0;
+}
+#tab-report .center-transactions-card .ledger-filter-select {
+  height: 44px; min-height: 44px; margin-top: 5px;
+  border: 1px solid var(--hairline); border-radius: 12px;
+  background: var(--surface-color); padding: 0 10px;
+  font-size: 13.5px; font-weight: 750;
+}
+#tab-report .center-transactions-card .ledger-advanced-footer {
+  display: flex; gap: 9px; margin: 0 -18px; padding: 11px 18px;
+  background: var(--surface-color); border-top: 1px solid var(--hairline);
+  box-sizing: border-box;
+}
+#tab-report .center-transactions-card .ledger-reset-link {
+  flex: 0 0 104px; min-height: 46px; padding: 0;
+  border: 1px solid var(--hairline); border-radius: 13px;
+  background: var(--surface-color); color: var(--text-secondary);
+  font-size: 14px; font-weight: 800;
+}
+#tab-report .center-transactions-card .ledger-done-btn {
+  flex: 1; min-height: 46px; padding: 0;
+  border: 0; border-radius: 13px; background: #075985; color: #fff;
+  font-size: 14px; font-weight: 850;
+}
+@media (max-width: 360px) {
+  #tab-report .center-transactions-card .ledger-filter-bar { padding-inline: 15px; }
+  #tab-report .center-transactions-card .ledger-advanced-panel {
+    margin-inline: -15px; padding-inline: 15px;
+  }
+  #tab-report .center-transactions-card .ledger-advanced-footer {
+    margin-inline: -15px; padding-inline: 15px;
+  }
+}
