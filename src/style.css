@@ -5222,3 +5222,84 @@ header { box-shadow: var(--shadow-sm); }
     margin-inline: -15px; padding-inline: 15px;
   }
 }
+
+/* Center V13 hero (approved preview): Expected Cash once,
+   MFS + ERS Today below, formula only when Cash Actions moved. */
+#tab-report .center-hero {
+  background: linear-gradient(150deg, #082f4d 0%, #075985 55%, #0e7490 100%);
+  border-radius: 28px; padding: 20px 20px 18px; margin-bottom: 14px;
+  box-shadow: 0 18px 38px rgba(7, 57, 91, 0.30), inset 0 1px 0 rgba(255,255,255,0.18);
+}
+#tab-report .center-hero::before {
+  width: 250px; height: 250px; right: -95px; top: -125px;
+  background: radial-gradient(circle, rgba(255,255,255,0.18), rgba(255,255,255,0) 68%);
+}
+#tab-report .center-hero::after {
+  width: 170px; height: 170px; right: -55px; bottom: -105px;
+  border: 1px solid rgba(255,255,255,0.14);
+}
+#tab-report .center-hero-top h2 { font-size: 1.5rem; font-weight: 850; }
+#tab-report .center-hero #financial-date-label {
+  min-height: 40px; padding: 7px 12px; font-size: 0.78rem; font-weight: 750;
+  background: rgba(255,255,255,0.15); border-color: rgba(255,255,255,0.24);
+  backdrop-filter: blur(6px);
+}
+#tab-report .center-pdf-btn {
+  width: 40px; height: 40px; border-radius: 13px;
+  background: rgba(255,255,255,0.15); border-color: rgba(255,255,255,0.24);
+  backdrop-filter: blur(6px);
+}
+#tab-report .center-hero-status {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 0.75rem; font-weight: 650; color: rgba(255,255,255,0.78);
+  margin: 6px 0 18px !important; min-height: 1em;
+}
+#tab-report .center-hero-status i {
+  width: 7px; height: 7px; flex: none; border-radius: 50%;
+  background: #4ade80; box-shadow: 0 0 0 3px rgba(74,222,128,0.18);
+}
+#tab-report .center-hero-status.is-alert { color: #fde68a; font-weight: 800; }
+#tab-report .center-hero-status.is-alert i {
+  background: #fbbf24; box-shadow: 0 0 0 3px rgba(251,191,36,0.20);
+}
+#tab-report .center-hero-day {
+  margin-left: 2px; padding: 2px 8px; border-radius: 999px;
+  background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.18);
+  font-size: 0.68rem; font-weight: 800; white-space: nowrap;
+}
+#tab-report .center-hero-expected {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: 12px; margin: 0 0 16px;
+}
+#tab-report .center-hero-main-text { min-width: 0; }
+#tab-report .center-hero-label {
+  font-size: 0.69rem; letter-spacing: 0.14em; color: rgba(255,255,255,0.72);
+}
+#tab-report .center-hero-big {
+  font-size: 2.69rem; line-height: 1.04; font-weight: 900;
+  letter-spacing: -0.03em; margin-top: 3px; overflow-wrap: anywhere;
+}
+#tab-report .center-hero-note {
+  flex: none; text-align: right; padding-bottom: 7px;
+  font-size: 0.75rem; font-weight: 700; line-height: 1.35;
+  color: rgba(255,255,255,0.72); white-space: nowrap;
+}
+#tab-report .center-cash-formula {
+  margin: -8px 0 14px; font-size: 0.78rem; font-weight: 700;
+  color: rgba(255,255,255,0.78); font-variant-numeric: tabular-nums;
+}
+#tab-report .center-nums-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#tab-report .center-num {
+  background: rgba(255,255,255,0.13); border-color: rgba(255,255,255,0.17);
+  border-radius: 17px; padding: 11px 6px 10px;
+}
+#tab-report .center-num small {
+  font-size: 0.66rem; letter-spacing: 0.13em; color: rgba(255,255,255,0.72);
+}
+#tab-report .center-num strong { font-size: 1rem; margin-top: 4px; }
+@media (max-width: 360px) {
+  #tab-report .center-hero { padding-inline: 16px; }
+  #tab-report .center-hero #financial-date-label { padding-inline: 9px; font-size: 0.75rem; }
+  #tab-report .center-hero-note { display: none; }
+  #tab-report .center-hero-big { font-size: 2.31rem; }
+}

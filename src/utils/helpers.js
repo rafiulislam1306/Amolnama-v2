@@ -125,6 +125,19 @@ export function centerDateLabel(isoDate, todayIso = getBusinessISODate()) {
     return year === String(todayIso).slice(0, 4) ? short : `${short} ${year}`;
 }
 
+// Center hero status (V13): normal clean, one alert line on
+// offline / pending sync / locked / submitted.
+export function centerHeroStatusText({ offline = false, pending = 0,
+    syncedTime = null, dayLabel = 'Day open' } = {}) {
+    if (offline) return syncedTime
+        ? `Offline · Last synced ${syncedTime}` : 'Offline · Not synced yet';
+    if (pending > 0) return `Pending sync: ${pending}`;
+    if (dayLabel === 'Submitted') return 'Day submitted';
+    if (dayLabel === 'Locked') return 'Day locked';
+    if (dayLabel === 'Check') return 'Day status: Check';
+    return syncedTime ? `Synced ${syncedTime}` : 'Not synced yet';
+}
+
 // Device-local YYYY-MM-DD for formatting an explicit Date object.
 // For "today" use getBusinessISODate() so pickers agree with getStrictDate().
 export function formatLocalISODate(date = new Date()) {

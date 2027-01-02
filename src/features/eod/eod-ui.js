@@ -971,7 +971,7 @@ export function initEodCard() {
         // Manager Tools row status (same read, no extra fetch).
         try {
             window.dispatchEvent(new CustomEvent('amolnama:day-close-status', {
-                detail: { label: dayState && dayState.state === 'submitted'
+                detail: { dateStr, label: dayState && dayState.state === 'submitted'
                     ? 'Submitted' : dayState && dayState.locked
                     ? 'Locked' : 'Not started' }
             }));
@@ -997,7 +997,7 @@ export function initEodCard() {
         } catch (err) {
             try {
                 window.dispatchEvent(new CustomEvent('amolnama:day-close-status',
-                    { detail: { label: 'Check' } }));
+                    { detail: { dateStr, label: 'Check' } }));
             } catch (_) { /* row keeps Not started */ }
             dayStateEl.innerHTML = `<div class="eod-error" role="alert">⚠ ${escapeHtml(err.message || 'Could not load day state.')}</div>`;
             return null;

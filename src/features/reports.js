@@ -2,8 +2,8 @@ import { collection, query, where, getDocs, onSnapshot, doc, getDoc } from "fire
 import { renderLiveFloorTab, autoHealDeskOrphanedTransactions, ensureFreshTodaySession } from './desk.js';
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
-import { getStrictDate, getBusinessISODate, formatToGBDate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, num, roundMoney, debounce, centerDateLabel } from '../utils/helpers.js';
-export { centerDateLabel };
+import { getStrictDate, getBusinessISODate, formatToGBDate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, num, roundMoney, debounce, centerDateLabel, centerHeroStatusText } from '../utils/helpers.js';
+export { centerDateLabel, centerHeroStatusText };
 import { isSessionForDate, txBelongsToDeskOnDate, isDesklessTransaction } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal } from '../utils/ui-helpers.js';
 import { getPhysicalItems, getNormalizedTrackAs, getOpeningStockFor } from './inventory.js';
@@ -30,6 +30,7 @@ import {
 import { isManagerRole } from '../utils/roles.js';
 
 const userCurrency = '৳';
+let centerPdfTotals = null;
 // Coerce type-confused stored values (audit P0-3) and cap at paisa precision.
 const fmt = (val) => num(val).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 // Display standard: ৳ prefix, sign before symbol (+৳500 / -৳500).
@@ -152,7 +153,25 @@ export function pickLatestEodReport(reports = []) {
 // --- Last-synced indicator + live-region status (created dynamically; the
 // report card container is re-rendered, so this lives as its sibling).
 let lastSyncedAt = null;
+let centerHeroOffline = false;
+const centerDayStatusByDate = new Map();
+// Day status reuses the Day Close day-state read (same event as
+// Manager Tools) — no extra Firestore read for the hero. Dates
+// never loaded by Day Close stay "Day open".
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('amolnama:day-close-status', (e) => {
+        const label = e.detail?.label;
+        const dateStr = e.detail?.dateStr;
+        if (!label || !dateStr) return;
+        centerDayStatusByDate.set(dateStr, label);
+        updateLastSyncedDisplay();
+    });
+}
 export function updateLastSyncedDisplay({ offline = false } = {}) {
+    if (offline) centerHeroOffline = true;
+    else if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        centerHeroOffline = false;
+    }
     if (typeof document === 'undefined' || typeof document.createElement !== 'function') return;
     const banner = document.getElementById('offline-banner');
     if (banner && typeof banner.setAttribute === 'function') {
@@ -161,22 +180,35 @@ export function updateLastSyncedDisplay({ offline = false } = {}) {
     }
     let el = document.getElementById('report-last-synced');
     if (!el) {
-        const anchor = document.getElementById('report-profile-card-container')
-            || document.getElementById('report-profile-card-container');
+        const anchor = document.getElementById('report-profile-card-container');
         if (!anchor || !anchor.parentNode || typeof anchor.parentNode.insertBefore !== 'function') return;
-        el = document.createElement('div');
+        el = document.createElement('p');
         el.id = 'report-last-synced';
+        el.className = 'center-hero-status';
         el.setAttribute('role', 'status');
         el.setAttribute('aria-live', 'polite');
-        el.style.cssText = 'font-size: 0.72rem; font-weight: 600; color: var(--text-secondary); margin: 0 2px 10px;';
         anchor.parentNode.insertBefore(el, anchor);
     }
-    const timeText = lastSyncedAt
-        ? new Date(lastSyncedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Dhaka' })
+    const syncedTime = lastSyncedAt
+        ? new Date(lastSyncedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dhaka' })
         : null;
-    el.textContent = offline
-        ? (timeText ? `Offline — showing queued data · Last synced ${timeText}` : 'Offline — showing queued data · Not synced yet')
-        : (timeText ? `Last synced ${timeText}` : 'Not synced yet');
+    const queued = safeStorageGetJson('amolnama_offline_txs', []);
+    const pending = Math.max(
+        Array.isArray(queued) ? queued.length : 0,
+        (AppState.transactions || []).filter(tx => tx && tx.isPending).length);
+    const picker = document.getElementById('report-date-picker');
+    const dateStr = formatToGBDate(picker?.value || getBusinessISODate());
+    const dayLabel = centerDayStatusByDate.get(dateStr) || 'Day open';
+    const isToday = (picker?.value || getBusinessISODate()) === getBusinessISODate();
+    const dayPill = dayLabel === 'Not started' ? 'Day open' : dayLabel;
+    const isOffline = centerHeroOffline
+        || (typeof navigator !== 'undefined' && navigator.onLine === false);
+    const alert = isOffline || pending > 0
+        || dayLabel === 'Submitted' || dayLabel === 'Locked' || dayLabel === 'Check';
+    el.classList.toggle('is-alert', alert);
+    el.innerHTML = `<i aria-hidden="true"></i><span>${escapeHtml(centerHeroStatusText({
+        offline: isOffline, pending, syncedTime, dayLabel
+    }))}</span>${alert || !isToday ? '' : `<span class="center-hero-day">${escapeHtml(dayPill)}</span>`}`;
 }
 
 function markSyncedNow() {
@@ -769,22 +801,30 @@ export async function renderPersonalReport() {
         `;
     }).join('');
     
-    // Hero card (V3): Expected Cash big, then Cash / MFS / ERS.
-    // Cash Actions detail stays one tap away on Expected Cash —
-    // Expected = Cash + Cash Actions, and PDF reads the same ids.
+    // Hero card (V13): Expected Cash once, then MFS / ERS Today.
+    // Cash Actions detail stays one tap away on Expected Cash.
+    // Formula shows only when Cash Actions moved the total, so the
+    // amount is never duplicated. PDF reads centerPdfTotals.
+    centerPdfTotals = {
+        cashSales: myCash, cashActions: floorManagerDrops,
+        expected: expectedCenterCash, mfs: myMfs, ers: myErsTotal
+    };
     const cardContainer = document.getElementById('report-profile-card-container');
     if (cardContainer) {
         const signed = (v) => v < 0 ? `-৳${fmt(Math.abs(v))}` : `৳${fmt(v)}`;
+        const cashFormula = floorManagerDrops === 0 ? '' : `
+            <p class="center-cash-formula">Cash sales ${signed(myCash)} ${floorManagerDrops < 0 ? '−' : '+'} Cash actions ${signed(Math.abs(floorManagerDrops))}</p>`;
         cardContainer.innerHTML = `
-            <button type="button" class="center-hero-expected" aria-expanded="${centerCashActionsExpanded ? 'true' : 'false'}" aria-controls="center-cash-accordion" onclick="toggleCenterCashActions()">
-                <span class="center-hero-label">Expected Cash</span>
-                <span id="center-tot-expected" class="center-hero-big tabular-nums">${signed(expectedCenterCash)}</span>
-                <svg id="center-cash-chevron" class="center-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: ${centerCashActionsExpanded ? 'rotate(180deg)' : 'rotate(0deg)'};"><path d="m6 9 6 6 6-6"/></svg>
-            </button>
-            <div class="center-nums">
-                <div class="center-num"><small>Cash</small><strong id="tot-cash-sales" class="tabular-nums">${signed(myCash)}</strong></div>
+            <button type="button" class="center-hero-expected" aria-label="Expected Cash. Tap for cash detail" aria-expanded="${centerCashActionsExpanded ? 'true' : 'false'}" aria-controls="center-cash-accordion" onclick="toggleCenterCashActions()">
+                <span class="center-hero-main-text">
+                    <span class="center-hero-label">Expected Cash</span>
+                    <span id="center-tot-expected" class="center-hero-big tabular-nums">${signed(expectedCenterCash)}</span>
+                </span>
+                <span class="center-hero-note">Tap for<br>cash detail ›</span>
+            </button>${cashFormula}
+            <div class="center-nums center-nums-two">
                 <div class="center-num"><small>MFS</small><strong id="tot-mfs" class="tabular-nums">${signed(myMfs)}</strong></div>
-                <div class="center-num"><small>ERS</small><strong id="tot-ers" class="tabular-nums">${signed(myErsTotal)}</strong></div>
+                <div class="center-num"><small>ERS Today</small><strong id="tot-ers" class="tabular-nums">${signed(myErsTotal)}</strong></div>
             </div>
             <div id="center-cash-accordion" class="center-cash-actions" style="display: ${centerCashActionsExpanded ? 'flex' : 'none'}; flex-direction: column; gap: 8px;">
                 <div class="center-cash-actions-row">
@@ -804,7 +844,6 @@ export async function renderPersonalReport() {
         if (color) el.style.color = color;
     };
     setLiveTotal('report-total-all', roundMoney(myCash + myMfs));
-    setLiveTotal('tot-cash-sales', myCash);
     setLiveTotal('tot-mfs', myMfs);
     setLiveTotal('tot-ers', myErsTotal);
 
@@ -1057,12 +1096,21 @@ async function executeDownloadReportAsPDF(mode, prefix) {
         } else {
             deskName = "Center Ledger";
             
-            mgrDrops = document.getElementById('center-tot-drops')?.textContent?.replace('৳', '') || "0";
-            expected = document.getElementById('center-tot-expected')?.textContent?.replace('৳', '') || "0";
-            
-            cashSales = document.getElementById('tot-cash-sales')?.textContent?.replace('৳', '') || "0";
-            mfsTotal = document.getElementById('tot-mfs')?.textContent?.replace('৳', '') || "0";
-            ersTotal = document.getElementById('tot-ers')?.textContent?.replace('৳', '') || "0";
+            // V13: Cash tile removed (duplicate of Expected Cash);
+            // PDF uses the exact totals from the last Center render.
+            if (centerPdfTotals) {
+                const pdfMoney = (v) => `${v < 0 ? '-' : ''}${fmt(Math.abs(v))}`;
+                cashSales = pdfMoney(centerPdfTotals.cashSales);
+                mgrDrops = pdfMoney(centerPdfTotals.cashActions);
+                expected = pdfMoney(centerPdfTotals.expected);
+                mfsTotal = pdfMoney(centerPdfTotals.mfs);
+                ersTotal = pdfMoney(centerPdfTotals.ers);
+            } else {
+                mgrDrops = document.getElementById('center-tot-drops')?.textContent?.replace('৳', '') || "0";
+                expected = document.getElementById('center-tot-expected')?.textContent?.replace('৳', '') || "0";
+                mfsTotal = document.getElementById('tot-mfs')?.textContent?.replace('৳', '') || "0";
+                ersTotal = document.getElementById('tot-ers')?.textContent?.replace('৳', '') || "0";
+            }
         }
 
         let safeDeskName = deskName.replace(/[^a-zA-Z0-9_-]+/g, '_');

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { managerToolTabs, nextCenterMenuTab, canSeeFloorStock } from '../src/features/center-menu.js';
 import { handoverHeader } from '../src/features/eod/handover-ui.js';
+import { centerHeroStatusText } from '../src/utils/helpers.js';
 
 test('manager tools V9: Day Close, Stock In, Month Setup rows with status', () => {
     const tabs = managerToolTabs({ role: 'admin', eodEnabled: true, monthEnabled: true });
@@ -56,7 +57,7 @@ test('handover header V9: manager progress, agent own status', () => {
     assert.match(ui, /data-ho-card-toggle/);
 });
 
-test('center V9 layout: hero, handover, tools, open Items Stock Transactions', () => {
+test('center layout: hero, handover, tools, open Items Stock Transactions', () => {
     const html = fs.readFileSync('index.html', 'utf8');
     const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
     const order = [
@@ -94,7 +95,7 @@ test('center V9 layout: hero, handover, tools, open Items Stock Transactions', (
     let last = -1;
     for (const marker of order) {
         const at = center.indexOf(marker);
-        assert.ok(at > last, `${marker} out of V9 order`);
+        assert.ok(at > last, `${marker} out of Center order`);
         last = at;
     }
     // No Report wrapper, no tabs, no separate In/Out columns.
@@ -145,7 +146,7 @@ test('center V9 layout: hero, handover, tools, open Items Stock Transactions', (
     assert.match(css, /#floor-stock-list:not\(\.show-all\) > \.report-stock-row:nth-child\(n\+5\)/);
 });
 
-test('center V9: Stock manager only, signed In/Out, hero + PDF preserved', () => {
+test('center V13: Stock manager only, signed In/Out, hero + PDF preserved', () => {
     for (const role of ['admin', 'super_admin', 'Super Admin', 'manager', 'owner']) {
         assert.equal(canSeeFloorStock({ role }), true, role);
     }
@@ -154,12 +155,15 @@ test('center V9: Stock manager only, signed In/Out, hero + PDF preserved', () =>
     }
     assert.equal(canSeeFloorStock({ role: 'manager', approved: false }), false);
     const reports = fs.readFileSync('src/features/reports.js', 'utf8');
-    assert.ok(reports.indexOf('center-hero-big') < reports.indexOf('class="center-nums"'));
+    assert.ok(reports.indexOf('center-hero-big') < reports.indexOf('center-nums-two'));
     assert.match(reports, /center-hero-label">Expected Cash/);
-    for (const id of ['tot-cash-sales', 'tot-mfs', 'tot-ers',
+    for (const id of ['tot-mfs', 'tot-ers',
         'center-tot-expected', 'center-tot-drops', 'center-cash-accordion']) {
         assert.ok(reports.includes(`id="${id}"`), id);
     }
+    assert.ok(!reports.includes('id="tot-cash-sales"'));
+    assert.match(reports, /centerPdfTotals = \{/);
+    assert.match(reports, /cashSales = pdfMoney\(centerPdfTotals\.cashSales\)/);
     assert.match(fs.readFileSync('index.html', 'utf8'),
         /downloadReportAsPDF\('tab-report', 'Center_Report'\)/);
     assert.ok(!reports.includes('Sales Dashboard'));
@@ -178,7 +182,7 @@ test('center V9: Stock manager only, signed In/Out, hero + PDF preserved', () =>
     assert.match(reports, /#floor-stock-list > \.report-stock-row/);
     assert.match(reports, /#inventory-list > div/);
     const notices = fs.readFileSync('src/utils/update-notices.js', 'utf8');
-    assert.match(notices, /2027-01-02-center-v10/);
+    assert.match(notices, /2027-01-02-center-v13/);
 });
 
 test('center V9: date pill label', async () => {
@@ -310,4 +314,42 @@ test('center V11 Transactions filter: compact chips, badge, Reset and Show resul
     assert.match(css, /\.center-transactions-card \.ledger-done-btn \{\s+flex: 1; min-height: 46px;/s);
     const notices = fs.readFileSync('src/utils/update-notices.js', 'utf8');
     assert.match(notices, /2027-01-02-center-v11/);
+});
+
+
+test('center V13 hero: Expected Cash once, MFS + ERS Today, formula conditional', () => {
+    const html = fs.readFileSync('index.html', 'utf8');
+    const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
+    // Date pill before PDF, as previewed.
+    assert.ok(center.indexOf('id="financial-date-label"')
+        < center.indexOf('class="center-pdf-btn"'));
+    assert.match(center, /class="center-hero-status"/);
+    const reports = fs.readFileSync('src/features/reports.js', 'utf8');
+    assert.match(reports, /Tap for<br>cash detail ›/);
+    assert.match(reports, /floorManagerDrops === 0 \? ''/);
+    assert.match(reports, /Cash sales \$\{signed\(myCash\)\}/);
+    assert.match(reports, /Cash actions \$\{signed\(Math\.abs\(floorManagerDrops\)\)\}/);
+    assert.match(reports, /<small>MFS<\/small>/);
+    assert.match(reports, /<small>ERS Today<\/small>/);
+    assert.ok(!reports.includes('<small>Cash</small>'));
+    assert.ok(!reports.includes('<small>ERS</small>'));
+    assert.equal((reports.match(/center-hero-label">Expected Cash/g) || []).length, 1);
+    const css = fs.readFileSync('src/style.css', 'utf8');
+    assert.match(css, /Center V13 hero/);
+    assert.match(css, /\.center-nums-two \{ grid-template-columns: repeat\(2,/);
+    assert.match(css, /\.center-hero-status\.is-alert/);
+    assert.match(css, /\.center-hero-note \{ display: none; \}/);
+    // Status text: normal clean, exceptions one alert line.
+    assert.equal(centerHeroStatusText({ syncedTime: '14:48' }), 'Synced 14:48');
+    assert.equal(centerHeroStatusText({}), 'Not synced yet');
+    assert.equal(centerHeroStatusText({ offline: true, syncedTime: '14:48' }),
+        'Offline · Last synced 14:48');
+    assert.equal(centerHeroStatusText({ pending: 2, syncedTime: '14:48' }),
+        'Pending sync: 2');
+    assert.equal(centerHeroStatusText({ dayLabel: 'Locked' }), 'Day locked');
+    assert.equal(centerHeroStatusText({ dayLabel: 'Submitted' }), 'Day submitted');
+    // Day status reuses Day Close read via event, with date.
+    assert.match(reports, /amolnama:day-close-status/);
+    const eod = fs.readFileSync('src/features/eod/eod-ui.js', 'utf8');
+    assert.match(eod, /detail: \{ dateStr, label:/);
 });
