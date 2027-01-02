@@ -578,6 +578,10 @@ test('monthConnect: Admin only, exact source, registry self-register guard', () 
         nextKey: '2027-01', currentKey: '2026-12', actor
     });
     assert.equal(payload.action, 'monthConnect');
+    assert.equal(payload.mode, 'monthConnect');
+    assert.match(parseMonthConnectResult(
+        { ok: false, error: 'Unknown mode.' }, '2026-12').error,
+        /Script version old/);
     assert.equal(payload.fromMonthKey, '2026-12');
     assert.equal(parseMonthConnectResult({
         ok: true, connected: true, sourceMonthKey: '2026-12',
@@ -596,7 +600,8 @@ test('monthConnect: Admin only, exact source, registry self-register guard', () 
         action: 'monthConnect',
         actor: { uid: 'u2', name: 'Manager', role: 'manager' }
     }), env).error, /Admin only/);
-    const ok = ctx.eodExecute_(monthPayload({ action: 'monthConnect' }), env);
+    const ok = ctx.eodExecute_(monthPayload({
+        action: 'monthConnect', mode: 'monthConnect' }), env);
     assert.equal(ok.connected, true);
     assert.deepEqual(calls, ['2026-12']);
     const eod = read('apps-script/EodSubmit.gs');

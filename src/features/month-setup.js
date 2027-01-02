@@ -509,6 +509,7 @@ export function buildMonthPayload(action, { nextKey, currentKey, actor = {}, pro
     return {
         v: 1,
         action,
+        mode: action,
         monthKey: parsed.key,
         year: parsed.year,
         month: parsed.month,
@@ -530,7 +531,13 @@ export function parseMonthConnectResult(data, sourceKey) {
     const parsed = parseMonthKey(sourceKey);
     if (!parsed || !data || data.ok !== true || data.connected !== true
         || data.sourceMonthKey !== parsed.key) {
-        return { ok: false, error: String((data && data.error) || 'Connect failed. Nothing changed.').slice(0, 300) };
+        const raw = String((data && data.error) || 'Connect failed. Nothing changed.');
+        // Old deployed script predates monthConnect and answers
+        // "Unknown mode." — name the exact fix instead of the jargon.
+        const error = /unknown mode/i.test(raw)
+            ? 'Script version old. Paste latest EodSubmit.gs, deploy New version, then Connect again.'
+            : raw;
+        return { ok: false, error: error.slice(0, 300) };
     }
     return { ok: true, connected: true, sourceMonthKey: parsed.key,
         targetName: String(data.targetName || parsed.label).slice(0, 60),
@@ -543,6 +550,7 @@ export function buildMonthSharePayload({ monthKey, recipient, actor = {} } = {})
     return {
         v: 1,
         action: 'monthShare',
+        mode: 'monthShare',
         monthKey: parsed.key,
         year: parsed.year,
         month: parsed.month,

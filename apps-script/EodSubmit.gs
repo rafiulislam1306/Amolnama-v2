@@ -1475,7 +1475,9 @@ function eodExecute_(payload, env) {
   if (eodStockMode_(payload) === 'stockInReversal') {
     return eodStockInReversal_(payload, env);
   }
-  return { ok: false, error: 'Unknown mode.' };
+  return { ok: false, error: 'Unknown mode: '
+    + eodClean_(payload.action || payload.mode).slice(0, 40)
+    + '. Update EodSubmit.gs and deploy a new version.' };
 }
 
 function eodWorkbookMonthKey_(env, sheet) {
