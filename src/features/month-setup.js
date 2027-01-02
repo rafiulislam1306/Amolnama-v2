@@ -416,8 +416,21 @@ export function deriveMonthSetup({
         }
     ];
 
+    const nextStep = status === 'failed'
+        ? 'Next: tap Check Status. Retry is safe.'
+        : status === 'creating' ? 'Next: wait, then tap Check Status.'
+        : ['created', 'verified'].includes(status)
+            ? `Next: Activate ${targetLabel}.`
+        : status === 'rolled-back'
+            ? `Next: Connect ${sourceLabel} sheet, Day Close last day submit, then Activate ${targetLabel}.`
+        : status === 'active' || canRollback
+            ? 'Next: Day Close submit. Month Setup done.'
+        : canCreate ? `Next: Create ${targetLabel} sheet.`
+        : createReason ? `Next: ${createReason}` : 'Next: Check Status.';
+
     return {
         ...ctx,
+        nextStep,
         recovery,
         targetKey,
         targetLabel,

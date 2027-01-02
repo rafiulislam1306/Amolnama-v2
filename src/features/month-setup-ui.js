@@ -45,16 +45,17 @@ const STYLE = `<style>
 .ms-confirm{display:flex;gap:8px;align-items:center;min-height:48px;margin-top:10px;font-weight:700;font-size:.92rem;cursor:pointer}
 .ms-confirm input{width:20px;height:20px;flex:none}
 .ms-error{margin-top:12px;border:1px solid #b91c1c;border-radius:12px;padding:12px;color:#b91c1c;font-weight:700}
+.ms-next{margin-top:10px;border-radius:12px;padding:10px 12px;background:rgba(21,128,61,.08);font-weight:800}
 .ms-notice{margin-top:12px;border:1px solid #15803d;border-radius:12px;padding:12px;color:#15803d;font-weight:700}
 .ms-meta{color:var(--text-secondary);font-size:.84rem;font-weight:600;margin-top:10px}
 .ms-meta a{color:#0369a1;font-weight:800}
 .ms-share{border:1px solid var(--border-color);border-radius:12px;padding:10px 14px;margin-top:12px}
 .ms-share h4{margin:0 0 4px;font-size:.92rem}
-.ms-share-row{display:flex;align-items:center;gap:10px;min-height:52px}
+.ms-share-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;min-height:52px;padding:6px 0}
 .ms-share-row+.ms-share-row{border-top:1px solid var(--border-color)}
-.ms-share-main{min-width:0;flex:1}
+.ms-share-main{min-width:170px;flex:1 1 170px}
 .ms-share-name{font-weight:800;font-size:.92rem}
-.ms-share-detail{color:var(--text-secondary);font-size:.8rem;font-weight:600;overflow-wrap:anywhere}
+.ms-share-detail{color:var(--text-secondary);font-size:.8rem;font-weight:600;overflow-wrap:break-word}
 .ms-share-status{font-size:.8rem;font-weight:800;white-space:nowrap}
 .ms-share button{min-height:44px;border-radius:10px;padding:0 14px;font-weight:800;cursor:pointer;border:1px solid var(--border-color);background:var(--surface-color);color:var(--text-primary)}
 .ms-share button:disabled{opacity:.45;cursor:default}
@@ -178,7 +179,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
                 <span class="ms-pill ${PILL_CLASS[d.status] || ''}">${escapeHtml(loaded ? d.statusLabel : 'Check')}</span>
                 <span class="ms-chev" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
             </button>`}
-            ${cardOpen ? `<div class="ms-sub">${escapeHtml(headerSummary(d))}</div>` : ''}
+            ${cardOpen ? `<div class="ms-sub">${escapeHtml(headerSummary(d))}</div><div class="ms-next">${escapeHtml(d.nextStep || '')}</div>` : ''}
             ${error ? `<div class="ms-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
             ${notice ? `<div class="ms-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
             ${cardOpen ? `
