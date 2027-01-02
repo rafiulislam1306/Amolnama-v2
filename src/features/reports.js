@@ -2,8 +2,8 @@ import { collection, query, where, getDocs, onSnapshot, doc, getDoc } from "fire
 import { renderLiveFloorTab, autoHealDeskOrphanedTransactions, ensureFreshTodaySession } from './desk.js';
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
-import { getStrictDate, getBusinessISODate, formatToGBDate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, num, roundMoney, debounce, centerDateLabel, centerHeroStatusText } from '../utils/helpers.js';
-export { centerDateLabel, centerHeroStatusText };
+import { getStrictDate, getBusinessISODate, formatToGBDate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, num, roundMoney, debounce, centerDateLabel, centerHeroSyncState } from '../utils/helpers.js';
+export { centerDateLabel, centerHeroSyncState };
 import { isSessionForDate, txBelongsToDeskOnDate, isDesklessTransaction } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal } from '../utils/ui-helpers.js';
 import { getPhysicalItems, getNormalizedTrackAs, getOpeningStockFor } from './inventory.js';
@@ -154,6 +154,7 @@ export function pickLatestEodReport(reports = []) {
 // report card container is re-rendered, so this lives as its sibling).
 let lastSyncedAt = null;
 let centerHeroOffline = false;
+let centerHeroSyncing = false;
 const centerDayStatusByDate = new Map();
 // Day status reuses the Day Close day-state read (same event as
 // Manager Tools) — no extra Firestore read for the hero. Dates
@@ -164,6 +165,12 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
         const dateStr = e.detail?.dateStr;
         if (!label || !dateStr) return;
         centerDayStatusByDate.set(dateStr, label);
+        updateLastSyncedDisplay();
+    });
+    window.addEventListener('offline', () => updateLastSyncedDisplay({ offline: true }));
+    window.addEventListener('online', () => {
+        centerHeroOffline = false;
+        centerHeroSyncing = true;
         updateLastSyncedDisplay();
     });
 }
@@ -199,19 +206,31 @@ export function updateLastSyncedDisplay({ offline = false } = {}) {
     const picker = document.getElementById('report-date-picker');
     const dateStr = formatToGBDate(picker?.value || getBusinessISODate());
     const dayLabel = centerDayStatusByDate.get(dateStr) || 'Day open';
-    const isToday = (picker?.value || getBusinessISODate()) === getBusinessISODate();
-    const dayPill = dayLabel === 'Not started' ? 'Day open' : dayLabel;
+    const isLocked = dayLabel === 'Locked' || dayLabel === 'Submitted';
+    const hero = document.getElementById('center-hero');
+    if (hero) {
+        hero.classList.toggle('is-locked', isLocked);
+        hero.setAttribute('aria-label',
+            `Center summary, day ${isLocked ? 'locked' : 'open'}`);
+    }
     const isOffline = centerHeroOffline
         || (typeof navigator !== 'undefined' && navigator.onLine === false);
-    const alert = isOffline || pending > 0
-        || dayLabel === 'Submitted' || dayLabel === 'Locked' || dayLabel === 'Check';
-    el.classList.toggle('is-alert', alert);
-    el.innerHTML = `<i aria-hidden="true"></i><span>${escapeHtml(centerHeroStatusText({
-        offline: isOffline, pending, syncedTime, dayLabel
-    }))}</span>${alert || !isToday ? '' : `<span class="center-hero-day">${escapeHtml(dayPill)}</span>`}`;
+    const sync = centerHeroSyncState({
+        offline: isOffline, pending,
+        syncing: centerHeroSyncing, syncedTime
+    });
+    el.dataset.state = sync.state;
+    const icons = {
+        synced: '<svg class="sync-icon i-synced" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.4 12.3 2.4 2.4 4.9-5.2"/></svg>',
+        syncing: '<svg class="sync-icon i-syncing" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v5h-5"/></svg>',
+        pending: '<svg class="sync-icon i-pending" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>',
+        offline: '<svg class="sync-icon i-offline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 18.5h10.7a4.3 4.3 0 0 0 .9-8.5A6 6 0 0 0 6.6 8.6"/><path d="M5 5l14 14"/></svg>'
+    };
+    el.innerHTML = `${icons[sync.state]}<b>${escapeHtml(sync.title)}</b>${sync.detail ? `<span>${escapeHtml(sync.detail)}</span>` : ''}`;
 }
 
 function markSyncedNow() {
+    centerHeroSyncing = false;
     lastSyncedAt = Date.now();
     updateLastSyncedDisplay();
 }
@@ -801,7 +820,7 @@ export async function renderPersonalReport() {
         `;
     }).join('');
     
-    // Hero card (V13): Expected Cash once, then MFS / ERS Today.
+    // Hero card (V15): Expected Cash once, then MFS / ERS Today.
     // Cash Actions detail stays one tap away on Expected Cash.
     // Formula shows only when Cash Actions moved the total, so the
     // amount is never duplicated. PDF reads centerPdfTotals.
@@ -1806,6 +1825,8 @@ export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
 
     if (txListenerUnsubscribe) { txListenerUnsubscribe(); txListenerUnsubscribe = null; }
     activeTxListenerDate = null;
+    centerHeroSyncing = true;
+    updateLastSyncedDisplay();
 
     const applyRawTransactions = (rawList, { synced = true } = {}) => {
         // --- OFFLINE MODE: MERGE LOCAL TRANSACTIONS (deduped, P1-7) ---
@@ -1821,6 +1842,7 @@ export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
         });
         AppState.transactions = merged.transactions;
         AppState.trashTransactions = merged.trashTransactions;
+        centerHeroSyncing = false;
         if (synced) markSyncedNow(); else updateLastSyncedDisplay({ offline: true });
         handleRender();
     };
@@ -1872,8 +1894,10 @@ export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
                 applyRawTransactions([], { synced: false });
             }
         );
-    } catch (e) { 
-        console.error("Critical Sync Error:", e); 
+    } catch (e) {
+        centerHeroSyncing = false;
+        updateLastSyncedDisplay({ offline: true });
+        console.error("Critical Sync Error:", e);
     }
 }
 

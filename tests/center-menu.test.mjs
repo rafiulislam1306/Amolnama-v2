@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { managerToolTabs, nextCenterMenuTab, canSeeFloorStock } from '../src/features/center-menu.js';
 import { handoverHeader } from '../src/features/eod/handover-ui.js';
-import { centerHeroStatusText } from '../src/utils/helpers.js';
+import { centerHeroSyncState, centerHeroStatusText } from '../src/utils/helpers.js';
 
 test('manager tools V9: Day Close, Stock In, Month Setup rows with status', () => {
     const tabs = managerToolTabs({ role: 'admin', eodEnabled: true, monthEnabled: true });
@@ -317,7 +317,7 @@ test('center V11 Transactions filter: compact chips, badge, Reset and Show resul
 });
 
 
-test('center V13 hero: Expected Cash once, MFS + ERS Today, formula conditional', () => {
+test('center V15 hero: Expected Cash once, MFS + ERS Today, formula conditional', () => {
     const html = fs.readFileSync('index.html', 'utf8');
     const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
     // Date pill before PDF, as previewed.
@@ -337,17 +337,32 @@ test('center V13 hero: Expected Cash once, MFS + ERS Today, formula conditional'
     const css = fs.readFileSync('src/style.css', 'utf8');
     assert.match(css, /Center V13 hero/);
     assert.match(css, /\.center-nums-two \{ grid-template-columns: repeat\(2,/);
-    assert.match(css, /\.center-hero-status\.is-alert/);
     assert.match(css, /\.center-hero-note \{ display: none; \}/);
-    // Status text: normal clean, exceptions one alert line.
-    assert.equal(centerHeroStatusText({ syncedTime: '14:48' }), 'Synced 14:48');
-    assert.equal(centerHeroStatusText({}), 'Not synced yet');
-    assert.equal(centerHeroStatusText({ offline: true, syncedTime: '14:48' }),
-        'Offline · Last synced 14:48');
-    assert.equal(centerHeroStatusText({ pending: 2, syncedTime: '14:48' }),
-        'Pending sync: 2');
-    assert.equal(centerHeroStatusText({ dayLabel: 'Locked' }), 'Day locked');
-    assert.equal(centerHeroStatusText({ dayLabel: 'Submitted' }), 'Day submitted');
+    // V15 sync pill: four exact preview states.
+    assert.deepEqual(centerHeroSyncState({ syncedTime: '15:21' }),
+        { state: 'synced', title: 'Synced', detail: '· 15:21' });
+    assert.deepEqual(centerHeroSyncState({ syncing: true, syncedTime: '15:21' }),
+        { state: 'syncing', title: 'Syncing', detail: '' });
+    assert.deepEqual(centerHeroSyncState({ pending: 3, syncedTime: '15:21' }),
+        { state: 'pending', title: '3 pending', detail: '· will sync' });
+    assert.deepEqual(centerHeroSyncState({ offline: true, pending: 3, syncedTime: '15:21' }),
+        { state: 'offline', title: 'Offline', detail: '· last synced 15:21' });
+    assert.equal(centerHeroStatusText({ syncedTime: '15:21' }), 'Synced · 15:21');
+    // Lock watermark replaces Day open/locked text in the hero.
+    assert.match(center, /class="center-lock-mark" aria-hidden="true"/);
+    assert.match(center, /class="lock-open"/);
+    assert.match(center, /class="lock-shut"/);
+    assert.ok(!center.includes('Day open</span>'));
+    assert.match(reports, /hero\.classList\.toggle\('is-locked', isLocked\)/);
+    assert.match(reports, /dayLabel === 'Locked' \|\| dayLabel === 'Submitted'/);
+    assert.match(css, /Center V15/);
+    assert.match(css, /\.center-lock-mark \{[\s\S]*opacity: 0\.11;/);
+    assert.match(css, /\.center-hero\.is-locked \{[\s\S]*#06233c/);
+    assert.match(css, /data-state="pending"/);
+    assert.match(css, /data-state="offline"/);
+    assert.match(css, /prefers-reduced-motion: reduce/);
+    const notices = fs.readFileSync('src/utils/update-notices.js', 'utf8');
+    assert.match(notices, /2027-01-02-center-v15/);
     // Day status reuses Day Close read via event, with date.
     assert.match(reports, /amolnama:day-close-status/);
     const eod = fs.readFileSync('src/features/eod/eod-ui.js', 'utf8');

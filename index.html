@@ -383,9 +383,10 @@
     </section>
 
     <section id="tab-report" class="tab-content">
-        <!-- Center V13 (approved preview): hero Expected Cash once,
-             MFS + ERS Today; rest of Center unchanged. -->
-        <section class="center-hero" aria-label="Today summary">
+        <!-- Center V15 (approved preview): lock watermark in the hero
+             background, compact sync-status pill; rest unchanged. -->
+        <section class="center-hero" id="center-hero" aria-label="Center summary, day open">
+            <div class="center-lock-mark" aria-hidden="true"><svg viewBox="0 0 200 200" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><g class="lock-open"><path d="M62 98V64a38 38 0 0 1 74-14" stroke-width="13"/><rect x="42" y="96" width="116" height="82" rx="18" fill="currentColor" stroke="none"/><circle cx="100" cy="128" r="10" fill="#075985" stroke="none"/><path d="M100 134v18" stroke="#075985" stroke-width="9"/></g><g class="lock-shut"><path d="M62 98V64a38 38 0 0 1 76 0v34" stroke-width="13"/><rect x="42" y="96" width="116" height="82" rx="18" fill="currentColor" stroke="none"/><circle cx="100" cy="128" r="10" fill="#064e6e" stroke="none"/><path d="M100 134v18" stroke="#064e6e" stroke-width="9"/></g></svg></div>
             <div class="center-hero-top">
                 <h2>Center</h2>
                 <div class="center-date-wrap">
@@ -399,7 +400,7 @@
                     </button>
                 </div>
             </div>
-            <p id="report-last-synced" class="center-hero-status" role="status" aria-live="polite"></p>
+            <p id="report-last-synced" class="center-hero-status" data-state="syncing" role="status" aria-live="polite"></p>
             <div id="report-profile-card-container"></div>
         </section>
         <div id="admin-report-toggle-wrapper" style="display: none;"></div>

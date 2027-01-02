@@ -5253,19 +5253,6 @@ header { box-shadow: var(--shadow-sm); }
   font-size: 0.75rem; font-weight: 650; color: rgba(255,255,255,0.78);
   margin: 6px 0 18px !important; min-height: 1em;
 }
-#tab-report .center-hero-status i {
-  width: 7px; height: 7px; flex: none; border-radius: 50%;
-  background: #4ade80; box-shadow: 0 0 0 3px rgba(74,222,128,0.18);
-}
-#tab-report .center-hero-status.is-alert { color: #fde68a; font-weight: 800; }
-#tab-report .center-hero-status.is-alert i {
-  background: #fbbf24; box-shadow: 0 0 0 3px rgba(251,191,36,0.20);
-}
-#tab-report .center-hero-day {
-  margin-left: 2px; padding: 2px 8px; border-radius: 999px;
-  background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.18);
-  font-size: 0.68rem; font-weight: 800; white-space: nowrap;
-}
 #tab-report .center-hero-expected {
   display: flex; align-items: flex-end; justify-content: space-between;
   gap: 12px; margin: 0 0 16px;
@@ -5301,4 +5288,56 @@ header { box-shadow: var(--shadow-sm); }
   #tab-report .center-hero #financial-date-label { padding-inline: 9px; font-size: 0.75rem; }
   #tab-report .center-hero-note { display: none; }
   #tab-report .center-hero-big { font-size: 2.31rem; }
+}
+
+/* Center V15 (approved preview): transparent lock watermark in
+   the hero background + compact glass sync-status pill. */
+#tab-report .center-hero .center-lock-mark {
+  position: absolute; z-index: 0; right: -42px; top: 58px;
+  width: 215px; height: 215px; color: #fff; opacity: 0.11;
+  pointer-events: none; transform: rotate(8deg);
+}
+#tab-report .center-hero .center-lock-mark svg {
+  width: 100%; height: 100%; display: block;
+}
+#tab-report .center-hero .center-lock-mark .lock-shut { display: none; }
+#tab-report .center-hero.is-locked {
+  background: linear-gradient(150deg, #06233c 0%, #064e6e 55%, #0b5f73 100%);
+}
+#tab-report .center-hero.is-locked .center-lock-mark {
+  color: #fcd34d; opacity: 0.17; transform: rotate(0deg);
+}
+#tab-report .center-hero.is-locked .center-lock-mark .lock-open { display: none; }
+#tab-report .center-hero.is-locked .center-lock-mark .lock-shut { display: block; }
+#tab-report .center-hero-status {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 28px; padding: 0 11px 0 8px; box-sizing: border-box;
+  border: 1px solid rgba(255,255,255,0.20);
+  background: rgba(255,255,255,0.13); border-radius: 999px;
+  backdrop-filter: blur(6px); opacity: 1;
+  margin: 7px 0 17px !important; line-height: 1;
+  font-size: 0.75rem; color: #fff;
+}
+#tab-report .center-hero-status .sync-icon {
+  width: 15px; height: 15px; flex: none; display: block;
+}
+#tab-report .center-hero-status b { font-weight: 850; letter-spacing: 0.01em; }
+#tab-report .center-hero-status span {
+  opacity: 0.78; font-weight: 650; white-space: nowrap;
+}
+#tab-report .center-hero-status[data-state="synced"] .i-synced { color: #4ade80; }
+#tab-report .center-hero-status[data-state="syncing"] .i-syncing {
+  color: #7dd3fc; animation: center-sync-spin 1s linear infinite;
+}
+#tab-report .center-hero-status[data-state="pending"] {
+  background: rgba(251,191,36,0.16); border-color: rgba(252,211,77,0.35);
+}
+#tab-report .center-hero-status[data-state="pending"] .i-pending { color: #fcd34d; }
+#tab-report .center-hero-status[data-state="offline"] {
+  background: rgba(248,113,113,0.16); border-color: rgba(252,165,165,0.35);
+}
+#tab-report .center-hero-status[data-state="offline"] .i-offline { color: #fca5a5; }
+@keyframes center-sync-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  #tab-report .center-hero-status .i-syncing { animation: none; }
 }

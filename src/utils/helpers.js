@@ -125,17 +125,27 @@ export function centerDateLabel(isoDate, todayIso = getBusinessISODate()) {
     return year === String(todayIso).slice(0, 4) ? short : `${short} ${year}`;
 }
 
-// Center hero status (V13): normal clean, one alert line on
-// offline / pending sync / locked / submitted.
-export function centerHeroStatusText({ offline = false, pending = 0,
-    syncedTime = null, dayLabel = 'Day open' } = {}) {
-    if (offline) return syncedTime
-        ? `Offline · Last synced ${syncedTime}` : 'Offline · Not synced yet';
-    if (pending > 0) return `Pending sync: ${pending}`;
-    if (dayLabel === 'Submitted') return 'Day submitted';
-    if (dayLabel === 'Locked') return 'Day locked';
-    if (dayLabel === 'Check') return 'Day status: Check';
-    return syncedTime ? `Synced ${syncedTime}` : 'Not synced yet';
+// Center hero sync status (V15): one compact pill, four states.
+// Day lock is shown by the hero watermark, not status text.
+export function centerHeroSyncState({ offline = false, pending = 0,
+    syncing = false, syncedTime = null } = {}) {
+    if (offline) return {
+        state: 'offline', title: 'Offline',
+        detail: syncedTime ? `· last synced ${syncedTime}` : '· not synced yet'
+    };
+    if (pending > 0) return {
+        state: 'pending', title: `${pending} pending`, detail: '· will sync'
+    };
+    if (syncing) return { state: 'syncing', title: 'Syncing', detail: '' };
+    if (syncedTime) return {
+        state: 'synced', title: 'Synced', detail: `· ${syncedTime}`
+    };
+    return { state: 'syncing', title: 'Syncing', detail: '' };
+}
+
+export function centerHeroStatusText(options = {}) {
+    const { title, detail } = centerHeroSyncState(options);
+    return detail ? `${title} ${detail}` : title;
 }
 
 // Device-local YYYY-MM-DD for formatting an explicit Date object.
