@@ -83,6 +83,15 @@ function mockSheet(initial = {}, formulas = {}) {
       const row = maxRow() + 1;
       rowValues.forEach((value, i) => grid.set(`${colName(i + 1)}${row}`, value));
       return row;
+    },
+    writeRow: (row, rowValues) => {
+      rowValues.forEach((value, i) => {
+        const key = `${colName(i + 1)}${row}`;
+        if (typeof value === 'string' && value.startsWith('=')) {
+          formulaGrid.set(key, value); grid.delete(key);
+        } else { grid.set(key, value); formulaGrid.delete(key); }
+      });
+      return row;
     }
   };
 }
@@ -517,4 +526,24 @@ test('app payload exact: src new-model hash/id accepted by script, proof hash ec
   assert.equal(result.hash, payload.hash);
   assert.equal(result.master.code, 'HND-008');
   assert.equal(result.master.createdModel, true);
+});
+
+test('pre-filled F/G formulas past data do not push Stock In to row 1049', () => {
+  const context = loadScript();
+  const s = stockEnv(context);
+  // TEST shape: data ends row 3, F formulas pre-filled to row 60,
+  // plus a stray bug-created data row at 61.
+  for (let r = 4; r <= 60; r++) {
+    s.stockIn.formulaGrid.set(`F${r}`,
+      `=IF(OR(D${r}="",E${r}=""),"",D${r}*E${r})`);
+  }
+  s.stockIn.grid.set('C61', 'Nokia 151');
+  const payload = appStockPayload(context, {
+    isNewModel: false, modelCategory: 'Handset'
+  });
+  const result = s.execute(payload, s.env);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.rows[0].row, 4);
+  assert.equal(s.stockIn.grid.get('C4'), 'GDL G2');
+  assert.equal(s.stockIn.formulaGrid.get('F4'), '=ROUND(D4*E4,2)');
 });

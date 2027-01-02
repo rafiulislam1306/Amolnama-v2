@@ -60,6 +60,15 @@ function mockSheet(initial = {}, formulas = {}) {
       const row = maxRow() + 1;
       rowValues.forEach((value, i) => grid.set(`${colName(i + 1)}${row}`, value));
       return row;
+    },
+    writeRow: (row, rowValues) => {
+      rowValues.forEach((value, i) => {
+        const key = `${colName(i + 1)}${row}`;
+        if (typeof value === 'string' && value.startsWith('=')) {
+          formulaGrid.set(key, value); grid.delete(key);
+        } else { grid.set(key, value); formulaGrid.delete(key); }
+      });
+      return row;
     }
   };
 }
@@ -269,8 +278,8 @@ test('Stock In: append, ERS commission 2.75%, idempotent, role gate, reversal bl
   assert.equal(s.stockIn.grid.get(`C${ersRow}`), 'ERS');
   // Commission in G (Master G2 sums G), supplier in H, trace in I;
   // formulas ride in the append row itself.
-  assert.equal(s.stockIn.grid.get(`G${ersRow}`), `=ROUND(D${ersRow}*E${ersRow}*0.0275,2)`);
-  assert.equal(s.stockIn.grid.get(`F${ersRow}`), `=ROUND(D${ersRow}*E${ersRow},2)`);
+  assert.equal(s.stockIn.formulaGrid.get(`G${ersRow}`), `=ROUND(D${ersRow}*E${ersRow}*0.0275,2)`);
+  assert.equal(s.stockIn.formulaGrid.get(`F${ersRow}`), `=ROUND(D${ersRow}*E${ersRow},2)`);
   assert.equal(s.stockIn.grid.get(`H${ersRow}`), '');
   assert.equal(s.stockIn.grid.get(`I${ersRow}`), payload.stockInId);
   assert.equal(result.rows[0].commissionCell, `G${ersRow}`);
@@ -465,8 +474,8 @@ test('App Stock In exact: type stock-in, G commission, A-I append, idempotent, r
   assert.equal(s.stockIn.grid.get('C6'), 'ERS');
   assert.equal(s.stockIn.grid.get('D6'), 1);
   assert.equal(s.stockIn.grid.get('E6'), 50000);
-  assert.equal(s.stockIn.grid.get('F6'), '=ROUND(D6*E6,2)');
-  assert.equal(s.stockIn.grid.get('G6'), '=ROUND(D6*E6*0.0275,2)');
+  assert.equal(s.stockIn.formulaGrid.get('F6'), '=ROUND(D6*E6,2)');
+  assert.equal(s.stockIn.formulaGrid.get('G6'), '=ROUND(D6*E6*0.0275,2)');
   assert.equal(s.stockIn.grid.get('H6'), '');
   assert.equal(s.stockIn.grid.get('I6'), payload.stockInId);
   assert.equal(result.rows[0].commission, 1375);

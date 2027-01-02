@@ -2228,19 +2228,31 @@ function eodStockIn_(payload, env) {
     var qty = eodNum_(stockItem.qty);
     var unitPrice = eodStockUnitPrice_(stockItem);
     var isErs = entry.isErs;
-    // Next row first so the F/G formulas can ride in the append
-    // itself (one write per row; no setFormula needed).
+    // First truly blank data row after the data block. Stock In
+    // F/G formulas are pre-filled hundreds of rows past the data
+    // (TEST: data to row 201, F formulas to row 1048), and GAS
+    // appendRow() lands after the last formula cell (row 1049) —
+    // so write the row directly instead of appending. A blank
+    // row only counts when the next 20 rows are also data-blank,
+    // so small historical gaps inside the data are not filled.
     var valuesBefore = stockSheet.getAllValues(10000);
-    var nextRow = 1;
-    valuesBefore.forEach(function (rowValues, index) {
-      var hasValue = (rowValues || []).some(function (cell) {
-        return eodClean_(cell) !== '';
+    var isDataRow = function (rowValues) {
+      return [0, 1, 2, 3, 4, 7, 8].some(function (col) {
+        return eodClean_((rowValues || [])[col]) !== '';
       });
-      if (hasValue) nextRow = Math.max(nextRow, index + 2);
-    });
+    };
+    var nextRow = valuesBefore.length + 1;
+    for (var r = 1; r < valuesBefore.length; r++) {
+      if (isDataRow(valuesBefore[r])) continue;
+      var tailBlank = true;
+      for (var t = r + 1; t < Math.min(r + 21, valuesBefore.length); t++) {
+        if (isDataRow(valuesBefore[t])) { tailBlank = false; break; }
+      }
+      if (tailBlank) { nextRow = r + 1; break; }
+    }
     var commission = isErs
       ? eodRound2_(qty * unitPrice * EOD_ERS_COMMISSION_RATE) : 0;
-    var appended = stockSheet.appendRow([
+    var rowValues = [
       dateValue, eodSafeText_(stockItem.invoice || ''), entry.hit.sheetName,
       qty, unitPrice,
       '=ROUND(D' + nextRow + '*E' + nextRow + ',2)',
@@ -2250,18 +2262,21 @@ function eodStockIn_(payload, env) {
         : '',
       eodSafeText_(stockItem.supplier || ''),
       payload.stockInId
-    ]);
-    var rowNum = (appended && typeof appended === 'number')
-      ? appended : nextRow;
-    if (rowNum !== nextRow && typeof stockSheet.setFormula === 'function') {
-      stockSheet.setFormula('F' + rowNum,
-        '=ROUND(D' + rowNum + '*E' + rowNum + ',2)');
-      if (isErs) {
-        stockSheet.setFormula('G' + rowNum,
-          '=ROUND(D' + rowNum + '*E' + rowNum + '*'
-          + EOD_ERS_COMMISSION_RATE + ',2)');
-      }
+    ];
+    if (typeof stockSheet.writeRow === 'function') {
+      stockSheet.writeRow(nextRow, rowValues);
+    } else {
+      rowValues.forEach(function (value, col) {
+        var a1 = String.fromCharCode(65 + col) + nextRow;
+        if ((col === 5 || col === 6) && value
+          && typeof stockSheet.setFormula === 'function') {
+          stockSheet.setFormula(a1, value);
+        } else {
+          stockSheet.setValue(a1, value);
+        }
+      });
     }
+    var rowNum = nextRow;
     writtenRows.push({
       entry: entry,
       row: rowNum, code: entry.hit.code, name: entry.hit.sheetName,
@@ -2472,6 +2487,17 @@ function eodGasSheet_(sheet) {
     appendRow: function (row) {
       sheet.appendRow(row);
       return sheet.getLastRow();
+    },
+    writeRow: function (rowNum, row) {
+      var range = sheet.getRange(rowNum, 1, 1, row.length);
+      try {
+        range.setValues([row]);
+      } catch (err) {
+        range.clearDataValidations();
+        SpreadsheetApp.flush();
+        range.setValues([row]);
+      }
+      return rowNum;
     }
   };
 }

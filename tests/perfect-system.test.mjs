@@ -195,7 +195,8 @@ function mockSheet(initialRows = []) {
     return {
         rows,
         getAllValues: () => rows.map(r => [...r]),
-        appendRow: (row) => { rows.push([...row]); }
+        appendRow: (row) => { rows.push([...row]); },
+        writeRow: (rowNum, row) => { rows[rowNum - 1] = [...row]; }
     };
 }
 
