@@ -1,10 +1,7 @@
-// Center V5 (approved preview): hero + 3 groups unchanged.
-// 1. Cash Handover — daily, everyone (own card above, handover-ui).
-// 2. Report — Items | Stock | Transactions tabs, one pane at a
-//    time; Stock manager only, agents see Items · Transactions.
-// 3. Manager Tools — Admin/Manager/Owner only (normalized roles):
-//    Day Close · Stock In · Month Setup rows, each with status,
-//    one panel open at a time. Agents never see it or Floor Stock.
+// Center V8 (approved preview): hero, Cash Handover, Manager
+// Tools, then open Items, Stock and Transactions cards one after
+// another — no Report wrapper, no tabs. Manager Tools and Stock
+// are Admin/Manager/Owner only; agents never see either.
 // Day Close also needs the EOD flag; Month Setup its own flag
 // (?month=1 / EOD flag). Flag OFF = that row is not shown.
 import { AppState } from '../core/state.js';
@@ -39,7 +36,7 @@ export function nextCenterMenuTab(openTab, tappedTab) {
     return openTab === tappedTab ? null : tappedTab;
 }
 
-// Floor Stock is manager-only in V4 (agents: no dead section).
+// Floor Stock is manager-only (agents: no dead card).
 export function canSeeFloorStock({ role, approved = true } = {}) {
     return !!approved && isManagerRole(role);
 }
@@ -61,25 +58,6 @@ if (typeof window !== 'undefined') {
     });
 }
 
-// Report V5 tabs. Stock is manager-only; agents never get a dead tab.
-export function reportTabs({ role, approved = true } = {}) {
-    const tabs = [{ id: 'items', label: 'Items' }];
-    if (canSeeFloorStock({ role, approved })) tabs.push({ id: 'stock', label: 'Stock' });
-    tabs.push({ id: 'transactions', label: 'Transactions' });
-    return tabs;
-}
-
-function selectReportTab(id) {
-    document.querySelectorAll('[data-report-tab]').forEach(btn => {
-        const on = btn.dataset.reportTab === id;
-        btn.setAttribute('aria-selected', String(on));
-        btn.classList.toggle('on', on);
-    });
-    document.querySelectorAll('.report-pane').forEach(pane => {
-        pane.hidden = pane.id !== `report-pane-${id}`;
-    });
-}
-
 const STYLE = `<style>
 .cm-act{width:100%;min-height:54px;border:0;border-bottom:1px solid var(--border-color);background:none;font:inherit;display:flex;align-items:center;gap:10px;padding:8px 0;text-align:left;cursor:pointer;color:var(--text-primary);box-sizing:border-box}
 .cm-act:last-child{border-bottom:0}
@@ -96,25 +74,14 @@ const STYLE = `<style>
 .cm-panel .eod-head{display:none}
 </style>`;
 
-// Report card: closed every Center open, tap header to open.
-// Bound once; state lives in the DOM so report re-renders (which
-// only refill the lists) keep it. Floor Stock follows role here
-// and in reports.js (both normalized manager roles only).
+// Open cards (V8): Items, Stock, Transactions stay open.
+// Only role visibility and Show all/less need binding here.
 export function initCenterCards() {
     if (typeof document === 'undefined') return;
     const approved = !!AppState.currentUser && AppState.isApproved !== false;
     const canStock = canSeeFloorStock({ role: AppState.currentUserRole, approved });
     const floor = document.getElementById('floor-stock-section');
     if (floor) floor.style.display = canStock ? '' : 'none';
-    const sub = document.getElementById('report-card-sub');
-    if (sub) sub.textContent = canStock
-        ? 'Items · Stock · Transactions' : 'Items · Transactions';
-    document.querySelectorAll('[data-report-tab]').forEach(btn => {
-        if (btn.dataset.reportTab === 'stock') btn.hidden = !canStock;
-        if (btn.dataset.reportTabBound === '1') return;
-        btn.dataset.reportTabBound = '1';
-        btn.addEventListener('click', () => selectReportTab(btn.dataset.reportTab));
-    });
     document.querySelectorAll('[data-report-more]').forEach(btn => {
         if (btn.dataset.reportMoreBound === '1') return;
         btn.dataset.reportMoreBound = '1';
@@ -126,20 +93,6 @@ export function initCenterCards() {
             btn.setAttribute('aria-expanded', String(open));
             btn.textContent = open ? 'Show less'
                 : (btn.dataset.reportMore === 'stock' ? 'Show all stock' : 'Show all items');
-        });
-    });
-    selectReportTab('items'); // Report opens on Items, every Center open
-    document.querySelectorAll('[data-center-card-toggle]').forEach(btn => {
-        const body = document.getElementById(btn.dataset.centerCardToggle);
-        if (body) body.hidden = true;
-        btn.setAttribute('aria-expanded', 'false');
-        if (btn.dataset.centerCardBound === '1') return;
-        btn.dataset.centerCardBound = '1';
-        btn.addEventListener('click', () => {
-            const target = document.getElementById(btn.dataset.centerCardToggle);
-            if (!target) return;
-            target.hidden = !target.hidden;
-            btn.setAttribute('aria-expanded', String(!target.hidden));
         });
     });
 }

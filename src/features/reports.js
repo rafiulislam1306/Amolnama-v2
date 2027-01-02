@@ -835,10 +835,8 @@ export async function renderPersonalReport() {
     const inventoryListEl = document.getElementById('inventory-list');
     if (inventoryListEl) inventoryListEl.innerHTML = invHTML || '<div class="report-row" style="color: var(--text-secondary); font-style: italic; padding: 12px 4px;">No Items Sold</div>';
     const soldTotal = Object.values(myItemsSold).reduce((sum, qty) => sum + num(qty), 0);
-    for (const id of ['items-sold-summary', 'items-pane-summary']) {
-        const el = document.getElementById(id);
-        if (el) el.textContent = `${fmt(soldTotal)} sold`;
-    }
+    const itemsSummaryEl = document.getElementById('items-sold-summary');
+    if (itemsSummaryEl) itemsSummaryEl.textContent = `${fmt(soldTotal)} sold`;
     const itemsMoreBtn = document.querySelector('[data-report-more="items"]');
     if (itemsMoreBtn) {
         itemsMoreBtn.hidden = sortedPersonalItems.length <= 4;
@@ -849,16 +847,17 @@ export async function renderPersonalReport() {
 
     let floorStockSection = document.getElementById('floor-stock-section');
     if (floorStockSection) {
-        // V5: Floor Stock is manager-only; agents see no dead card.
+        // V8: Stock is manager-only; agents see no dead card.
         floorStockSection.style.display = isManagerRole(AppState.currentUserRole)
             && AppState.isApproved !== false ? '' : 'none';
     }
 
-    // V5 Stock pane: big Expected + left/low, Start · Sold below
-    // the name (In/Out shown only when it moved). Data attributes
-    // keep the PDF table exact without a 5-column phone table.
+    // V8 Stock table: Item · Start · In/Out · Sold · Left.
+    // In/Out is one signed column (+40 in, −5 out, 0 unchanged).
+    // Data attributes keep the PDF table exact.
     let liveStockHTML = '';
     let hasLiveStock = false;
+    let lowStockCount = 0;
     let sortedFloorInv = Object.entries(floorInvStats).sort((a, b) => {
         let indexA = priorityInventorySortOrder.indexOf(a[0]);
         let indexB = priorityInventorySortOrder.indexOf(b[0]);
@@ -870,19 +869,29 @@ export async function renderPersonalReport() {
     const lowThreshold = num(AppState.globalLowStockThreshold);
     for (const [item, d] of sortedFloorInv) {
         hasLiveStock = true;
-        const inOutStr = num(d.inOut) > 0 ? `+${fmt(d.inOut)}`
-            : (num(d.inOut) < 0 ? `${fmt(d.inOut)}` : '0');
+        const inOut = num(d.inOut);
+        const inOutStr = inOut > 0 ? `+${fmt(inOut)}`
+            : (inOut < 0 ? `${fmt(inOut)}` : '0');
+        const inOutDisplay = inOutStr.replace('-', '−');
+        const inOutClass = inOut > 0 ? 'stock-plus'
+            : (inOut < 0 ? 'stock-minus' : 'stock-zero');
         const low = num(d.rem) <= lowThreshold;
+        if (low) lowStockCount += 1;
         liveStockHTML += `
-            <div class="report-stock-row tabular-nums" data-stock-item="${escapeHtml(item)}" data-stock-start="${fmt(d.open)}" data-stock-inout="${inOutStr}" data-stock-sold="${fmt(d.sold)}" data-stock-expected="${fmt(d.rem)}">
-                <span class="report-stock-name"><b onclick="showTooltip(this, '${escapeJsSingleQuote(item)}')">${escapeHtml(item)}</b><small>Start ${fmt(d.open)}${num(d.inOut) !== 0 ? ` · In/Out ${inOutStr}` : ''} · Sold ${fmt(d.sold)}</small></span>
-                <span class="report-stock-exp"><b${low ? ' class="low"' : ''}>${fmt(d.rem)}</b><small${low ? ' class="low"' : ''}>${low ? 'low' : 'left'}</small></span>
-            </div>
+            <tr class="report-stock-row tabular-nums" data-stock-item="${escapeHtml(item)}" data-stock-start="${fmt(d.open)}" data-stock-inout="${inOutStr}" data-stock-sold="${fmt(d.sold)}" data-stock-expected="${fmt(d.rem)}">
+                <td class="report-stock-name"><b onclick="showTooltip(this, '${escapeJsSingleQuote(item)}')">${escapeHtml(item)}</b></td>
+                <td${num(d.open) === 0 ? ' class="stock-zero"' : ''}>${fmt(d.open)}</td>
+                <td class="${inOutClass}">${inOutDisplay}</td>
+                <td${num(d.sold) === 0 ? ' class="stock-zero"' : ''}>${fmt(d.sold)}</td>
+                <td class="report-stock-left${low ? ' low' : ''}">${fmt(d.rem)}</td>
+            </tr>
         `;
     }
-    if (!hasLiveStock) liveStockHTML = '<div style="color: var(--text-secondary); font-style: italic; padding: 12px 4px;">No stock recorded today</div>';
+    if (!hasLiveStock) liveStockHTML = '<tr><td colspan="5" style="color: var(--text-secondary); font-style: italic; padding: 12px 4px; text-align: left;">No stock recorded today</td></tr>';
     const floorStockListEl = document.getElementById('floor-stock-list');
     if (floorStockListEl) floorStockListEl.innerHTML = liveStockHTML;
+    const stockLowEl = document.getElementById('stock-low-summary');
+    if (stockLowEl) stockLowEl.textContent = `${fmt(lowStockCount)} low`;
     const stockMoreBtn = document.querySelector('[data-report-more="stock"]');
     if (stockMoreBtn) {
         stockMoreBtn.hidden = sortedFloorInv.length <= 4;
@@ -894,6 +903,11 @@ export async function renderPersonalReport() {
     const personalCountLabel = !personalIsFiltered
         ? `${personalShownCount} transaction${personalShownCount === 1 ? '' : 's'} &middot; ৳${fmt(personalFilteredVolume)}`
         : `${personalShownCount} of ${personalTotalCount} &middot; ৳${fmt(personalFilteredVolume)}`;
+    const transactionsSummaryEl = document.getElementById('transactions-summary');
+    if (transactionsSummaryEl) {
+        transactionsSummaryEl.textContent =
+            `${fmt(personalShownCount)} · ৳${fmt(personalFilteredVolume)}`;
+    }
     const personalCountBar = historyHTML
         ? `<div class="ledger-count-bar" role="status" aria-live="polite"><span>${personalCountLabel}</span>${personalIsFiltered ? '<button type="button" class="ledger-reset-link" onclick="resetPersonalFilter()">Reset Filters</button>' : ''}</div>`
         : '';
@@ -1075,7 +1089,7 @@ async function executeDownloadReportAsPDF(mode, prefix) {
         
         if (stockRows && stockRows.length > 0) {
             stockRows.forEach((row, index) => {
-                // Center V5 rows carry exact values in data attributes;
+                // Center V8 stock rows carry exact values in data attributes;
                 // Desk rows are still the old 5-column layout.
                 let cols = row.dataset.stockItem ? [
                     { textContent: row.dataset.stockItem },

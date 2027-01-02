@@ -4598,9 +4598,9 @@ header { box-shadow: var(--shadow-sm); }
   font-weight: 800; color: var(--text-primary);
 }
 
-/* Center V5 (approved preview): hero + 3 groups unchanged, then
-   3 groups — Cash Handover, Report, Manager Tools. One phone
-   column; bottom padding clears the nav + safe area. */
+/* Center V8 (approved preview): hero, Cash Handover, Manager
+   Tools, then open Items, Stock and Transactions cards. One
+   phone column; bottom padding clears the nav + safe area. */
 #tab-report {
   box-sizing: border-box;
   padding-bottom: calc(32px + env(safe-area-inset-bottom));
@@ -4608,7 +4608,7 @@ header { box-shadow: var(--shadow-sm); }
 .center-hero {
   position: relative; overflow: hidden; color: #fff;
   background: linear-gradient(145deg, #0b3b5e 0%, #075985 58%, #0e7490 100%);
-  border-radius: 26px; padding: 20px 18px 18px; margin-bottom: 12px;
+  border-radius: 26px; padding: 20px 18px 18px; margin-bottom: 16px;
   box-shadow: 0 16px 34px rgba(7, 60, 95, 0.28); box-sizing: border-box;
 }
 .center-hero::before {
@@ -4669,7 +4669,7 @@ header { box-shadow: var(--shadow-sm); }
 .center-hero-expected:focus-visible { outline: 3px solid #fff; outline-offset: 4px; border-radius: 8px; }
 .center-card {
   background: var(--surface-color); border: 1px solid var(--border-color);
-  border-radius: 20px; margin-bottom: 10px; overflow: hidden;
+  border-radius: 22px; margin-bottom: 16px; overflow: hidden;
   box-shadow: 0 3px 12px rgba(15, 40, 70, 0.05); box-sizing: border-box;
 }
 .center-card-head {
@@ -4691,114 +4691,104 @@ header { box-shadow: var(--shadow-sm); }
   margin: 16px 0 2px;
 }
 .center-card-body > .center-sub:first-child { margin-top: 8px; }
-/* Report card: filter bar stays sticky while transactions scroll. */
-.center-report-card { overflow: visible; }
-.center-report-card .center-card-head { border-radius: 20px; }
-.center-report-card .center-card-head[aria-expanded="true"] {
-  border-radius: 20px 20px 0 0;
-}
-#center-report-body { padding-bottom: 16px; }
-#center-report-body .ledger-filter-bar { top: 8px; margin-top: 12px; }
+/* Open cards: static head, body always visible (V8). */
+.center-card-head-static { cursor: default; min-height: 68px; padding: 16px 18px; }
+.center-open-card .center-card-body { padding: 10px 18px 18px; }
+.center-transactions-card { overflow: visible; }
+.center-transactions-card .ledger-filter-bar { top: 8px; margin-top: 8px; }
 #manager-tools-section[hidden] { display: none; }
-/* Report V5: Items | Stock | Transactions, one pane at a time. */
-.report-seg {
-  display: flex; background: var(--bg-color); border-radius: 14px;
-  padding: 4px; margin: 10px 0 4px; box-sizing: border-box;
-}
-.report-seg button {
-  flex: 1; min-height: 44px; border: 0; border-radius: 10px;
-  background: none; font: inherit; font-size: 0.88rem; font-weight: 800;
-  color: var(--text-secondary); cursor: pointer; padding: 0 4px;
-}
-.report-seg button.on {
-  background: var(--surface-color); color: var(--text-primary);
-  box-shadow: 0 2px 8px rgba(15, 40, 70, 0.10);
-}
-.report-seg button[hidden] { display: none; }
-.report-seg button:focus-visible, .report-more:focus-visible,
-.report-trash:focus-visible { outline: 3px solid #15803d; outline-offset: 2px; }
-.report-pane[hidden] { display: none; }
-.report-rsum {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 12px 2px 4px; color: var(--text-secondary);
-  font-weight: 700; font-size: 0.82rem;
-}
-.report-rsum b { color: var(--text-primary); font-size: 0.92rem; }
 .report-item-row {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 11px 2px; border-bottom: 1px solid var(--border-color);
+  gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border-color);
 }
 .report-item-row:last-child { border-bottom: 0; }
 .report-item-name {
   font-weight: 600; color: var(--text-primary); flex: 1; min-width: 0;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 12px;
+  overflow-wrap: anywhere; line-height: 1.25;
 }
 .report-item-qty { font-weight: 900; color: var(--text-secondary); white-space: nowrap; }
-.report-stock-row {
-  display: flex; justify-content: space-between; align-items: center;
-  gap: 12px; padding: 11px 2px; border-bottom: 1px solid var(--border-color);
+/* Stock table (V8): Item · Start · In/Out · Sold · Left.
+   In/Out signed: + green, − orange, 0 muted. */
+.stock-table-wrap { margin: 2px -6px 0; overflow: hidden; }
+.stock-table {
+  width: 100%; border-collapse: collapse; table-layout: fixed;
+  font-variant-numeric: tabular-nums;
 }
-.report-stock-row:last-child { border-bottom: 0; }
-.report-stock-name { min-width: 0; }
-.report-stock-name b {
-  display: block; color: var(--text-primary); white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+.stock-table th {
+  font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--text-secondary); font-weight: 900; text-align: right;
+  padding: 9px 4px; border-bottom: 1px solid var(--border-color);
+  background: var(--bg-color);
 }
-.report-stock-name small, .report-stock-exp small {
-  display: block; color: var(--text-secondary); font-weight: 650;
-  font-size: 0.78rem; margin-top: 2px;
+.stock-table th:first-child {
+  width: 36%; text-align: left; padding-left: 8px; border-radius: 10px 0 0 0;
 }
-.report-stock-exp { text-align: right; flex: none; }
-.report-stock-exp b { font-size: 1.18rem; color: var(--text-primary); }
-.report-stock-exp small { margin-top: 0; }
-.report-stock-exp .low { color: var(--warning-text, #b45309); font-weight: 900; }
+.stock-table th:last-child { padding-right: 8px; border-radius: 0 10px 0 0; }
+.stock-table td {
+  padding: 12px 4px; border-bottom: 1px solid var(--border-color);
+  text-align: right; font-weight: 700; color: var(--text-primary);
+  vertical-align: middle;
+}
+.stock-table td:first-child {
+  text-align: left; padding-left: 8px; font-weight: 850;
+  overflow-wrap: anywhere;
+}
+.stock-table td:last-child { padding-right: 8px; }
+.stock-table tr:last-child td { border-bottom: 0; }
+.report-stock-name b { cursor: pointer; overflow-wrap: anywhere; line-height: 1.25; }
+.report-stock-left { font-size: 17px; font-weight: 950; }
+.stock-table .low { color: var(--warning-text, #b45309); }
+.stock-table .stock-zero { color: #cbd5e1; }
+.stock-table .stock-plus { color: #15803d; font-weight: 900; }
+.stock-table .stock-minus { color: #b45309; font-weight: 900; }
+@media (max-width: 360px) {
+  .stock-table th { font-size: 10px; padding-inline: 2px; }
+  .stock-table td { padding-inline: 2px; font-size: 14px; }
+  .stock-table td:first-child { font-size: 14px; }
+  .center-open-card .center-card-body { padding-inline: 14px; }
+}
 /* First 4 rows, then Show all (preview). PDF reads hidden rows too. */
 #inventory-list:not(.show-all) > .report-item-row:nth-child(n+5),
 #floor-stock-list:not(.show-all) > .report-stock-row:nth-child(n+5) { display: none; }
 .report-more {
-  width: 100%; min-height: 46px; border: 0; background: var(--bg-color);
+  width: 100%; min-height: 48px; border: 0; background: var(--bg-color);
   border-radius: 12px; font: inherit; font-weight: 800;
-  color: var(--text-primary); margin-top: 10px; cursor: pointer;
+  color: var(--text-primary); margin-top: 14px; cursor: pointer;
 }
 .report-more[hidden] { display: none; }
+.report-more:focus-visible, .report-trash:focus-visible {
+  outline: 3px solid #15803d; outline-offset: 2px;
+}
 .report-trash {
-  width: 100%; min-height: 46px; margin: 12px 0 8px;
+  width: 100%; min-height: 48px; margin: 14px 0 8px;
   border: 1px dashed var(--border-color); background: none;
   border-radius: 12px; font: inherit; font-weight: 750;
   color: var(--text-secondary); cursor: pointer;
   display: flex; justify-content: center; align-items: center; gap: 8px;
 }
-#report-pane-transactions .ledger-filter-bar { margin-top: 12px; }
-#report-pane-transactions .ledger-filter-pills-scroll { padding-bottom: 8px; }
+.center-transactions-card .ledger-filter-pills-scroll { padding-bottom: 8px; }
 
-/* Report V5 phone polish: compact, no cut labels at 360px. */
-#center-report-body { padding-inline: 14px; }
-.report-seg button { font-size: 0.84rem; min-width: 0; white-space: nowrap; }
-.report-item-row, .report-stock-row { padding-block: 9px; }
-.report-item-name, .report-stock-name b {
-  white-space: normal; overflow: visible; text-overflow: clip;
-  overflow-wrap: anywhere; line-height: 1.25;
-}
-#report-pane-transactions .ledger-search-row { gap: 6px; padding: 8px 8px 0; }
-#report-pane-transactions .search-input-wrap.has-icon .search-leading-icon { left: 10px; }
-#report-pane-transactions .search-input-wrap.has-icon .search-bar {
+/* Transactions phone polish: compact, no cut labels at 360px. */
+.center-transactions-card .ledger-search-row { gap: 6px; padding: 8px 8px 0; }
+.center-transactions-card .search-input-wrap.has-icon .search-leading-icon { left: 10px; }
+.center-transactions-card .search-input-wrap.has-icon .search-bar {
   padding-left: 34px; padding-right: 12px; min-width: 0;
 }
-#report-pane-transactions .search-input-wrap:has(.search-clear-btn.visible) .search-bar {
+.center-transactions-card .search-input-wrap:has(.search-clear-btn.visible) .search-bar {
   padding-right: 44px;
 }
-#report-pane-transactions .search-bar::placeholder { font-size: 0.92rem; }
-#report-pane-transactions .ledger-filter-toggle-btn { padding-inline: 10px; }
-#report-pane-transactions .ledger-advanced-panel { padding: 8px; }
-#report-pane-transactions .ledger-filter-grid { gap: 8px; }
-#report-pane-transactions .ledger-filter-pills-scroll {
+.center-transactions-card .search-bar::placeholder { font-size: 0.92rem; }
+.center-transactions-card .ledger-filter-toggle-btn { padding-inline: 10px; }
+.center-transactions-card .ledger-advanced-panel { padding: 8px; }
+.center-transactions-card .ledger-filter-grid { gap: 8px; }
+.center-transactions-card .ledger-filter-pills-scroll {
   flex-wrap: wrap; overflow-x: visible; gap: 6px; padding: 0;
 }
-#report-pane-transactions .desk-filter-pill { padding-inline: 10px; font-size: 0.78rem; }
-#report-pane-transactions .ledger-seg-group { gap: 6px; }
-#report-pane-transactions .ledger-seg-btn { padding-inline: 9px; font-size: 0.8rem; }
-#report-pane-transactions .ledger-filter-row-2col { gap: 6px; }
-#report-pane-transactions .ledger-filter-select {
+.center-transactions-card .desk-filter-pill { padding-inline: 10px; font-size: 0.78rem; }
+.center-transactions-card .ledger-seg-group { gap: 6px; }
+.center-transactions-card .ledger-seg-btn { padding-inline: 9px; font-size: 0.8rem; }
+.center-transactions-card .ledger-filter-row-2col { gap: 6px; }
+.center-transactions-card .ledger-filter-select {
   padding-inline: 8px 24px; font-size: 0.92rem; min-width: 0;
 }
 #history-log .tx-row { padding: 12px !important; margin-bottom: 8px !important; border-radius: 16px !important; }
