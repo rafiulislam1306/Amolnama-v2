@@ -102,7 +102,7 @@ test('center V5 layout: hero + 3 groups, Report tabs one pane at a time', () => 
     assert.ok(!center.includes('data-center-card-toggle="items-services-body"'));
     assert.ok(!center.includes('data-center-card-toggle="floor-stock-body"'));
     assert.ok(!center.includes('Sales Dashboard'));
-    assert.match(center, /placeholder="Search transactions"/);
+    assert.match(center, /placeholder="Search"/);
     // V5 panes: Items first, Stock/Transactions hidden, one at a time.
     assert.match(center, /data-report-tab="items" aria-selected="true"/);
     assert.match(center, /data-report-tab="stock" aria-selected="false" aria-controls="report-pane-stock" hidden/);
@@ -207,4 +207,23 @@ test('center V5: date pill label', async () => {
     assert.equal(centerDateLabel('2027-01-02', '2027-01-02'), 'Today · 2 Jan');
     assert.equal(centerDateLabel('2027-01-01', '2027-01-02'), '1 Jan');
     assert.equal(centerDateLabel('2026-12-31', '2027-01-02'), '31 Dec 2026');
+});
+
+test('center V5 phone polish: short labels, wrapped names, compact rows', () => {
+    const html = fs.readFileSync('index.html', 'utf8');
+    const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
+    assert.match(center, /placeholder="Search"/);
+    assert.ok(!center.includes('Search transactions'));
+    for (const label of ['>Newest<', '>Oldest<', '>Highest<', '>Lowest<']) {
+        assert.ok(center.includes(label), label);
+    }
+    assert.ok(!center.includes('Newest First'));
+    const css = fs.readFileSync('src/style.css', 'utf8');
+    assert.match(css, /Report V5 phone polish/);
+    assert.match(css, /#report-pane-transactions \.ledger-filter-pills-scroll \{[^}]*flex-wrap: wrap/s);
+    assert.match(css, /#history-log \.tx-name \{[^}]*white-space: normal/s);
+    assert.match(css, /#history-log \.tx-row \{ padding: 12px/s);
+    const reports = fs.readFileSync('src/features/reports.js', 'utf8');
+    assert.match(reports, /history-item tx-row/);
+    assert.match(reports, /class="tx-name"/);
 });

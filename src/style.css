@@ -4771,6 +4771,47 @@ header { box-shadow: var(--shadow-sm); }
 #report-pane-transactions .ledger-filter-bar { margin-top: 12px; }
 #report-pane-transactions .ledger-filter-pills-scroll { padding-bottom: 8px; }
 
+/* Report V5 phone polish: compact, no cut labels at 360px. */
+#center-report-body { padding-inline: 14px; }
+.report-seg button { font-size: 0.84rem; min-width: 0; white-space: nowrap; }
+.report-item-row, .report-stock-row { padding-block: 9px; }
+.report-item-name, .report-stock-name b {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere; line-height: 1.25;
+}
+#report-pane-transactions .ledger-search-row { gap: 6px; padding: 8px 8px 0; }
+#report-pane-transactions .search-input-wrap.has-icon .search-leading-icon { left: 10px; }
+#report-pane-transactions .search-input-wrap.has-icon .search-bar {
+  padding-left: 34px; padding-right: 12px; min-width: 0;
+}
+#report-pane-transactions .search-input-wrap:has(.search-clear-btn.visible) .search-bar {
+  padding-right: 44px;
+}
+#report-pane-transactions .search-bar::placeholder { font-size: 0.92rem; }
+#report-pane-transactions .ledger-filter-toggle-btn { padding-inline: 10px; }
+#report-pane-transactions .ledger-advanced-panel { padding: 8px; }
+#report-pane-transactions .ledger-filter-grid { gap: 8px; }
+#report-pane-transactions .ledger-filter-pills-scroll {
+  flex-wrap: wrap; overflow-x: visible; gap: 6px; padding: 0;
+}
+#report-pane-transactions .desk-filter-pill { padding-inline: 10px; font-size: 0.78rem; }
+#report-pane-transactions .ledger-seg-group { gap: 6px; }
+#report-pane-transactions .ledger-seg-btn { padding-inline: 9px; font-size: 0.8rem; }
+#report-pane-transactions .ledger-filter-row-2col { gap: 6px; }
+#report-pane-transactions .ledger-filter-select {
+  padding-inline: 8px 24px; font-size: 0.92rem; min-width: 0;
+}
+#history-log .tx-row { padding: 12px !important; margin-bottom: 8px !important; border-radius: 16px !important; }
+#history-log .tx-main { gap: 10px !important; align-items: flex-start !important; }
+#history-log .tx-qty { width: 38px !important; height: 38px !important; border-radius: 10px !important; }
+#history-log .tx-name {
+  font-size: 0.95rem !important; white-space: normal !important;
+  overflow: visible !important; text-overflow: clip !important;
+  overflow-wrap: anywhere; line-height: 1.25 !important;
+}
+#history-log .tx-amount { font-size: 1.05rem !important; white-space: nowrap; }
+#history-log .tx-amount-wrap { gap: 2px !important; padding-top: 2px; }
+
 .center-card-sum {
   margin-left: auto; font-weight: 800; color: var(--text-secondary);
   white-space: nowrap; font-size: 0.92rem;

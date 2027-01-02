@@ -348,10 +348,10 @@
                             <div class="ledger-filter-field">
                                 <label class="ledger-filter-label" for="desk-sort-filter">Sort Order</label>
                                 <select id="desk-sort-filter" class="ledger-filter-select" onchange="setLedgerSortFilter('desk', this.value)">
-                                    <option value="newest">Newest First</option>
-                                    <option value="oldest">Oldest First</option>
-                                    <option value="amount_desc">Highest Amount</option>
-                                    <option value="amount_asc">Lowest Amount</option>
+                                    <option value="newest">Newest</option>
+                                    <option value="oldest">Oldest</option>
+                                    <option value="amount_desc">Highest</option>
+                                    <option value="amount_asc">Lowest</option>
                                 </select>
                             </div>
                         </div>
@@ -444,7 +444,7 @@
             <div class="ledger-search-row">
                 <div class="search-input-wrap has-icon" style="flex: 1; min-width: 0;">
                     <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                    <input type="text" id="personal-ledger-search" class="search-bar" placeholder="Search transactions" aria-label="Search report transactions" oninput="setLedgerSearch('personal', this.value)" onkeydown="if(event.key==='Escape'){clearLedgerSearch('personal');}" autocomplete="off">
+                    <input type="text" id="personal-ledger-search" class="search-bar" placeholder="Search" aria-label="Search report transactions" oninput="setLedgerSearch('personal', this.value)" onkeydown="if(event.key==='Escape'){clearLedgerSearch('personal');}" autocomplete="off">
                     <button type="button" id="personal-ledger-search-clear" class="search-clear-btn" aria-label="Clear report search" onclick="clearLedgerSearch('personal')">✕</button>
                 </div>
                 <button type="button" id="personal-filter-toggle" class="ledger-filter-toggle-btn" aria-expanded="false" aria-controls="personal-advanced-filters" onclick="toggleLedgerFilters('personal')">
@@ -495,10 +495,10 @@
                         <div class="ledger-filter-field">
                             <label class="ledger-filter-label" for="personal-sort-filter">Sort</label>
                             <select id="personal-sort-filter" class="ledger-filter-select" onchange="setLedgerSortFilter('personal', this.value)">
-                                <option value="newest">Newest First</option>
-                                <option value="oldest">Oldest First</option>
-                                <option value="amount_desc">Highest Amount</option>
-                                <option value="amount_asc">Lowest Amount</option>
+                                <option value="newest">Newest</option>
+                                <option value="oldest">Oldest</option>
+                                <option value="amount_desc">Highest</option>
+                                <option value="amount_asc">Lowest</option>
                             </select>
                         </div>
                     </div>
