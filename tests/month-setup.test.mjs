@@ -294,8 +294,10 @@ test('store + UI + wiring contract', () => {
     assert.ok(!store.includes('eodSheetSecret'), 'secret only via endpoint config');
 
     const ui = read('src/features/month-setup-ui.js');
-    assert.match(ui, /cardOpen = false/); // closed by default
-    assert.match(ui, /data-ms-toggle/); // header summary toggle
+    assert.match(ui, /let cardOpen = embedded/); // standalone closed by default
+    assert.match(ui, /data-ms-toggle/); // standalone header summary toggle
+    assert.match(ui, /openMonthSetupPanel/); // embedded: reads on row open
+    assert.match(ui, /amolnama:month-setup-status/); // row status, no extra reads
     assert.match(ui, /canManageMonthSetup\(AppState\.currentUserRole\)/);
     assert.match(ui, /import\('\.\/month-setup-store\.js'\)/); // lazy store
     assert.match(ui, /Create .* Sheet/);

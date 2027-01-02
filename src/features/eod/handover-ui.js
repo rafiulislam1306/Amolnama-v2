@@ -1,5 +1,5 @@
 import { normalizeRole } from '../../utils/roles.js';
-// Cash Handover card — Center tab, closed by default, compact.
+// Cash Handover card — Center V4 group 1, closed by default.
 // Agent: declare actual Cash+MFS. Manager/Owner/Admin: approve or
 // correct each agent (tap name), enter final count. One clean card.
 // No prompt dialogs, no diagnostic line, no extra reads.
@@ -10,19 +10,49 @@ import {
 } from './handover.js';
 
 const fmt = (n) => num(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+
+// Closed header (V4 preview): manager sees progress + waiting
+// count; agent sees own status. Progress bar fills the same way.
+export function handoverHeader({ manager = false, done = 0, total = 0,
+    ready = false, mineStatus = '' } = {}) {
+    const waiting = Math.max(0, total - done);
+    if (manager) {
+        return {
+            summary: `${done}/${total} approved`,
+            subtitle: ready ? 'Ready'
+                : waiting ? `Waiting: ${waiting} agent${waiting === 1 ? '' : 's'}`
+                : 'Final count missing',
+            percent: total ? Math.round((done / total) * 100) : 0
+        };
+    }
+    const approved = ['approved', 'corrected'].includes(mineStatus);
+    return {
+        summary: approved ? '✓ Approved'
+            : mineStatus === 'declared' ? 'Declared' : 'Pending',
+        subtitle: 'Your handover',
+        percent: approved ? 100 : mineStatus === 'declared' ? 50 : 0
+    };
+}
 let storePromise = null;
 const loadStore = () => storePromise || (storePromise = import('./handover-store.js'));
 
 const STYLE = `<style>
-.ho-card{background:var(--surface-color);border:1px solid var(--border-color);border-radius:18px;padding:14px 16px;margin-bottom:104px;box-shadow:0 2px 10px rgba(15,23,42,.05);box-sizing:border-box}
+.ho-card{background:var(--surface-color);border:1px solid var(--border-color);border-radius:20px;padding:0;margin-bottom:104px;overflow:hidden;box-shadow:0 3px 12px rgba(15,40,70,.05);box-sizing:border-box}
 .ho-card.embedded{margin-bottom:10px}
-.ho-prog-row{display:flex;justify-content:flex-end;padding-bottom:4px}
-.ho-head{width:100%;min-height:44px;display:flex;align-items:center;gap:8px;background:none;border:0;padding:0;cursor:pointer;color:var(--text-primary);text-align:left;font:inherit}
-.ho-head h3{margin:0 auto 0 0;font-size:1rem;font-weight:800}
-.ho-prog{font-weight:800;white-space:nowrap;font-size:.92rem;color:var(--text-secondary)}
-.ho-chev{color:#94a3b8;display:inline-flex;width:24px;height:24px;flex:none;transition:transform .2s ease}
+.ho-prog-row{display:flex;justify-content:flex-end;padding:14px 16px 4px}
+.ho-head{width:100%;min-height:62px;display:flex;align-items:center;gap:10px;background:none;border:0;padding:14px 16px;cursor:pointer;color:var(--text-primary);text-align:left;font:inherit;box-sizing:border-box}
+.ho-head-text{min-width:0}
+.ho-head h3{margin:0;font-size:1rem;font-weight:800}
+.ho-sub{display:block;color:var(--text-secondary);font-weight:650;font-size:.8rem;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ho-prog{margin-left:auto;font-weight:850;white-space:nowrap;font-size:.92rem;color:var(--text-secondary);text-align:right}
+.ho-chev{color:#94a3b8;display:inline-flex;width:18px;height:18px;flex:none;transition:transform .2s ease}
 .ho-head[aria-expanded="true"] .ho-chev{transform:rotate(180deg)}
-.ho-row{display:flex;align-items:center;gap:10px;min-height:44px;padding:2px 0;border-top:1px solid var(--border-color)}
+.ho-head:focus-visible{outline:3px solid #15803d;outline-offset:-3px}
+.ho-bar{height:6px;background:var(--bg-color,#eef2f7);border-radius:99px;margin:0 16px 14px;overflow:hidden}
+.ho-bar i{display:block;height:100%;background:#16a34a;border-radius:99px;transition:width .25s ease}
+.ho-body{border-top:1px solid var(--border-color);padding:6px 16px 16px}
+.ho-alerts{padding:0 16px 14px}
+.ho-row{display:flex;align-items:center;gap:10px;min-height:44px;padding:2px 0;border-bottom:1px solid var(--border-color)}
 .ho-name{font-weight:700;background:none;border:0;padding:6px 0;color:var(--text-primary);font:inherit;text-align:left;cursor:pointer;min-height:44px}
 .ho-amt{margin-left:auto;color:var(--text-secondary);font-weight:700;white-space:nowrap}
 .ho-approve{min-height:40px;border:0;border-radius:10px;background:#15803d;color:#fff;padding:0 14px;font-weight:800;cursor:pointer}
@@ -96,11 +126,9 @@ export function initHandoverCard({ embedded = false, startClosed = false } = {})
         const mine = rowFor(me.uid);
         const done = s.rows.filter(r => ['approved', 'corrected'].includes(r.status)).length;
         const waiting = s.rows.length - done;
-        // Closed summary (V1): manager sees progress, agent own status.
-        const summaryText = manager
-            ? `${done}/${s.rows.length} approved`
-            : ['approved', 'corrected'].includes(mine?.status) ? '✓ Approved'
-            : mine?.status === 'declared' ? 'Declared' : 'Pending';
+        const header = handoverHeader({ manager, done,
+            total: s.rows.length, ready: s.ready, mineStatus: mine?.status });
+        const summaryText = header.summary;
         const rows = manager ? s.rows.map((r, ri) => {
             const amount = r.receivedCash ?? r.declaredCash;
             const action = ['approved', 'corrected'].includes(r.status)
@@ -117,20 +145,26 @@ export function initHandoverCard({ embedded = false, startClosed = false } = {})
         <div class="ho-card${embedded ? ' embedded' : ''}" data-ho-card data-ho-open="${cardOpen}">
             ${embedded && !startClosed
                 ? `<div class="ho-prog-row"><span class="ho-prog">${summaryText}</span></div>`
-                : `<button type="button" class="ho-head" data-ho-card-toggle aria-expanded="${cardOpen}">
-                <h3>Cash Handover</h3>
+                : `<button type="button" class="ho-head" data-ho-card-toggle aria-expanded="${cardOpen}" aria-controls="cash-handover-body">
+                <span class="ho-head-text"><h3>Cash Handover</h3><span class="ho-sub">${escapeHtml(header.subtitle)}</span></span>
                 <span class="ho-prog">${summaryText}</span>
                 ${chevron}
-            </button>`}
+            </button>
+            ${cardOpen ? '' : `<div class="ho-bar" role="progressbar" aria-label="Handover progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${header.percent}"><i style="width:${header.percent}%"></i></div>`}`}
+            ${!cardOpen && (error || notice || rosterError) ? `<div class="ho-alerts">
             ${error ? `<div class="ho-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
             ${notice ? `<div class="ho-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
             ${rosterError ? `<div class="ho-error" role="alert">⚠ ${escapeHtml(rosterError)}</div>` : ''}
-            ${cardOpen ? `
+            </div>` : ''}
+            ${cardOpen ? `<div class="ho-body" id="cash-handover-body">
+            ${error ? `<div class="ho-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
+            ${notice ? `<div class="ho-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
+            ${rosterError ? `<div class="ho-error" role="alert">⚠ ${escapeHtml(rosterError)}</div>` : ''}
             ${manager ? rows : ''}
             <div class="ho-sec"><h4>Your handover</h4>
                 <div class="ho-grid">
-                    <label class="ho-field">Cash given<input type="number" id="ho-cash" data-ho-draft="mine-cash" inputmode="decimal" min="0" step="0.01" value="${dv('mine-cash', mine?.declaredCash ?? '')}" placeholder="0"></label>
-                    <label class="ho-field">MFS given<input type="number" id="ho-mfs" data-ho-draft="mine-mfs" inputmode="decimal" min="0" step="0.01" value="${dv('mine-mfs', mine?.declaredMfs ?? '')}" placeholder="0"></label>
+                    <label class="ho-field">Cash given (৳)<input type="number" id="ho-cash" data-ho-draft="mine-cash" inputmode="decimal" min="0" step="0.01" value="${dv('mine-cash', mine?.declaredCash ?? '')}" placeholder="0"></label>
+                    <label class="ho-field">MFS given (৳)<input type="number" id="ho-mfs" data-ho-draft="mine-mfs" inputmode="decimal" min="0" step="0.01" value="${dv('mine-mfs', mine?.declaredMfs ?? '')}" placeholder="0"></label>
                 </div>
                 <button type="button" class="ho-primary" id="ho-declare" ${busy ? 'disabled' : ''}>Declare</button>
             </div>
@@ -140,7 +174,7 @@ export function initHandoverCard({ embedded = false, startClosed = false } = {})
                 <button type="button" class="ho-primary" id="ho-final" ${busy ? 'disabled' : ''}>Save</button>
                 <div class="ho-ready${s.ready ? ' ok' : ''}">${s.ready ? '✓ Ready' : waiting ? `Waiting: ${waiting} agent${waiting === 1 ? '' : 's'}` : 'Final count missing'}</div>
             </div>` : ''}
-            ` : ''}
+            </div>` : ''}
         </div>`;
         bind(s);
     }

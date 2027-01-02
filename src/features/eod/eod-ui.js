@@ -968,6 +968,14 @@ export function initEodCard() {
     const dayStateCache = new Map();
     const dayStateEl = root.querySelector('#eod-day-state');
     const showDayState = (dateStr, dayState) => {
+        // Manager Tools row status (same read, no extra fetch).
+        try {
+            window.dispatchEvent(new CustomEvent('amolnama:day-close-status', {
+                detail: { label: dayState && dayState.state === 'submitted'
+                    ? 'Submitted' : dayState && dayState.locked
+                    ? 'Locked' : 'Not started' }
+            }));
+        } catch (_) { /* row keeps Not started */ }
         dayStateEl.innerHTML = dayState && dayState.state === 'submitted'
             ? `<div class="eod-submitted" role="status">✓ Submitted · ${escapeHtml(dateStr)}
                 <span class="muted">${escapeHtml(dayState.by?.name || '')}</span></div>`
@@ -987,6 +995,10 @@ export function initEodCard() {
             showDayState(dateStr, dayState);
             return dayState;
         } catch (err) {
+            try {
+                window.dispatchEvent(new CustomEvent('amolnama:day-close-status',
+                    { detail: { label: 'Check' } }));
+            } catch (_) { /* row keeps Not started */ }
             dayStateEl.innerHTML = `<div class="eod-error" role="alert">⚠ ${escapeHtml(err.message || 'Could not load day state.')}</div>`;
             return null;
         }

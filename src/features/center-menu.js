@@ -1,65 +1,87 @@
-// Center V3 (approved preview): hero card first (index.html),
-// then one column by daily use:
-// 1. Cash Handover — daily, every staff member, closed summary
-//    (own card above this menu, in index.html).
-// 2. Manager Tools — Admin/Manager/Owner only: Day Close |
-//    Stock In, closed by default, one panel open at a time.
-//    Agents never see it — no dead buttons.
-// 3. Items & Services (closed), Floor Stock (closed,
-//    manager only), Month Setup (closed, manager only),
-//    then search + transactions last.
-// Day Close also needs the EOD flag.
+// Center V4 (approved preview): hero card unchanged (index.html),
+// then 3 groups only:
+// 1. Cash Handover — daily, everyone (own card above, handover-ui).
+// 2. Report — Items & Services, Floor Stock (manager only),
+//    Search/Transactions in one closed card (index.html).
+// 3. Manager Tools — Admin/Manager/Owner only (normalized roles):
+//    Day Close · Stock In · Month Setup rows, each with status,
+//    one panel open at a time. Agents never see it or Floor Stock.
+// Day Close also needs the EOD flag; Month Setup its own flag
+// (?month=1 / EOD flag). Flag OFF = that row is not shown.
 import { AppState } from '../core/state.js';
+import { getBusinessISODate } from '../utils/helpers.js';
 import { isManagerRole } from '../utils/roles.js';
 import { isEodEnabled } from './eod/eod-ui.js';
+import { isMonthSetupEnabled, monthContext } from './month-setup.js';
+import { openMonthSetupPanel } from './month-setup-ui.js';
 
 export const MANAGER_TOOL_TABS = [
-    { id: 'day-close', label: 'Day Close' },
-    { id: 'stock-in', label: 'Stock In' }
+    { id: 'day-close', label: 'Day Close', short: 'Day Close',
+        detail: 'Check & submit today', status: 'Not started' },
+    { id: 'stock-in', label: 'Stock In', short: 'Stock In',
+        detail: 'Add lifting stock', status: '' },
+    { id: 'month-setup', label: 'Month Setup', short: 'Month',
+        detail: 'Next month', status: 'Check' }
 ];
 
-// Manager Tools tabs only. Cash Handover is not a tab: it is the
+// Manager Tools rows only. Cash Handover is not a row: it is the
 // daily card above, for every approved staff member.
-export function managerToolTabs({ role, eodEnabled = false, approved = true } = {}) {
+export function managerToolTabs({ role, eodEnabled = false,
+    monthEnabled = false, approved = true } = {}) {
     if (!approved || !isManagerRole(role)) return [];
     return MANAGER_TOOL_TABS.filter(tab =>
-        tab.id === 'stock-in' || (tab.id === 'day-close' && eodEnabled));
+        tab.id === 'stock-in'
+        || (tab.id === 'day-close' && eodEnabled)
+        || (tab.id === 'month-setup' && monthEnabled));
 }
 
-// Tap open tab again = close all. Tap another = switch.
+// Tap open row again = close all. Tap another = switch.
 export function nextCenterMenuTab(openTab, tappedTab) {
     return openTab === tappedTab ? null : tappedTab;
 }
 
-// Floor Stock is manager-only in V3 (agents: no dead card).
+// Floor Stock is manager-only in V4 (agents: no dead section).
 export function canSeeFloorStock({ role, approved = true } = {}) {
     return !!approved && isManagerRole(role);
 }
 
+// Live row statuses, updated by the tools themselves (no extra
+// reads): Day Close from its day-state load, Month Setup after
+// its card first opens. Defaults match the preview.
+const toolStatus = { 'day-close': 'Not started', 'month-setup': 'Check' };
+if (typeof window !== 'undefined') {
+    window.addEventListener('amolnama:day-close-status', (e) => {
+        if (e.detail?.label) toolStatus['day-close'] = e.detail.label;
+        const el = document.querySelector('[data-cm-status="day-close"]');
+        if (el) el.textContent = toolStatus['day-close'];
+    });
+    window.addEventListener('amolnama:month-setup-status', (e) => {
+        if (e.detail?.label) toolStatus['month-setup'] = e.detail.label;
+        const el = document.querySelector('[data-cm-status="month-setup"]');
+        if (el) el.textContent = toolStatus['month-setup'];
+    });
+}
+
 const STYLE = `<style>
-.cm-card{background:var(--surface-color);border:1px solid var(--border-color);border-radius:20px;margin-bottom:10px;overflow:hidden;box-shadow:0 3px 12px rgba(15,40,70,.05);box-sizing:border-box}
-.cm-head{width:100%;min-height:62px;border:0;background:none;font:inherit;display:flex;align-items:center;gap:10px;padding:14px 16px;text-align:left;cursor:pointer;color:var(--text-primary);box-sizing:border-box}
-.cm-head b{font-size:1rem;font-weight:800}
-.cm-sum{margin-left:auto;font-weight:800;color:var(--text-secondary);white-space:nowrap;font-size:.92rem}
-.cm-chev{width:18px;height:18px;flex:none;color:#94a3b8;transition:transform .2s ease}
-.cm-head[aria-expanded="true"] .cm-chev{transform:rotate(180deg)}
-.cm-head:focus-visible{outline:3px solid #15803d;outline-offset:-3px}
-.cm-body{border-top:1px solid var(--border-color);padding:12px 16px 16px}
-.cm-body[hidden]{display:none}
-.cm-tools{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.cm-tools.single{grid-template-columns:1fr}
-.cm-tab{min-height:54px;border:1px solid var(--border-color);border-radius:14px;background:var(--bg-color);color:var(--text-primary);font:inherit;font-weight:900;cursor:pointer;padding:6px 2px;line-height:1.15;min-width:0}
-.cm-tab[aria-expanded="true"]{background:#15803d;color:#fff;border-color:#15803d}
-.cm-tab:focus-visible{outline:3px solid #15803d;outline-offset:2px}
-.cm-panel{margin-bottom:10px}
+.cm-act{width:100%;min-height:54px;border:0;border-bottom:1px solid var(--border-color);background:none;font:inherit;display:flex;align-items:center;gap:10px;padding:8px 0;text-align:left;cursor:pointer;color:var(--text-primary);box-sizing:border-box}
+.cm-act:last-child{border-bottom:0}
+.cm-act-text{min-width:0}
+.cm-act-text b{font-size:.95rem;font-weight:800;display:block}
+.cm-act-text small{display:block;color:var(--text-secondary);font-weight:650;font-size:.8rem;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cm-status{margin-left:auto;font-weight:800;color:var(--text-secondary);font-size:.82rem;white-space:nowrap;text-align:right}
+.cm-go{width:18px;height:18px;flex:none;color:#cbd5e1;transition:transform .2s ease}
+.cm-act[aria-expanded="true"] .cm-go{transform:rotate(90deg)}
+.cm-act:focus-visible{outline:3px solid #15803d;outline-offset:-3px;border-radius:10px}
+.cm-panel{margin-top:10px}
 .cm-panel[hidden]{display:none}
-.cm-panel .eod-card{margin-bottom:0}
+.cm-panel .eod-card{margin-bottom:0;border:0;box-shadow:none;padding:4px 0 0}
 .cm-panel .eod-head{display:none}
 </style>`;
 
-// Items & Services / Floor Stock: closed every Center open,
-// tap header to open. Bound once; state lives in the DOM so
-// report re-renders (which only refill the lists) keep it.
+// Report card: closed every Center open, tap header to open.
+// Bound once; state lives in the DOM so report re-renders (which
+// only refill the lists) keep it. Floor Stock follows role here
+// and in reports.js (both normalized manager roles only).
 export function initCenterCards() {
     if (typeof document === 'undefined') return;
     const floor = document.getElementById('floor-stock-section');
@@ -86,45 +108,58 @@ export function initCenterCards() {
 
 export function initCenterMenu() {
     initCenterCards();
+    const section = document.getElementById('manager-tools-section');
     const root = document.getElementById('center-menu-root');
-    if (!root) return;
+    if (!section || !root) return;
     const tabs = managerToolTabs({
         role: AppState.currentUserRole,
         eodEnabled: isEodEnabled(),
+        monthEnabled: isMonthSetupEnabled(AppState),
         approved: !!AppState.currentUser && AppState.isApproved !== false
     });
+    section.hidden = tabs.length === 0;
     let openTab = null; // closed by default, every Center open
     let toolsOpen = false; // Manager Tools card closed by default
+    const nextLabel = monthContext(getBusinessISODate())?.nextLabel || '';
 
     function render() {
-        root.innerHTML = tabs.length ? `${STYLE}
-        <section class="cm-card" aria-label="Manager Tools">
-            <button type="button" class="cm-head" data-cm-toggle aria-expanded="${toolsOpen}" aria-controls="manager-tools-body">
-                <b>Manager Tools</b>
-                <span class="cm-sum">${tabs.map(tab => tab.label).join(' · ')}</span>
-                <svg class="cm-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </button>
-            <div class="cm-body" id="manager-tools-body"${toolsOpen ? '' : ' hidden'}>
-                <div class="cm-tools${tabs.length === 1 ? ' single' : ''}">${tabs.map(tab => `
-                    <button type="button" class="cm-tab" data-cm-tab="${tab.id}"
-                        aria-expanded="${openTab === tab.id}"
-                        aria-controls="center-panel-${tab.id}">${tab.label}</button>`).join('')}
-                </div>
-            </div>
-        </section>` : '';
+        const head = section.querySelector('[data-cm-toggle]');
+        const body = document.getElementById('manager-tools-body');
+        if (head) head.setAttribute('aria-expanded', String(toolsOpen));
+        if (body) body.hidden = !toolsOpen;
+        const sub = document.getElementById('manager-tools-sub');
+        if (sub) sub.textContent = tabs.map(tab => tab.short).join(' · ');
+        const sum = document.getElementById('manager-tools-sum');
+        if (sum) sum.textContent = `${tabs.length} tool${tabs.length === 1 ? '' : 's'}`;
+        root.innerHTML = tabs.length ? `${STYLE}${tabs.map(tab => `
+            <button type="button" class="cm-act" data-cm-tab="${tab.id}"
+                aria-expanded="${openTab === tab.id}"
+                aria-controls="center-panel-${tab.id}">
+                <span class="cm-act-text"><b>${tab.label}</b><small>${
+                    tab.id === 'month-setup' && nextLabel
+                        ? `Next month · ${nextLabel}` : tab.detail}</small></span>
+                <span class="cm-status" data-cm-status="${tab.id}">${
+                    toolStatus[tab.id] ?? tab.status}</span>
+                <svg class="cm-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            </button>`).join('')}` : '';
         document.querySelectorAll('[data-center-panel]').forEach(panel => {
             panel.hidden = panel.dataset.centerPanel !== openTab;
-        });
-        root.querySelector('[data-cm-toggle]')?.addEventListener('click', () => {
-            toolsOpen = !toolsOpen;
-            if (!toolsOpen) openTab = null;
-            render();
         });
         root.querySelectorAll('[data-cm-tab]').forEach(btn =>
             btn.addEventListener('click', () => {
                 openTab = nextCenterMenuTab(openTab, btn.dataset.cmTab);
                 render();
+                // Month Setup reads only when first opened.
+                if (openTab === 'month-setup') openMonthSetupPanel();
             }));
+    }
+    const head = section.querySelector('[data-cm-toggle]');
+    if (head) {
+        head.onclick = () => {
+            toolsOpen = !toolsOpen;
+            if (!toolsOpen) openTab = null;
+            render();
+        };
     }
     render();
 }

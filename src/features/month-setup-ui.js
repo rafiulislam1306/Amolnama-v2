@@ -1,5 +1,7 @@
 // src/features/month-setup-ui.js
-// Month Setup card — Center tab, closed by default, header summary.
+// Month Setup — Manager Tools row panel in Center V4 (embedded:
+// no own card/header; the row shows status). Standalone card mode
+// stays closed by default with a header summary.
 // Admin / Manager / Owner only (normalized roles incl. super_admin).
 // Flag OFF (?month=1 / existing EOD flag) or other roles: renders
 // nothing. No Firestore reads until the card is first opened; the
@@ -46,6 +48,8 @@ const STYLE = `<style>
 .ms-meta{color:var(--text-secondary);font-size:.84rem;font-weight:600;margin-top:10px}
 .ms-meta a{color:#0369a1;font-weight:800}
 .ms-card button:focus-visible,.ms-card input:focus-visible{outline:3px solid #15803d;outline-offset:2px}
+.ms-embedded{color:var(--text-primary)}
+.ms-embedded button:focus-visible,.ms-embedded input:focus-visible{outline:3px solid #15803d;outline-offset:2px}
 </style>`;
 
 const PILL_CLASS = {
@@ -56,7 +60,14 @@ const PILL_CLASS = {
 let storePromise = null;
 const loadStore = () => storePromise || (storePromise = import('./month-setup-store.js'));
 
-export function initMonthSetupCard() {
+// Embedded panel opener, set by initMonthSetupCard. Center calls
+// this when the Month Setup row first opens — no reads before.
+let openPanelImpl = null;
+export function openMonthSetupPanel() {
+    return openPanelImpl ? openPanelImpl() : Promise.resolve();
+}
+
+export function initMonthSetupCard({ embedded = false } = {}) {
     const root = document.getElementById('month-setup-root');
     if (!root) return;
     if (!isMonthSetupEnabled(AppState) || !canManageMonthSetup(AppState.currentUserRole)
@@ -64,6 +75,7 @@ export function initMonthSetupCard() {
         root.style.display = 'none';
         root.innerHTML = '';
         delete root.dataset.msInit;
+        openPanelImpl = null;
         return;
     }
     root.style.display = '';
@@ -72,7 +84,9 @@ export function initMonthSetupCard() {
 
     const todayISO = getBusinessISODate();
     const monthCtx = monthContext(todayISO);
-    let cardOpen = false; // closed by default, every Center open
+    // Embedded: panel visibility is the row's job. Standalone:
+    // closed by default, every Center open.
+    let cardOpen = embedded;
     let loaded = null; // {setup, lastDayState} after first open
     let loading = false;
     let loadFailed = false;
@@ -114,13 +128,19 @@ export function initMonthSetupCard() {
             rollback: `Confirm rollback to ${monthCtx.currentLabel}`
         }[confirmAction];
 
+        // Row status in Manager Tools (no extra reads).
+        try {
+            window.dispatchEvent(new CustomEvent('amolnama:month-setup-status', {
+                detail: { label: loaded ? d.statusLabel : 'Check' }
+            }));
+        } catch (_) { /* status stays Check */ }
         root.innerHTML = `${STYLE}
-        <div class="ms-card" data-ms-card data-ms-open="${cardOpen}">
-            <button type="button" class="ms-head" data-ms-toggle aria-expanded="${cardOpen}">
+        <div class="${embedded ? 'ms-embedded' : 'ms-card'}" data-ms-card data-ms-open="${cardOpen}">
+            ${embedded ? '' : `<button type="button" class="ms-head" data-ms-toggle aria-expanded="${cardOpen}">
                 <h3>Month Setup</h3>
                 <span class="ms-pill ${PILL_CLASS[d.status] || ''}">${escapeHtml(loaded ? d.statusLabel : 'Check')}</span>
                 <span class="ms-chev" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
-            </button>
+            </button>`}
             ${cardOpen ? `<div class="ms-sub">${escapeHtml(headerSummary(d))}</div>` : ''}
             ${error ? `<div class="ms-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
             ${notice ? `<div class="ms-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
@@ -199,41 +219,31 @@ export function initMonthSetupCard() {
         }
     }
 
+    async function ensureLoaded() {
+        if (loaded || loading) return;
+        loading = true;
+        loadFailed = false;
+        error = '';
+        render();
+        try {
+            await refresh();
+        } catch (err) {
+            loadFailed = true;
+            error = err.message || 'Could not load Month Setup.';
+        } finally {
+            loading = false;
+            render();
+        }
+    }
+    openPanelImpl = ensureLoaded;
+
     function bind(d) {
         root.querySelector('[data-ms-toggle]')?.addEventListener('click', async () => {
             cardOpen = !cardOpen;
             render();
-            if (cardOpen && !loaded && !loading) {
-                loading = true;
-                loadFailed = false;
-                error = '';
-                render();
-                try {
-                    await refresh();
-                } catch (err) {
-                    loadFailed = true;
-                    error = err.message || 'Could not load Month Setup.';
-                } finally {
-                    loading = false;
-                    render();
-                }
-            }
+            if (cardOpen) await ensureLoaded();
         });
-        root.querySelector('[data-ms-retry]')?.addEventListener('click', async () => {
-            loading = true;
-            loadFailed = false;
-            error = '';
-            render();
-            try {
-                await refresh();
-            } catch (err) {
-                loadFailed = true;
-                error = err.message || 'Could not load Month Setup.';
-            } finally {
-                loading = false;
-                render();
-            }
-        });
+        root.querySelector('[data-ms-retry]')?.addEventListener('click', ensureLoaded);
         root.querySelector('[data-ms-endpoint-confirm]')?.addEventListener('change', (e) => {
             newEndpointConfirmed = e.target.checked === true;
             render();

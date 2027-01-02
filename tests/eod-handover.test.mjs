@@ -330,8 +330,10 @@ test('handover card: closed by default, header summary, tap toggles, no prompt/d
     assert.match(ui, /cardOpen = !cardOpen/);
     assert.doesNotMatch(ui, /data-ho-always-open|localStorage.*cardOpen|sessionStorage.*cardOpen/);
     assert.match(ui, /approved<\/span>|approved`/);
-    // Simple card: no stepper/tiles/table/segments/clutter, standard chevron.
-    assert.doesNotMatch(ui, /ho-bar|ho-tiles|ho-badge|data-ho-toggle|⌄|⌃/);
+    // Simple card: no stepper/tiles/table/segments/clutter, standard
+    // chevron. V4 approved preview adds one closed progress bar.
+    assert.doesNotMatch(ui, /ho-tiles|ho-badge|data-ho-toggle|⌄|⌃/);
+    assert.match(ui, /class="ho-bar" role="progressbar"/);
     assert.match(ui, /m6 9 6 6 6-6/);
     assert.match(ui, /ho-approve/);
     assert.match(ui, />Pending</);

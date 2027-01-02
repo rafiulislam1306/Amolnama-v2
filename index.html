@@ -383,10 +383,9 @@
     </section>
 
     <section id="tab-report" class="tab-content">
-        <!-- Center V3 (approved preview): big visual hero card first
-             (Expected Cash + Cash/MFS/ERS), then Cash Handover,
-             Manager Tools, Items, Floor Stock, Month Setup,
-             then search + transactions last. -->
+        <!-- Center V4 (approved preview): hero card unchanged, then
+             3 groups only — Cash Handover, Report (Items · Stock ·
+             Transactions), Manager Tools (manager only). -->
         <section class="center-hero" aria-label="Today summary">
             <div class="center-hero-top">
                 <h2>Center</h2>
@@ -406,55 +405,29 @@
         </section>
         <div id="admin-report-toggle-wrapper" style="display: none;"></div>
 
-        <!-- Cash Handover: daily, all staff, closed summary -->
+        <!-- 1 · Cash Handover: daily, everyone, closed summary -->
         <div id="cash-handover-root"></div>
 
-        <!-- Manager Tools: Day Close | Stock In, manager only, closed -->
-        <div id="center-menu-root"></div>
-
-        <div class="cm-panel" id="center-panel-day-close" data-center-panel="day-close" hidden>
-            <!-- Day Close / EOD (feature-flagged; empty+hidden when OFF) -->
-            <div id="eod-reconciliation-root" style="display: none;"></div>
-        </div>
-
-        <div class="cm-panel" id="center-panel-stock-in" data-center-panel="stock-in" hidden>
-            <!-- Stock In (Admin/Manager/Owner) -->
-            <div id="stock-in-bar" style="display: none;">
-                <button type="button" class="btn-primary-full" style="background: linear-gradient(135deg, #0369a1, #075985); color: white; border-radius: 14px; padding: 14px 18px; font-weight: 700; font-size: 0.95rem; display: flex; align-items: center; justify-content: center; gap: 10px; box-shadow: 0 4px 14px rgba(3, 105, 161, 0.25);" onclick="openStockInModal()">
-                    Stock In
-                </button>
-            </div>
-        </div>
-
-        <!-- Items & Services: closed, sold summary -->
-        <section class="center-card" id="items-services-section">
-            <button type="button" class="center-card-head" data-center-card-toggle="items-services-body" aria-expanded="false" aria-controls="items-services-body">
-                <span class="center-card-title">Items &amp; Services</span>
+        <!-- 2 · Report: Items & Services, Floor Stock (manager
+             only) and Search/Transactions in one closed card -->
+        <section class="center-card center-report-card" id="center-report-card">
+            <button type="button" class="center-card-head" data-center-card-toggle="center-report-body" aria-expanded="false" aria-controls="center-report-body">
+                <span class="center-card-text"><span class="center-card-title">Report</span><small>Items · Stock · Transactions</small></span>
                 <span class="center-card-sum" id="items-sold-summary">0 sold</span>
                 <svg class="center-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
-            <div id="items-services-body" class="center-card-body" hidden>
-                <div id="inventory-list">
-                    <div class="report-row" style="color: var(--text-secondary); font-style: italic; border: none; padding: 8px 0;">No items yet</div>
+            <div id="center-report-body" class="center-card-body" hidden>
+                <p class="center-sub">Items &amp; Services</p>
+                <div id="items-services-section">
+                    <div id="inventory-list">
+                        <div class="report-row" style="color: var(--text-secondary); font-style: italic; border: none; padding: 8px 0;">No items yet</div>
+                    </div>
                 </div>
-            </div>
-        </section>
-
-        <!-- Floor Stock: closed, manager only -->
-        <section class="center-card" id="floor-stock-section" style="display: none;">
-            <button type="button" class="center-card-head" data-center-card-toggle="floor-stock-body" aria-expanded="false" aria-controls="floor-stock-body">
-                <span class="center-card-title">Floor Stock</span>
-                <span class="center-card-sum">Expected</span>
-                <svg class="center-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </button>
-            <div id="floor-stock-body" class="center-card-body" hidden>
-                <div id="floor-stock-list"></div>
-            </div>
-        </section>
-
-        <!-- Month Setup: closed, manager only, flag-gated -->
-        <div id="month-setup-root" style="display: none;"></div>
-
+                <div id="floor-stock-section" style="display: none;">
+                    <p class="center-sub">Floor Stock</p>
+                    <div id="floor-stock-list"></div>
+                </div>
+                <p class="center-sub">Transactions</p>
         <!-- Sticky Unified Filter Bar -->
         <div class="ledger-filter-bar">
             <div class="ledger-search-row">
@@ -535,6 +508,37 @@
         <button type="button" class="action-btn" style="width: 100%; margin-top: 16px; margin-bottom: 8px; background-color: transparent; color: var(--text-secondary); border: 1px dashed var(--border-color); border-radius: 12px; display: flex; justify-content: center; align-items: center; gap: 8px; padding: 12px; font-weight: 600; transition: background-color 0.1s;" onclick="openTrash()">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg> View Trash
         </button>
+            </div>
+        </section>
+
+        <!-- 3 · Manager Tools: Admin/Manager/Owner only, closed.
+             Day Close needs the EOD flag; Month Setup its flag. -->
+        <section class="center-card" id="manager-tools-section" hidden>
+            <button type="button" class="center-card-head" data-cm-toggle aria-expanded="false" aria-controls="manager-tools-body">
+                <span class="center-card-text"><span class="center-card-title">Manager Tools</span><small id="manager-tools-sub">Day Close · Stock In · Month</small></span>
+                <span class="center-card-sum" id="manager-tools-sum">3 tools</span>
+                <svg class="center-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="manager-tools-body" class="center-card-body" hidden>
+                <div id="center-menu-root"></div>
+                <div class="cm-panel" id="center-panel-day-close" data-center-panel="day-close" hidden>
+                    <!-- Day Close / EOD (flagged; empty+hidden when OFF) -->
+                    <div id="eod-reconciliation-root" style="display: none;"></div>
+                </div>
+                <div class="cm-panel" id="center-panel-stock-in" data-center-panel="stock-in" hidden>
+                    <!-- Stock In (Admin/Manager/Owner) -->
+                    <div id="stock-in-bar" style="display: none;">
+                        <button type="button" class="btn-primary-full" style="background: linear-gradient(135deg, #0369a1, #075985); color: white; border-radius: 14px; padding: 14px 18px; font-weight: 700; font-size: 0.95rem; display: flex; align-items: center; justify-content: center; gap: 10px; box-shadow: 0 4px 14px rgba(3, 105, 161, 0.25);" onclick="openStockInModal()">
+                            Stock In
+                        </button>
+                    </div>
+                </div>
+                <div class="cm-panel" id="center-panel-month-setup" data-center-panel="month-setup" hidden>
+                    <!-- Month Setup (manager only, flag-gated) -->
+                    <div id="month-setup-root" style="display: none;"></div>
+                </div>
+            </div>
+        </section>
     </section>
 
     <section id="tab-floor" class="tab-content" style="background-color: var(--bg-color);">

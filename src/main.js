@@ -147,7 +147,7 @@ initAuth(
             }
             initEodCard();
             initHandoverCard({ embedded: true, startClosed: true });
-            initMonthSetupCard();
+            initMonthSetupCard({ embedded: true });
             syncStockInBar();
             initCenterMenu();
             // Sales/entry change notices: once per user/device, approved
@@ -227,7 +227,7 @@ export function switchTab(tabId, title) {
     } else if (tabId === 'report') {
         initEodCard();
         initHandoverCard({ embedded: true, startClosed: true });
-        initMonthSetupCard();
+        initMonthSetupCard({ embedded: true });
         syncStockInBar();
         initCenterMenu();
         if (AppState.needsRender.report && typeof window.renderPersonalReport === 'function') {
