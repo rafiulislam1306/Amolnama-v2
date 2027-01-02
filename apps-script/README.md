@@ -1,4 +1,4 @@
-# Sheet Scripts — Setup for Eric (TEST copy first)
+# Sheet Scripts — Central host: Dec 2026
 
 Two files:
 
@@ -6,9 +6,9 @@ Two files:
 - `MonthlyTemplateAndCalc.gs` — Create Next Month + Stock In price fill.
   This replaces the old `Code.gs`.
 
-**Do every step first on the TEST copy (`Dec 2026 TEST`).**
-Do not touch the real `Dec 2026` sheet until the TEST copy passes
-and you approve.
+**Central host is the real `Dec 2026` sheet. TEST is not used.**
+Both script files live in Dec 2026 forever; the registry routes
+Dec/Jan/Feb workbooks. New months need no new deployment/secret.
 
 ## What v2 does
 
@@ -34,10 +34,10 @@ and you approve.
 - Backup copy before the first write, `EOD Log` record, read-back
   check, and Reopen reversal work as before.
 
-## Step 1 — Open the TEST copy
+## Step 1 — Open Dec 2026
 
 1. Open Google Drive.
-2. Open `Dec 2026 TEST`.
+2. Open `Dec 2026` (not TEST).
 3. Confirm the tab list has: daily tabs `1`–`31`, `Master Database`,
    `Stock In`, `Master_Template` (or `Template`), `Commission Master`,
    and `Items`.
@@ -52,7 +52,7 @@ Every sellable item needs one row. Example:
 
 ## Step 2 — Replace Code.gs (Monthly script)
 
-1. In the TEST sheet: Extensions → Apps Script.
+1. In Dec 2026: Extensions → Apps Script.
 2. Open `Code.gs`. Select all, copy it, and save the old text in a
    safe note. This is your rollback.
 3. Delete the old text in `Code.gs`.
@@ -88,11 +88,13 @@ Every sellable item needs one row. Example:
    Editing the existing deployment keeps the same URL. A new
    deployment gives a new URL — then update the app Settings too.
 
-## Step 6 — Test on the TEST copy
+## Step 6 — Check
 
-Do these in order. Stop if any step fails.
+App → Month Setup → Check script must show
+`Script 2027-01-02.3 ✓ · Dec 2026`. Then Day Close Dec 31 submit,
+Repair Jan 2027 from Dec 2026, Activate Jan 2027.
 
-1. **Formula repair test:** In TEST tab `3`, clear one formula cell
+1. **Formula repair test:** In tab `3`, clear one formula cell
    outside the blue input area (for example a handset total formula).
    Submit that day from the app. Check: formula is back, and
    `EOD Log` has a `repair` row.
@@ -110,7 +112,7 @@ Do these in order. Stop if any step fails.
    of the lifting amount, Supplier in H, StockInId in I, and Master
    `G2` includes the commission. Send the same Stock In again:
    no duplicate row.
-6. **Monthly test:** In the TEST sheet, menu `Monthly Setup` →
+6. **Monthly test:** In the sheet, menu `Monthly Setup` →
    `Create Next Month`. Enter month `1`, year `2027`.
    Check the report: opening matched count, formula mismatches `0`,
    protection OK. Open the new file and check daily tabs, opening
@@ -122,11 +124,13 @@ Do these in order. Stop if any step fails.
    fills only if it was blank. Type a price first, then the code:
    your typed price must stay.
 
-## Step 7 — Real sheet (only after you approve)
+## Jan repair
 
-Repeat Steps 2–5 on the real `Dec 2026` sheet. Then do one real
-Final Submit on a fresh day, in date order, and check the day tab,
-`EOD Log`, and Master stock before continuing.
+Jan 2027 was created from TEST, so after Dec 31 Final Submit tap
+Month Setup → Repair Jan 2027 from Dec 2026. Old Jan is renamed
+`Jan 2027 — old TEST …` and kept; fresh Jan opening comes from
+real Dec and is registered. Repair refuses if old Jan has any
+submitted daily data.
 
 ## Month Setup from the app (Admin / Manager / Owner)
 
@@ -152,9 +156,7 @@ Duplicate check and opening verification still apply.
    share automatically. Recipients are fixed in the app and
    central script; Manager/Owner cannot use these buttons.
 
-First run this whole flow on the TEST copy. Creating the real next
-month sheet, deploying the script, and publishing Firestore rules
-(`month_setups`) each need Eric's approval.
+Deploying the script and publishing Firestore rules each need Eric's approval.
 
 ## Rollback
 
@@ -273,5 +275,5 @@ so ERS commission lands in the column Master `G2` sums, and every
 row stays traceable. Formula repair never hole-fills column G
 (blank G between ERS rows is a non-ERS row).
 
-- Every month workbook needs this setup again: both script files,
-  secret, deploy, URL in app Settings. Finish the old month first.
+- Central host Dec 2026 only: both script files, secret, one
+  deployment, URL in app Settings. New months need none of this.

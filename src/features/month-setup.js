@@ -62,7 +62,8 @@ export const monthShareRecipient = (key) =>
 // Pasting code does not update a Web App deployment by itself, and
 // pasting into another workbook/project leaves the saved endpoint
 // on the old code — both used to surface only as "Unknown mode".
-export const REQUIRED_SCRIPT_VERSION = '2027-01-02.2';
+export const REQUIRED_SCRIPT_VERSION = '2027-01-02.3';
+export const CENTRAL_HOST_WORKBOOK = 'Dec 2026';
 export function deploymentIdOf(url) {
     const match = /\/macros\/s\/([A-Za-z0-9_-]+)\/exec/.exec(String(url || ''));
     return match ? match[1] : '';
@@ -84,12 +85,12 @@ export function parseScriptVersionResult(data, configuredUrl = '') {
             workbookName, deploymentSuffix: suffix,
             label: `Old script at saved endpoint${suffix ? ` · deployment …${suffix}` : ''}`,
             error: 'Saved endpoint is still running old script. '
-                + 'Paste latest EodSubmit.gs in Dec 2026 TEST > Extensions > Apps Script > EodSubmit file, '
+                + 'Paste latest EodSubmit.gs in Dec 2026 > Extensions > Apps Script > EodSubmit file, '
                 + `then Deploy > Manage deployments > Edit the deployment ending …${suffix || 'saved URL'} `
                 + '> Version: New version > Deploy. Then tap Check script again.'
         };
     }
-    if (version !== REQUIRED_SCRIPT_VERSION || !capabilities.includes('monthConnect')) {
+    if (version !== REQUIRED_SCRIPT_VERSION || !capabilities.includes('monthConnect') || !capabilities.includes('monthRepair')) {
         return {
             ok: false, old: true, version, requiredVersion: REQUIRED_SCRIPT_VERSION,
             workbookName, deploymentSuffix: suffix,
@@ -105,6 +106,14 @@ export function parseScriptVersionResult(data, configuredUrl = '') {
             label: `Script ${version} · wrong deployment`,
             error: 'Script replied from a different deployment than the saved endpoint URL. '
                 + 'Save the current Web App URL in Settings, then tap Check script again.'
+        };
+    }
+    if (workbookName !== CENTRAL_HOST_WORKBOOK) {
+        return {
+            ok: false, old: false, version, requiredVersion: REQUIRED_SCRIPT_VERSION,
+            workbookName, deploymentSuffix: suffix,
+            label: `Script ${version} · wrong host${workbookName ? ` · ${workbookName}` : ''}`,
+            error: 'Central script must live in Dec 2026, not TEST. Paste both script files in Dec 2026, deploy a new Web App, save its URL in Settings, then tap Check script again.'
         };
     }
     return {
@@ -481,7 +490,7 @@ export function deriveMonthSetup({
         : ['created', 'verified'].includes(status)
             ? `Next: Activate ${targetLabel}.`
         : status === 'rolled-back'
-            ? `Next: Connect ${sourceLabel} sheet, Day Close last day submit, then Activate ${targetLabel}.`
+            ? `Next: Day Close ${gateDayKey} submit, Repair ${targetLabel}, then Activate ${targetLabel}.`
         : status === 'active' || canRollback
             ? 'Next: Day Close submit. Month Setup done.'
         : canCreate ? `Next: Create ${targetLabel} sheet.`
@@ -519,7 +528,8 @@ export function deriveMonthSetup({
         rollbackState,
         canShare,
         shareTargets,
-        canConnectSource: canShareMonthSetup(actorRole) && endpointConfigured && Boolean(doc),
+        canConnectSource: false,
+        canRepair: canShareMonthSetup(actorRole) && endpointConfigured && status === 'rolled-back',
         connectSourceKey: sourceKey,
         connectSourceLabel: sourceLabel,
         idempotencyKey: monthIdempotencyKey(targetKey),
@@ -599,6 +609,7 @@ export function buildMonthPayload(action, { nextKey, currentKey, actor = {}, pro
 export const buildMonthRolloverPayload = (input) => buildMonthPayload('monthRollover', input);
 export const buildMonthStatusPayload = (input) => buildMonthPayload('monthStatus', input);
 export const buildMonthConnectPayload = (input) => buildMonthPayload('monthConnect', input);
+export const buildMonthRepairPayload = (input) => buildMonthPayload('monthRepair', input);
 export function parseMonthConnectResult(data, sourceKey) {
     const parsed = parseMonthKey(sourceKey);
     if (!parsed || !data || data.ok !== true || data.connected !== true
@@ -781,7 +792,7 @@ export function buildMonthSetupDoc({
 export function buildMonthAudit({ act, nextKey, status, actor, at, result = '', error = '' }) {
     // Create/verify audits are deterministic (idempotent retry does not
     // duplicate them); activate/rollback can repeat, so they carry time.
-    const repeatable = ['activate', 'rollback', 'create-failed', 'share-owner', 'share-manager'].includes(act);
+    const repeatable = ['activate', 'rollback', 'create-failed', 'share-owner', 'share-manager', 'repair'].includes(act);
     const key = repeatable
         ? `${act}_${nextKey}_${String(at).replace(/[^0-9]/g, '').slice(0, 14)}`
         : `${act}_${nextKey}`;

@@ -34,7 +34,7 @@ import { endpointConfig } from '../utils/sheet-endpoint.js';
 import { getBusinessISODate } from '../utils/helpers.js';
 import {
     activeMonthKeyOf, buildMonthAudit, buildMonthRolloverPayload, buildMonthSetupDoc,
-    buildMonthConnectPayload, buildMonthSharePayload, buildMonthStatusPayload,
+    buildMonthConnectPayload, buildMonthRepairPayload, buildMonthSharePayload, buildMonthStatusPayload,
     buildScriptVersionPayload, parseScriptVersionResult, canManageMonthSetup,
     canShareMonthSetup, deriveMonthSetup, monthContext, monthLabel,
     monthSetupPath, monthShareRecipient, normalizeSetupDoc, parseMonthKey,
@@ -445,6 +445,29 @@ export async function connectMonthSource(ctx = {}) {
         const result = parseMonthConnectResult(data, loaded.sourceKey);
         if (!result.ok) throw new MonthSetupError(scrub(result.error, config.secret));
         return { result, sourceLabel: loaded.sourceLabel };
+    });
+}
+
+// Admin-only Jan repair: old Jan (created from TEST, no submitted
+// daily data — script guards this) is renamed/kept, fresh Jan is
+// created from real Dec and registered. Run after Dec 31 submit.
+export async function repairMonthSheet(ctx = {}) {
+    const actor = ctx.actor || currentActor();
+    assertShareActor(actor);
+    const monthCtx = contextOf(ctx);
+    const config = ctx.config || endpointConfig(AppState);
+    if (!config.configured) throw new MonthSetupError(config.error);
+    return guard(`month-repair_${monthCtx.currentKey}`, async () => {
+        const loaded = await loadMonthSetup({ ...ctx, actor, config });
+        if (!loaded.derived.canRepair) throw new MonthSetupError('Repair is available only while rolled back to the previous month.');
+        if (!loaded.scriptCheck || !loaded.scriptCheck.ok) throw new MonthSetupError(loaded.scriptCheck ? loaded.scriptCheck.error : 'Script check failed. Tap Check script again.');
+        if (!loaded.derived.gate.ok) throw new MonthSetupError('First Final Submit the last day of ' + loaded.sourceLabel + '. Nothing changed.');
+        const payload = buildMonthRepairPayload({ nextKey: loaded.targetKey, currentKey: loaded.sourceKey, actor });
+        const data = await postMonthEndpoint(config, payload, { fetchImpl: ctx.fetchImpl });
+        const result = parseMonthResult(data, loaded.targetKey);
+        if (!result.ok) throw new MonthSetupError(scrub(result.error, config.secret));
+        const setup = await saveResult({ monthCtx: loaded, actor, act: 'repair', status: result.status, result });
+        return { setup, result };
     });
 }
 

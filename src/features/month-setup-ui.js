@@ -148,6 +148,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             : {
                 create: `Confirm create ${d.targetLabel}`,
                 connect: `Confirm connect ${d.connectSourceLabel} sheet`,
+                repair: `Confirm repair ${d.targetLabel} from ${d.sourceLabel}`,
                 activate: `Confirm activate ${d.targetLabel}`,
                 rollback: `Confirm rollback to ${d.rollbackSourceLabel}`
             }[confirmAction];
@@ -179,7 +180,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
                 <span class="ms-pill ${PILL_CLASS[d.status] || ''}">${escapeHtml(loaded ? d.statusLabel : 'Check')}</span>
                 <span class="ms-chev" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
             </button>`}
-            ${cardOpen ? `<div class="ms-sub">${escapeHtml(headerSummary(d))}</div><div class="ms-next">${escapeHtml(loaded && loaded.scriptCheck && !loaded.scriptCheck.ok ? 'Next: update the saved deployment below, then Check script.' : (d.nextStep || ''))}</div>${loaded && loaded.scriptCheck ? `<div class="ms-script"><span class="${loaded.scriptCheck.ok ? 'ms-ok' : 'ms-bad'}">${escapeHtml(loaded.scriptCheck.label)}</span><button type="button" data-ms-script-check ${busy ? 'disabled' : ''}>Check script</button></div>${loaded.scriptCheck.ok ? '' : `<div class="ms-error" role="alert">⚠ ${escapeHtml(loaded.scriptCheck.error)}</div>`}` : ''}` : ''}
+            ${cardOpen ? `<div class="ms-sub">${escapeHtml(headerSummary(d))}</div><div class="ms-next">${escapeHtml(loaded && loaded.scriptCheck && !loaded.scriptCheck.ok ? 'Next: paste both scripts in Dec 2026, deploy, save URL in Settings, then Check script.' : (d.nextStep || ''))}</div>${loaded && loaded.scriptCheck ? `<div class="ms-script"><span class="${loaded.scriptCheck.ok ? 'ms-ok' : 'ms-bad'}">${escapeHtml(loaded.scriptCheck.label)}</span><button type="button" data-ms-script-check ${busy ? 'disabled' : ''}>Check script</button></div>${loaded.scriptCheck.ok ? '' : `<div class="ms-error" role="alert">⚠ ${escapeHtml(loaded.scriptCheck.error)}</div>`}` : ''}` : ''}
             ${error ? `<div class="ms-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
             ${notice ? `<div class="ms-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
             ${cardOpen ? `
@@ -207,7 +208,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             </div>` : `<div class="ms-actions">
                 <button type="button" class="primary" data-ms-create ${d.canCreate && !busy ? '' : 'disabled'}>Create ${escapeHtml(d.targetLabel)} Sheet</button>
                 ${d.canCheckStatus ? `<button type="button" data-ms-check ${busy ? 'disabled' : ''}>Check Status</button>` : ''}
-                ${d.canConnectSource ? `<button type="button" data-ms-connect ${busy || !(loaded && loaded.scriptCheck && loaded.scriptCheck.ok) ? 'disabled' : ''}>Connect ${escapeHtml(d.connectSourceLabel)} sheet</button>` : ''}
+                ${d.canRepair ? `<button type="button" class="primary" data-ms-repair ${busy || !(loaded && loaded.scriptCheck && loaded.scriptCheck.ok) ? 'disabled' : ''}>Repair ${escapeHtml(d.targetLabel)} from ${escapeHtml(d.sourceLabel)}</button>` : ''}
                 ${['created', 'verified', 'rolled-back'].includes(d.status)
                     ? `<button type="button" class="primary" data-ms-activate ${d.canActivate && !busy ? '' : 'disabled'}>Activate ${escapeHtml(d.targetLabel)}</button>` : ''}
                 ${d.canRollback ? `<button type="button" class="danger" data-ms-rollback ${busy ? 'disabled' : ''}>Rollback to ${escapeHtml(d.rollbackSourceLabel)}</button>` : ''}
@@ -287,8 +288,8 @@ export function initMonthSetupCard({ embedded = false } = {}) {
         root.querySelector('[data-ms-create]')?.addEventListener('click', () => {
             if (d.canCreate) { confirmAction = 'create'; render(); }
         });
-        root.querySelector('[data-ms-connect]')?.addEventListener('click', () => {
-            if (d.canConnectSource) { confirmAction = 'connect'; render(); }
+        root.querySelector('[data-ms-repair]')?.addEventListener('click', () => {
+            if (d.canRepair) { confirmAction = 'repair'; render(); }
         });
         root.querySelector('[data-ms-activate]')?.addEventListener('click', () => {
             if (d.canActivate) { confirmAction = 'activate'; render(); }
@@ -314,9 +315,9 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             if (confirmAction === 'create') {
                 act(store => store.createNextMonth({ todayISO }),
                     `${now.targetLabel} sheet ready`);
-            } else if (confirmAction === 'connect') {
-                act(store => store.connectMonthSource({ todayISO }),
-                    `${now.connectSourceLabel} sheet connected`);
+            } else if (confirmAction === 'repair') {
+                act(store => store.repairMonthSheet({ todayISO }),
+                    `${now.targetLabel} repaired from ${now.sourceLabel}`);
             } else if (confirmAction === 'activate') {
                 act(store => store.activateMonthSetup({ todayISO, newEndpointConfirmed }),
                     `${now.targetLabel} Active`);

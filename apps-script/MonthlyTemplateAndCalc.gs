@@ -1,9 +1,9 @@
 /**
  * MonthlyTemplateAndCalc.gs — redesigned month rollover + Stock In onEdit.
  *
- * This file REPLACES the old Code.gs in the bound Apps Script project
- * (keep a copy of the old Code.gs text first). EodSubmit.gs stays as
- * its own file. Test on the TEST copy first. See README.md.
+ * This file REPLACES the old Code.gs in the Dec 2026 bound Apps
+ * Script project (central host). EodSubmit.gs is its own file.
+ * See README.md.
  *
  * Redesign rules (Perfect Sheet design, locked 2026-12-31):
  * 1. Pre-checks before any change: required tabs, Items registry
@@ -791,6 +791,70 @@ function mtMonthRolloverFromApp_(year, month, actorName, sourceSs) {
   var result = mtExecuteRollover_(year, month,
     mtGasEnv_({ skipLock: true, actor: actorName, sourceSs: sourceSs }));
   if (result && result.ok) result.exists = true;
+  return result;
+}
+
+
+// Repair a month sheet created from the wrong source (Jan 2027 was
+// created from Dec 2026 TEST): rename/keep the old workbook, then
+// create fresh from the real previous month. Guard: refuse if the
+// old workbook has any submitted daily input or EOD submit log —
+// real data is never renamed away. Stock In test rows alone do not
+// block (they stay in the renamed old workbook).
+function mtWorkbookHasSubmittedData_(ss) {
+  var ranges = ['A3:B20', 'C24', 'B25:B34', 'G35', 'A39:C53', 'A57:D66', 'I70'];
+  for (var d = 1; d <= 31; d++) {
+    var sheet = ss.getSheetByName(String(d));
+    if (!sheet) continue;
+    for (var r = 0; r < ranges.length; r++) {
+      var values = sheet.getRange(ranges[r]).getValues();
+      for (var i = 0; i < values.length; i++) {
+        for (var j = 0; j < values[i].length; j++) {
+          var v = values[i][j];
+          if (typeof v === 'number' && v !== 0) return true;
+          if (typeof v === 'string' && mtClean_(v)
+              && isFinite(Number(v)) && Number(v) !== 0) return true;
+        }
+      }
+    }
+  }
+  var log = ss.getSheetByName('EOD Log');
+  if (log && log.getLastRow() > 1) {
+    var modes = log.getRange(2, 2, log.getLastRow() - 1, 1).getValues();
+    for (var k = 0; k < modes.length; k++) {
+      if (mtClean_(modes[k][0]) === 'submit') return true;
+    }
+  }
+  return false;
+}
+function mtRepairMonthFromApp_(year, month, actorName, sourceSs) {
+  var targetName = mtTargetName_(year, month);
+  var files = mtFindMonthFiles_(targetName);
+  if (files.length > 1) {
+    return { ok: false, error: 'More than one ' + targetName
+      + ' sheet found. Nothing changed.' };
+  }
+  if (!files.length) {
+    return mtMonthRolloverFromApp_(year, month, actorName, sourceSs);
+  }
+  var oldFile = files[0];
+  var oldSs = SpreadsheetApp.openById(oldFile.getId());
+  if (mtWorkbookHasSubmittedData_(oldSs)) {
+    return { ok: false, error: targetName
+      + ' already has submitted data. Repair stopped, nothing changed.' };
+  }
+  var stamp = Utilities.formatDate(new Date(), 'Asia/Dhaka', 'yyyy-MM-dd HHmm');
+  var oldName = targetName + ' — old TEST ' + stamp;
+  oldFile.setName(oldName);
+  var result = mtExecuteRollover_(year, month,
+    mtGasEnv_({ skipLock: true, actor: actorName, sourceSs: sourceSs }));
+  if (!result || !result.ok) {
+    try { oldFile.setName(targetName); } catch (ignored) { /* keep old name */ }
+    return result || { ok: false, error: 'Repair failed. Nothing confirmed.' };
+  }
+  result.exists = true;
+  result.duplicate = false;
+  result.report = (result.report || '') + '\nOld sheet kept as: ' + oldName;
   return result;
 }
 

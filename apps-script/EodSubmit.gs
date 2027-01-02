@@ -66,8 +66,8 @@
  * Only doPost and eodGasEnv_ touch Google services.
  */
 
-var EOD_SCRIPT_VERSION = '2027-01-02.2';
-var EOD_SCRIPT_CAPABILITIES = ['monthConnect', 'monthShare', 'monthRollover', 'monthStatus', 'stockIn', 'submit'];
+var EOD_SCRIPT_VERSION = '2027-01-02.3';
+var EOD_SCRIPT_CAPABILITIES = ['monthConnect', 'monthRepair', 'monthShare', 'monthRollover', 'monthStatus', 'stockIn', 'submit'];
 var EOD_LOG_SHEET = 'EOD Log';
 var EOD_LOG_HEADER = ['At', 'Mode', 'SubmitId', 'Date', 'Tab', 'Hash', 'By',
   'PriorCells', 'Result', 'Note'];
@@ -1279,7 +1279,8 @@ function eodFindLog_(rows, mode, submitId, result) {
 function eodMonthAction_(payload) {
   var action = eodClean_(payload && (payload.action || payload.mode));
   return (action === 'monthRollover' || action === 'monthStatus'
-    || action === 'monthShare' || action === 'monthConnect') ? action : '';
+    || action === 'monthShare' || action === 'monthConnect'
+    || action === 'monthRepair') ? action : '';
 }
 function eodMonthShareRoleOk_(role) {
   return ['admin', 'super_admin'].indexOf(eodNormalizeRole_(role)) !== -1;
@@ -1312,7 +1313,8 @@ function eodValidateMonth_(payload) {
     errors.push('Source month must be the previous month.');
   }
   if (eodMonthAction_(payload) === 'monthShare'
-      || eodMonthAction_(payload) === 'monthConnect') {
+      || eodMonthAction_(payload) === 'monthConnect'
+      || eodMonthAction_(payload) === 'monthRepair') {
     if (!eodMonthShareRoleOk_(payload.actor && payload.actor.role)) {
       errors.push('Admin only.');
     }
@@ -1390,6 +1392,17 @@ function eodMonth_(payload, env) {
   var action = eodMonthAction_(payload);
   if (action === 'monthShare') return eodMonthShare_(payload, env);
   if (action === 'monthConnect') return eodMonthConnect_(payload, env);
+  if (action === 'monthRepair') {
+    if (typeof env.monthRepair !== 'function') {
+      return { ok: false, error: 'Repair is not available in this script version. Update both script files, then deploy a new version.' };
+    }
+    var repaired = env.monthRepair(Number(payload.year), Number(payload.month), payload);
+    if (!repaired || typeof repaired !== 'object') return { ok: false, error: 'Repair failed. Nothing confirmed.' };
+    repaired.monthKey = payload.monthKey;
+    repaired.idempotencyKey = payload.idempotencyKey;
+    repaired.action = action;
+    return repaired;
+  }
   // Source guard: create only from the previous month workbook
   // (Jan 2027 from Dec 2026). Endpoint already on the target month
   // = existing sheet, never a second copy. Unknown source (old
@@ -2794,7 +2807,7 @@ function eodPayloadMonthKey_(payload) {
   if (!payload) return '';
   var action = eodClean_(payload.action || payload.mode);
   if (action === 'monthShare') return eodClean_(payload.monthKey);
-  if (action === 'monthConnect') return eodClean_(payload.fromMonthKey);
+  if (action === 'monthConnect' || action === 'monthRepair') return eodClean_(payload.fromMonthKey);
   if (action === 'monthRollover' || action === 'monthStatus') {
     return eodClean_(payload.fromMonthKey);
   }
@@ -2833,7 +2846,7 @@ function eodGasEnv_(payload) {
     var fm = /DATE\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,/i.exec(f);
     if (fm) activeKey = fm[1] + '-' + ('0' + fm[2]).slice(-2);
   }
-  if (activeKey && !registry[activeKey]) eodRegisterMonth_(props, activeKey, active.getId());
+  if (activeKey) eodRegisterMonth_(props, activeKey, active.getId());
   var workbookMonthCache = null;
   var serviceUrl = '';
   try { serviceUrl = ScriptApp.getService().getUrl() || ''; } catch (ignored) {}
@@ -2893,6 +2906,18 @@ function eodGasEnv_(payload) {
     monthRollover: function (year, month, payload) {
       if (typeof mtMonthRolloverFromApp_ !== 'function') return null;
       var result = mtMonthRolloverFromApp_(year, month,
+        eodClean_(payload && (payload.by
+          || (payload.actor && payload.actor.name))).slice(0, 80), ss);
+      if (result && result.ok && result.url) {
+        var idm = /\/d\/([A-Za-z0-9_-]+)/.exec(result.url);
+        if (idm) eodRegisterMonth_(props,
+          year + '-' + ('0' + month).slice(-2), idm[1]);
+      }
+      return result;
+    },
+    monthRepair: function (year, month, payload) {
+      if (typeof mtRepairMonthFromApp_ !== 'function') return null;
+      var result = mtRepairMonthFromApp_(year, month,
         eodClean_(payload && (payload.by
           || (payload.actor && payload.actor.name))).slice(0, 80), ss);
       if (result && result.ok && result.url) {

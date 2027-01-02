@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {
     activeMonthGuard, activeMonthKeyOf, buildMonthAudit, buildMonthRolloverPayload, buildMonthSetupDoc,
-    buildMonthConnectPayload, buildMonthSharePayload, buildMonthStatusPayload,
+    buildMonthConnectPayload, buildMonthRepairPayload, buildMonthSharePayload, buildMonthStatusPayload,
     buildScriptVersionPayload, parseScriptVersionResult, REQUIRED_SCRIPT_VERSION, canManageMonthSetup,
     canShareMonthSetup, compareOpening, deriveMonthSetup,
     isMonthSetupEnabled, lastDayGate, monthContext, monthIdempotencyKey,
@@ -606,7 +606,7 @@ test('monthConnect: Admin only, exact source, registry self-register guard', () 
     assert.equal(ok.connected, true);
     assert.deepEqual(calls, ['2026-12']);
     const eod = read('apps-script/EodSubmit.gs');
-    assert.match(eod, /activeKey && !registry\[activeKey\]/);
+    assert.match(eod, /if \(activeKey\) eodRegisterMonth_/);
     assert.match(eod, /candidate\.getName\(\) !== targetName/);
     assert.match(eod, /getSheetByName\('Items'\)/);
 });
@@ -619,26 +619,59 @@ test('script version handshake: old endpoint named, current proves deployment', 
     const old = parseScriptVersionResult({ ok: false, error: 'Unknown mode.' }, url);
     assert.equal(old.ok, false);
     assert.match(old.label, /Old script at saved endpoint · deployment …123456/);
-    assert.match(old.error, /Dec 2026 TEST > Extensions > Apps Script > EodSubmit file/);
+    assert.match(old.error, /Dec 2026 > Extensions > Apps Script > EodSubmit file/);
     assert.match(old.error, /deployment ending …123456/);
     const current = parseScriptVersionResult({
         ok: true, scriptVersion: REQUIRED_SCRIPT_VERSION,
-        capabilities: ['monthConnect'], boundWorkbookName: 'Dec 2026 TEST',
+        capabilities: ['monthConnect', 'monthRepair'], boundWorkbookName: 'Dec 2026',
         deploymentId: 'AKfycXYZ123456'
     }, url);
     assert.equal(current.ok, true);
-    assert.match(current.label, /Dec 2026 TEST · deployment …123456/);
+    assert.match(current.label, /Dec 2026 · deployment …123456/);
+    const wrongHost = parseScriptVersionResult({
+        ok: true, scriptVersion: REQUIRED_SCRIPT_VERSION,
+        capabilities: ['monthConnect', 'monthRepair'], boundWorkbookName: 'Dec 2026 TEST',
+        deploymentId: 'AKfycXYZ123456'
+    }, url);
+    assert.equal(wrongHost.ok, false);
+    assert.match(wrongHost.error, /must live in Dec 2026, not TEST/);
     const ctx = loadScripts();
     const reply = ctx.eodExecute_({ ...buildScriptVersionPayload(), secret: 'x' }, {
         secret: 'x',
-        scriptInfo: { boundWorkbookName: 'Dec 2026 TEST', deploymentId: 'AKfycXYZ123456' }
+        scriptInfo: { boundWorkbookName: 'Dec 2026', deploymentId: 'AKfycXYZ123456' }
     });
     assert.equal(reply.scriptVersion, REQUIRED_SCRIPT_VERSION);
     assert.ok(reply.capabilities.includes('monthConnect'));
+    assert.ok(reply.capabilities.includes('monthRepair'));
     const ui = read('src/features/month-setup-ui.js');
     assert.match(ui, /Check script/);
     assert.match(ui, /scriptCheck\.ok/);
     const store = read('src/features/month-setup-store.js');
     assert.match(store, /buildScriptVersionPayload/);
     assert.match(store, /loaded\.scriptCheck\.ok/);
+});
+
+test('monthRepair: Admin only, rolled-back only, payload + script guard', () => {
+    const payload = buildMonthRepairPayload({ nextKey: '2027-01', currentKey: '2026-12', actor });
+    assert.equal(payload.action, 'monthRepair');
+    assert.equal(payload.mode, 'monthRepair');
+    const d = deriveMonthSetup({
+        currentKey: '2027-01', endpointConfigured: true, actorRole: 'admin',
+        currentSetup: { status: 'rolled-back', activeMonthKey: '2026-12', verify: VERIFY_OK },
+        nextSetup: null, currentSheetExists: true
+    });
+    assert.equal(d.canRepair, true);
+    assert.match(d.nextStep, /Repair Jan 2027/);
+    const mgr = deriveMonthSetup({
+        currentKey: '2027-01', endpointConfigured: true, actorRole: 'manager',
+        currentSetup: { status: 'rolled-back', activeMonthKey: '2026-12', verify: VERIFY_OK },
+        nextSetup: null, currentSheetExists: true
+    });
+    assert.equal(mgr.canRepair, false);
+    const monthly = read('apps-script/MonthlyTemplateAndCalc.gs');
+    assert.match(monthly, /mtWorkbookHasSubmittedData_/);
+    assert.match(monthly, /old TEST/);
+    const ui = read('src/features/month-setup-ui.js');
+    assert.match(ui, /Repair .* from/);
+    assert.doesNotMatch(ui, /data-ms-connect/);
 });
