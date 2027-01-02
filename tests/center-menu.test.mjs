@@ -235,7 +235,8 @@ test('center V10: Stock table flush, low row marked, rest unchanged', () => {
     assert.match(center, /class="report-more stock-more" data-report-more="stock"/);
     const css = fs.readFileSync('src/style.css', 'utf8');
     assert.match(css, /Center V10 Stock/);
-    assert.match(css, /#tab-report \.center-stock-body \{ padding: 0; \}/);
+    assert.match(css, /#tab-report \.center-stock-card \.center-stock-body \{ padding: 0; margin: 0; \}/);
+    assert.match(css, /\.center-stock-card \.stock-table \{[^}]*margin: 0; border: 0; border-radius: 0;/s);
     assert.match(css, /#tab-report \.center-stock-card \.stock-table td \{\s+height: 48px;/);
     assert.match(css, /tr\.low-row td:first-child \{\s+box-shadow: inset 3px 0/);
     assert.match(css, /\.center-stock-low-sum\.is-low/);
