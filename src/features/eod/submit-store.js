@@ -93,7 +93,7 @@ async function guard(key, fn) {
 // silent hang. The secret travels only in this request body.
 export async function postEndpoint(config, payload, {
     fetchImpl = (typeof fetch !== 'undefined' ? fetch : null),
-    timeoutMs = 30000
+    timeoutMs = 120000
 } = {}) {
     if (!fetchImpl) throw new EodSubmitError('Network unavailable.');
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;

@@ -180,7 +180,7 @@ export function buildStockInAudit(payload, actor, status) {
 
 export async function postStockIn(config, payload, {
     fetchImpl = (typeof fetch !== 'undefined' ? fetch : null),
-    timeoutMs = 30000
+    timeoutMs = 90000
 } = {}) {
     if (!config?.configured) throw new Error(config?.error || 'Sheet endpoint not configured.');
     if (!fetchImpl) throw new Error('Network unavailable.');

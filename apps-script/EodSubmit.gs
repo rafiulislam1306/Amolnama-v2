@@ -1125,7 +1125,7 @@ function eodSheetGrid_(sheet, maxRows) {
 // different formula. Returns {repairs:[{sheet,cell,prior,formula}],
 // checked:[names], skipped:[names]}. Throws only on adapter failure;
 // callers abort before writing data if repair throws.
-function eodRepairFormulas_(env) {
+function eodRepairFormulas_(env, onlyNames) {
   var result = { repairs: [], checked: [], skipped: [] };
   if (!env || typeof env.getAllSheets !== 'function'
       || typeof env.getSheet !== 'function') return result;
@@ -1143,6 +1143,10 @@ function eodRepairFormulas_(env) {
   env.getAllSheets().forEach(function (entry) {
     var name = String(entry.name);
     var sheet = entry.sheet;
+    if (onlyNames && onlyNames.indexOf(name) === -1) {
+      result.skipped.push(name);
+      return;
+    }
     if (name === templateName || name === EOD_LOG_SHEET || name === 'Items') {
       result.skipped.push(name);
       return;
@@ -2064,7 +2068,10 @@ function eodStockPrepare_(payload, env, logSheet, entries, dailyNames) {
   }
   var repair = { repairs: [], checked: [], skipped: [] };
   try {
-    repair = eodRepairFormulas_(env);
+    // Stock In touches Stock In + Master only. Full 35-sheet repair
+    // runs on Final Submit; scanning every daily tab here pushed
+    // Stock In past the app timeout (write landed, reply lost).
+    repair = eodRepairFormulas_(env, ['Stock In', 'Master Database']);
   } catch (repairErr) {
     return {
       error: 'Formula repair failed. Stock In was not written. Check the Sheet.'
