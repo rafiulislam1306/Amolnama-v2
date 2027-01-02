@@ -5,10 +5,9 @@
 // Day Close + Month Setup are ON by default for those roles; only an
 // explicit Settings OFF hides those rows.
 import { AppState } from '../core/state.js';
-import { getBusinessISODate } from '../utils/helpers.js';
 import { isManagerRole } from '../utils/roles.js';
 import { isEodEnabled } from './eod/eod-ui.js';
-import { isMonthSetupEnabled, monthContext } from './month-setup.js';
+import { isMonthSetupEnabled } from './month-setup.js';
 import { openMonthSetupPanel } from './month-setup-ui.js';
 
 export const MANAGER_TOOL_TABS = [
@@ -17,7 +16,7 @@ export const MANAGER_TOOL_TABS = [
     { id: 'stock-in', label: 'Stock In', short: 'Stock In',
         detail: 'Add lifting stock', status: '' },
     { id: 'month-setup', label: 'Month Setup', short: 'Month',
-        detail: 'Next month', status: 'Check' }
+        detail: 'Create month sheet', status: 'Check' }
 ];
 
 // Manager Tools rows only. Cash Handover is not a row: it is the
@@ -111,7 +110,6 @@ export function initCenterMenu() {
     section.hidden = tabs.length === 0;
     let openTab = null; // closed by default, every Center open
     let toolsOpen = false; // Manager Tools card closed by default
-    const nextLabel = monthContext(getBusinessISODate())?.nextLabel || '';
 
     function render() {
         const head = section.querySelector('[data-cm-toggle]');
@@ -127,8 +125,7 @@ export function initCenterMenu() {
                 aria-expanded="${openTab === tab.id}"
                 aria-controls="center-panel-${tab.id}">
                 <span class="cm-act-text"><b>${tab.label}</b><small>${
-                    tab.id === 'month-setup' && nextLabel
-                        ? `Next month · ${nextLabel}` : tab.detail}</small></span>
+                    tab.detail}</small></span>
                 <span class="cm-status" data-cm-status="${tab.id}">${
                     toolStatus[tab.id] ?? tab.status}</span>
                 <svg class="cm-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>

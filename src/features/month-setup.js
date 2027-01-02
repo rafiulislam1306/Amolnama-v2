@@ -1,5 +1,9 @@
 // src/features/month-setup.js
-// Pure Month Setup logic: next-month sheet creation state machine.
+// Pure Month Setup logic: month sheet creation state machine.
+// Normal path creates next month. Recovery path: if the current
+// month sheet is missing (probe says so) and the endpoint still
+// points at the previous month, create the current month from it
+// (e.g. Jan 2027 from Dec 2026 on 2 Jan) — never skip to February.
 // No DOM, no Firestore, no network. Execution lives in
 // ./month-setup-store.js (lazy-loaded only when the card is opened);
 // the card itself is ./month-setup-ui.js.
@@ -100,12 +104,15 @@ export function monthContext(input) {
     }
     if (!parseMonthKey(currentKey)) return null;
     const nextKey = nextMonthKey(currentKey);
+    const previousKey = previousMonthKey(currentKey);
     return {
         currentKey,
         currentLabel: monthLabel(currentKey),
         nextKey,
         nextLabel: monthLabel(nextKey),
-        previousKey: previousMonthKey(currentKey),
+        previousKey,
+        previousLabel: monthLabel(previousKey),
+        previousLastDayKey: lastDayKey(previousKey),
         lastDayKey: lastDayKey(currentKey)
     };
 }
@@ -224,13 +231,38 @@ export function normalizeSetupDoc(data, nextKey) {
 // is explicit (stored setup doc, last-day state, endpoint presence,
 // manual new-endpoint confirmation).
 export function deriveMonthSetup({
-    todayISO, currentKey, setup = null, lastDayState = null,
+    todayISO, currentKey, setup = null, currentSetup = undefined,
+    nextSetup = undefined, currentSheetExists = null,
+    lastDayState = null, previousLastDayState = null,
     endpointConfigured = false, newEndpointConfirmed = false
 } = {}) {
     const ctx = monthContext(currentKey || todayISO);
     if (!ctx) return null;
-    const doc = normalizeSetupDoc(setup, ctx.nextKey);
-    const gate = lastDayGate(lastDayState);
+    const currentDoc = currentSetup === undefined
+        ? null : normalizeSetupDoc(currentSetup, ctx.currentKey);
+    const nextDoc = normalizeSetupDoc(
+        nextSetup === undefined ? setup : nextSetup, ctx.nextKey);
+    // Recovery: current sheet missing (probe) or its setup already
+    // started, and it is not Active yet. Otherwise normal next month.
+    const recovery = Boolean(currentSetup !== undefined
+        && (!currentDoc || currentDoc.status !== 'active')
+        && (currentSheetExists === false
+            || (currentDoc && ['creating', 'created', 'verified',
+                'rolled-back', 'failed'].includes(currentDoc.status))));
+    const targetKey = recovery ? ctx.currentKey : ctx.nextKey;
+    const targetLabel = recovery ? ctx.currentLabel : ctx.nextLabel;
+    const sourceKey = recovery ? ctx.previousKey : ctx.currentKey;
+    const sourceLabel = recovery ? ctx.previousLabel : ctx.currentLabel;
+    const gateDayKey = recovery ? ctx.previousLastDayKey : ctx.lastDayKey;
+    const doc = recovery ? currentDoc : nextDoc;
+    const gate = lastDayGate(recovery
+        ? (previousLastDayState === null ? lastDayState : previousLastDayState)
+        : lastDayState);
+    // Recovery creation is allowed before the source last day is
+    // Final Submitted (the current month must operate), but the card
+    // warns opening uses the source sheet as-is. Duplicate check +
+    // opening verify in the script still apply unchanged.
+    const gateOk = gate.ok || recovery;
     const verified = Boolean(doc && verifyReportOk(doc.verify)
         && ['verified', 'active', 'rolled-back'].includes(doc.status));
 
@@ -240,18 +272,21 @@ export function deriveMonthSetup({
         // A stored 'verified' whose report no longer passes is only Created.
         if (status === 'verified' && !verifyReportOk(doc.verify)) status = 'created';
     } else {
-        status = gate.ok && endpointConfigured ? 'ready' : 'not-ready';
+        status = gateOk && endpointConfigured ? 'ready' : 'not-ready';
     }
 
     const canCreate = (status === 'ready' || status === 'failed')
-        && gate.ok && endpointConfigured;
+        && gateOk && endpointConfigured;
     const createReason = canCreate ? ''
         : status === 'creating' ? 'Creating… Check status if this takes long.'
         : ['created', 'verified', 'active'].includes(status) ? 'Sheet already created.'
         : status === 'rolled-back' ? 'Rolled back. Activate again, or check status.'
-        : !gate.ok ? gate.reason
+        : !gateOk ? gate.reason
         : !endpointConfigured ? 'Sheet endpoint not set up. Admin: add URL + secret in Settings.'
         : 'Not ready.';
+    const recoveryWarning = recovery && !gate.ok
+        ? `${sourceLabel} last day not Final Submitted. Opening uses ${sourceLabel} sheet as-is.`
+        : '';
 
     const canActivate = verified && status !== 'active' && newEndpointConfirmed === true;
     const activateReason = status === 'active' ? 'Already Active.'
@@ -262,17 +297,18 @@ export function deriveMonthSetup({
     const canRollback = status === 'active' || status === 'verified';
     const rollbackState = {
         status: 'rolled-back',
-        activeMonthKey: ctx.currentKey,
-        previousLabel: ctx.currentLabel
+        activeMonthKey: sourceKey,
+        previousLabel: sourceLabel
     };
 
     const steps = [
         {
-            id: 'last-day', label: `Last day Final Submitted · ${ctx.lastDayKey}`,
-            ok: gate.ok, detail: gate.ok ? 'Locked · Verified' : gate.reason
+            id: 'last-day', label: `Last day Final Submitted · ${gateDayKey}`,
+            ok: gate.ok, detail: gate.ok ? 'Locked · Verified'
+                : recovery ? 'Recovery: opening as-is' : gate.reason
         },
         {
-            id: 'create', label: `Create ${ctx.nextLabel} sheet`,
+            id: 'create', label: `Create ${targetLabel} sheet`,
             ok: ['created', 'verified', 'active', 'rolled-back'].includes(status),
             detail: status === 'creating' ? 'Creating…'
                 : status === 'failed' ? (doc && doc.error) || 'Failed. Retry is safe.'
@@ -291,16 +327,27 @@ export function deriveMonthSetup({
             detail: 'Guided below. Never share the secret.'
         },
         {
-            id: 'activate', label: `Activate ${ctx.nextLabel}`,
+            id: 'activate', label: `Activate ${targetLabel}`,
             ok: status === 'active',
-            detail: status === 'rolled-back' ? `Rolled back to ${ctx.currentLabel}` : ''
+            detail: status === 'rolled-back' ? `Rolled back to ${sourceLabel}` : ''
         }
     ];
 
     return {
         ...ctx,
+        recovery,
+        targetKey,
+        targetLabel,
+        sourceKey,
+        sourceLabel,
+        gateDayKey,
+        // Back-compat aliases: target month.
+        nextKey: targetKey,
+        nextLabel: targetLabel,
         setup: doc,
         gate,
+        gateOk,
+        recoveryWarning,
         status,
         statusLabel: monthStatusLabel(status),
         verified,
@@ -311,7 +358,7 @@ export function deriveMonthSetup({
         activateReason,
         canRollback,
         rollbackState,
-        idempotencyKey: monthIdempotencyKey(ctx.nextKey),
+        idempotencyKey: monthIdempotencyKey(targetKey),
         steps
     };
 }
@@ -325,7 +372,7 @@ export function planCreate(derived) {
 export function planActivate(derived) {
     if (!derived) return { ok: false, error: 'Month not found.' };
     if (!derived.canActivate) return { ok: false, error: derived.activateReason || 'Not Verified.' };
-    return { ok: true, nextStatus: 'active', activeMonthKey: derived.nextKey };
+    return { ok: true, nextStatus: 'active', activeMonthKey: derived.targetKey || derived.nextKey };
 }
 
 export function planRollback(derived) {
@@ -338,7 +385,7 @@ export function planRollback(derived) {
 
 // Endpoint payloads. The secret is added by the store at POST time
 // only; it is never part of these builders, logs or stored docs.
-export function buildMonthPayload(action, { nextKey, currentKey, actor = {} } = {}) {
+export function buildMonthPayload(action, { nextKey, currentKey, actor = {}, probe = false } = {}) {
     const parsed = parseMonthKey(nextKey);
     if (!parsed) return null;
     return {
@@ -348,6 +395,7 @@ export function buildMonthPayload(action, { nextKey, currentKey, actor = {} } = 
         year: parsed.year,
         month: parsed.month,
         fromMonthKey: currentKey || previousMonthKey(parsed.key),
+        ...(probe ? { probe: true } : {}),
         idempotencyKey: monthIdempotencyKey(parsed.key),
         by: String(actor.name || '').slice(0, 80),
         actor: {
@@ -387,6 +435,8 @@ export function parseMonthResult(data, nextKey) {
     return {
         ok: true,
         exists,
+        sourceMonthKey: parseMonthKey(data.sourceMonthKey)
+            ? data.sourceMonthKey : '',
         duplicate: data.duplicate === true,
         targetName,
         url: typeof data.url === 'string' && data.url.startsWith('https://')

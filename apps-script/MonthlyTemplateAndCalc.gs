@@ -650,6 +650,48 @@ function mtExistingMonthResult_(year, month) {
   };
 }
 
+// Lightweight probe for the app card: does the target month sheet
+// exist, and which month is this workbook? No opening verify —
+// that runs on create / Check Status, not on card open.
+function mtWorkbookMonthKey_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var dayOne = ss.getSheetByName('1');
+  if (dayOne) {
+    var formula = dayOne.getRange('G70').getFormula() || '';
+    var match = /DATE\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,/i.exec(formula);
+    if (match) {
+      var month = Number(match[2]);
+      if (month >= 1 && month <= 12) {
+        return match[1] + '-' + (month < 10 ? '0' : '') + month;
+      }
+    }
+  }
+  var title = mtClean_(ss.getName());
+  var titleMatch = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{4})\b/i
+    .exec(title);
+  if (titleMatch) {
+    var names = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul',
+      'aug', 'sep', 'oct', 'nov', 'dec'];
+    var titleMonth = names.indexOf(titleMatch[1].slice(0, 3).toLowerCase()) + 1;
+    return titleMatch[2] + '-'
+      + (titleMonth < 10 ? '0' : '') + titleMonth;
+  }
+  return '';
+}
+
+function mtMonthProbe_(year, month) {
+  var targetName = mtTargetName_(year, month);
+  var files = mtFindMonthFiles_(targetName);
+  return {
+    ok: true, exists: files.length > 0, duplicate: files.length > 0,
+    status: files.length ? 'Exists' : 'Not created',
+    targetName: targetName, url: '', verify: null,
+    sourceMonthKey: mtWorkbookMonthKey_(),
+    report: files.length ? 'Exists: ' + targetName
+      : 'Not created: ' + targetName
+  };
+}
+
 function mtMonthStatus_(year, month) {
   var existing = mtExistingMonthResult_(year, month);
   if (existing) return existing;

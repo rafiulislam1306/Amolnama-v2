@@ -9,7 +9,7 @@ test('manager tools V9: Day Close, Stock In, Month Setup rows with status', () =
     const tabs = managerToolTabs({ role: 'admin', eodEnabled: true, monthEnabled: true });
     assert.deepEqual(tabs.map(t => t.label), ['Day Close', 'Stock In', 'Month Setup']);
     assert.deepEqual(tabs.map(t => t.detail),
-        ['Check & submit today', 'Add lifting stock', 'Next month']);
+        ['Check & submit today', 'Add lifting stock', 'Create month sheet']);
     assert.deepEqual(tabs.map(t => t.status), ['Not started', '', 'Check']);
     assert.deepEqual(tabs.map(t => t.short), ['Day Close', 'Stock In', 'Month']);
     assert.equal(nextCenterMenuTab(null, 'day-close'), 'day-close');

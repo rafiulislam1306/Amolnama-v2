@@ -130,12 +130,19 @@ Final Submit on a fresh day, in date order, and check the day tab,
 
 ## Month Setup from the app (Admin / Manager / Owner)
 
-The Center tab Month Setup card creates the next month sheet.
-It stays hidden unless the Day Close flag is on (or `?month=1`).
+The Center tab Month Setup card creates the month sheet from the
+app. Normal path: next month, after the current month's last day is
+Final Submitted, locked and Sheet-verified. Recovery path: if the
+current month sheet is missing (card probe checks), it creates the
+current month from the previous month endpoint instead of skipping
+ahead — e.g. Jan 2027 from Dec 2026 on 2 Jan. If the source last
+day is not Final Submitted yet, the card warns opening uses the
+source sheet as-is; duplicate check and opening verification in
+the script still apply, and creation only runs from the previous
+month workbook.
 
-1. Finish the current month: last day Final Submitted, locked and
-   Sheet-verified. Create stays disabled with the reason until then.
-2. Center → Month Setup → Create Next Month Sheet → Confirm.
+1. Center → Manager Tools → Month Setup. Check the target month.
+2. Create Sheet → Confirm.
    The script pre-checks, locks, copies only (source unchanged),
    verifies opening/formulas/protection/editors, and trashes a
    partial copy if verification fails. Tapping again, or a second

@@ -22,7 +22,8 @@ test('next month calc: Dec -> Jan, leap last day, invalid input', () => {
     assert.deepEqual(monthContext('2026-12-31'), {
         currentKey: '2026-12', currentLabel: 'Dec 2026',
         nextKey: '2027-01', nextLabel: 'Jan 2027',
-        previousKey: '2026-11', lastDayKey: '2026-12-31'
+        previousKey: '2026-11', previousLabel: 'Nov 2026',
+        previousLastDayKey: '2026-11-30', lastDayKey: '2026-12-31'
     });
     assert.equal(monthContext('2028-02-10').lastDayKey, '2028-02-29');
     assert.equal(monthContext('2027-01').nextKey, '2027-02');
@@ -77,6 +78,69 @@ test('derive: Not ready -> Ready only when gate + endpoint pass', () => {
     assert.equal(planCreate(d).idempotencyKey, 'month_2027-01');
     assert.equal(d.steps.length, 5);
     assert.equal(d.steps[0].ok, true);
+});
+
+test('derive recovery: Jan 2027 from Dec endpoint when Jan sheet missing', () => {
+    // 2 Jan, no Jan setup doc, probe: Jan sheet does not exist,
+    // Dec 31 not Final Submitted yet. Target must be Jan (not Feb),
+    // Create enabled with as-is opening warning.
+    let d = deriveMonthSetup({
+        todayISO: '2027-01-02', currentSetup: null, nextSetup: null,
+        currentSheetExists: false, previousLastDayState: null,
+        lastDayState: null, endpointConfigured: true
+    });
+    assert.equal(d.recovery, true);
+    assert.equal(d.targetKey, '2027-01');
+    assert.equal(d.targetLabel, 'Jan 2027');
+    assert.equal(d.sourceKey, '2026-12');
+    assert.equal(d.gateDayKey, '2026-12-31');
+    assert.equal(d.status, 'ready');
+    assert.equal(d.canCreate, true);
+    assert.match(d.recoveryWarning, /Dec 2026 last day not Final Submitted/);
+    assert.equal(planCreate(d).idempotencyKey, 'month_2027-01');
+    assert.equal(d.steps[1].label, 'Create Jan 2027 sheet');
+
+    // Dec 31 submitted: no warning, same target.
+    d = deriveMonthSetup({
+        todayISO: '2027-01-02', currentSetup: null, nextSetup: null,
+        currentSheetExists: false, previousLastDayState: SUBMITTED,
+        endpointConfigured: true
+    });
+    assert.equal(d.targetKey, '2027-01');
+    assert.equal(d.recoveryWarning, '');
+    assert.equal(d.canCreate, true);
+
+    // Jan sheet exists (probe) and no setup doc: normal Feb target,
+    // blocked until Jan 31 Final Submitted.
+    d = deriveMonthSetup({
+        todayISO: '2027-01-02', currentSetup: null, nextSetup: null,
+        currentSheetExists: true, lastDayState: null,
+        endpointConfigured: true
+    });
+    assert.equal(d.recovery, false);
+    assert.equal(d.targetKey, '2027-02');
+    assert.equal(d.canCreate, false);
+
+    // Jan Active: Feb target. Jan Verified not active: stay on Jan.
+    const janDoc = (status) => ({
+        monthKey: '2027-01', fromMonthKey: '2026-12', status,
+        idempotencyKey: 'month_2027-01', verify: VERIFY_OK
+    });
+    d = deriveMonthSetup({
+        todayISO: '2027-01-15', currentSetup: janDoc('active'),
+        nextSetup: null, currentSheetExists: true,
+        endpointConfigured: true
+    });
+    assert.equal(d.targetKey, '2027-02');
+    d = deriveMonthSetup({
+        todayISO: '2027-01-02', currentSetup: janDoc('verified'),
+        nextSetup: null, currentSheetExists: true,
+        endpointConfigured: true, newEndpointConfirmed: true
+    });
+    assert.equal(d.targetKey, '2027-01');
+    assert.equal(d.canActivate, true);
+    assert.equal(planActivate(d).activeMonthKey, '2027-01');
+    assert.equal(planRollback(d).activeMonthKey, '2026-12');
 });
 
 test('derive: Creating/Created/Verified/Active/Rolled back + guards', () => {
@@ -284,12 +348,57 @@ test('script: dispatch reaches mtExecuteRollover_ path, duplicate returns existi
     assert.match(src, /skipLock: true/); // doPost already holds the lock
 });
 
+test('script: source guard + lightweight probe', () => {
+    const ctx = loadScripts();
+    let calls = 0;
+    const env = {
+        secret: SECRET,
+        getWorkbookMonthKey: () => '2026-12',
+        monthRollover: () => { calls++; return { ok: true, exists: true }; },
+        monthStatus: () => { calls++; return { ok: true, exists: false }; },
+        monthStatusProbe: () => ({
+            ok: true, exists: false, duplicate: false,
+            targetName: 'Jan 2027', verify: null
+        })
+    };
+    // Jan from Dec endpoint: allowed, source echoed.
+    const ok = ctx.eodExecute_(monthPayload(), env);
+    assert.equal(ok.ok, true);
+    assert.equal(ok.sourceMonthKey, '2026-12');
+    // Probe uses lightweight path, not full status verify.
+    const probe = ctx.eodExecute_(
+        monthPayload({ action: 'monthStatus', probe: true }), env);
+    assert.equal(probe.exists, false);
+    assert.equal(probe.sourceMonthKey, '2026-12');
+    assert.equal(calls, 1);
+    // Feb from Dec endpoint (skipping Jan): hard reject, no call.
+    const skip = ctx.eodExecute_(monthPayload({
+        monthKey: '2027-02', year: 2027, month: 2,
+        fromMonthKey: '2027-01', idempotencyKey: 'month_2027-02'
+    }), env);
+    assert.equal(skip.ok, false);
+    assert.match(skip.error, /Wrong source month/);
+    assert.equal(calls, 1);
+    // Endpoint already Jan: existing, never a second copy.
+    env.getWorkbookMonthKey = () => '2027-01';
+    const dup = ctx.eodExecute_(monthPayload(), env);
+    assert.equal(dup.ok, true);
+    assert.equal(dup.exists, true);
+    assert.equal(dup.duplicate, true);
+    assert.equal(calls, 1);
+    const src = read('apps-script/MonthlyTemplateAndCalc.gs');
+    assert.match(src, /function mtMonthProbe_/);
+    assert.match(src, /function mtWorkbookMonthKey_/);
+});
+
 test('store + UI + wiring contract', () => {
     const store = read('src/features/month-setup-store.js');
     assert.match(store, /month_setups|monthSetupPath/);
     assert.match(store, /buildMonthRolloverPayload/);
     assert.match(store, /endpointConfig\(AppState\)/);
     assert.match(store, /canManageMonthSetup/);
+    assert.match(store, /probe: true/); // current-sheet existence probe
+    assert.match(store, /loaded\.targetKey/); // recovery target, not always next
     assert.ok(!/console\.(log|warn|error)/.test(store), 'no secret logging');
     assert.ok(!store.includes('eodSheetSecret'), 'secret only via endpoint config');
 

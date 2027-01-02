@@ -5,6 +5,14 @@
 // No Firestore reads/writes (Spark free tier).
 export const UPDATE_NOTICES = [
     {
+        id: '2027-01-02-month-recovery',
+        date: '2027-01-02',
+        lines: [
+            'Month Setup can create the current month sheet from the previous month.',
+            'Duplicate check and opening verification still apply.'
+        ]
+    },
+    {
         id: '2027-01-02-day-close-month-on',
         date: '2027-01-02',
         lines: [

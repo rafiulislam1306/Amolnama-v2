@@ -4,8 +4,11 @@
 // closed card = no reads, no writes, staff unchanged).
 //
 // Flow (no half-states):
-// 1. Fresh reads: month_setups/{next} + last-day reconciliations doc.
-//    Create is blocked until last day Final Submitted/locked/verified.
+// 1. Fresh reads: month_setups/{current,next} + both last-day docs,
+//    plus a lightweight endpoint probe: if the current month sheet
+//    is missing, target is the current month from the previous
+//    endpoint (Jan from Dec); otherwise target is next month and
+//    Create stays blocked until its last day is Final Submitted.
 // 2. Transaction claims status 'creating' with the deterministic
 //    idempotency key month_{yyyy-mm} + audit. Already created /
 //    verified / active returns the existing state, no second POST.
@@ -135,30 +138,73 @@ function contextOf(ctx = {}) {
     return monthCtx;
 }
 
-// 2 reads: setup doc + last-day state. Called only on card open.
+// Reads on card open: current/next setup docs + previous/current
+// last-day docs. Probe (endpoint configured, current not Active and
+// not already in progress) asks the script whether the current
+// month sheet exists — that decides recovery vs next-month target.
+// Probe failure never blocks the card: target falls back to next.
 export async function loadMonthSetup(ctx = {}) {
     const actor = ctx.actor || currentActor();
     assertActor(actor);
     const monthCtx = contextOf(ctx);
+    const config = ctx.config || endpointConfig(AppState);
     try {
-        const [setupSnap, daySnap] = await Promise.all([
+        const [currentSnap, nextSnap, prevDaySnap, daySnap] = await Promise.all([
+            getDoc(doc(db, monthSetupPath(monthCtx.currentKey))),
             getDoc(doc(db, monthSetupPath(monthCtx.nextKey))),
+            getDoc(doc(db, `reconciliations/${monthCtx.previousLastDayKey}`)),
             getDoc(doc(db, `reconciliations/${monthCtx.lastDayKey}`))
         ]);
-        const setup = setupSnap.exists()
-            ? normalizeSetupDoc(setupSnap.data(), monthCtx.nextKey) : null;
+        const currentSetup = currentSnap.exists()
+            ? normalizeSetupDoc(currentSnap.data(), monthCtx.currentKey) : null;
+        const nextSetup = nextSnap.exists()
+            ? normalizeSetupDoc(nextSnap.data(), monthCtx.nextKey) : null;
+        const previousLastDayState = prevDaySnap.exists() ? prevDaySnap.data() : null;
         const lastDayState = daySnap.exists() ? daySnap.data() : null;
-        const config = ctx.config || endpointConfig(AppState);
+
+        let currentSheetExists = ctx.currentSheetExists ?? null;
+        let probeError = '';
+        const inProgress = currentSetup && ['creating', 'created', 'verified',
+            'rolled-back', 'failed'].includes(currentSetup.status);
+        if (currentSheetExists === null && config.configured
+            && !(currentSetup && currentSetup.status === 'active') && !inProgress) {
+            try {
+                const payload = buildMonthStatusPayload({
+                    nextKey: monthCtx.currentKey,
+                    currentKey: monthCtx.previousKey, actor, probe: true
+                });
+                const data = await postMonthEndpoint(config, payload,
+                    { fetchImpl: ctx.fetchImpl, timeoutMs: 60000 });
+                const probe = parseMonthResult(data, monthCtx.currentKey);
+                if (probe.ok) currentSheetExists = probe.exists;
+                else probeError = probe.error;
+            } catch (error) {
+                probeError = error.message || 'Sheet check failed.';
+            }
+        }
+
+        const derived = deriveMonthSetup({
+            currentKey: monthCtx.currentKey, currentSetup, nextSetup,
+            currentSheetExists, lastDayState, previousLastDayState,
+            endpointConfigured: config.configured,
+            newEndpointConfirmed: ctx.newEndpointConfirmed === true
+        });
         return {
             ...monthCtx,
-            setup,
-            lastDayState,
+            targetKey: derived.targetKey,
+            targetLabel: derived.targetLabel,
+            sourceKey: derived.sourceKey,
+            sourceLabel: derived.sourceLabel,
+            recovery: derived.recovery,
+            setup: derived.setup,
+            currentSetup,
+            nextSetup,
+            currentSheetExists,
+            probeError,
+            lastDayState: derived.recovery ? previousLastDayState : lastDayState,
+            previousLastDayState,
             endpointConfigured: config.configured,
-            derived: deriveMonthSetup({
-                currentKey: monthCtx.currentKey, setup, lastDayState,
-                endpointConfigured: config.configured,
-                newEndpointConfirmed: ctx.newEndpointConfirmed === true
-            })
+            derived
         };
     } catch (error) {
         throw wrap(error, 'Could not load Month Setup.');
@@ -167,31 +213,31 @@ export async function loadMonthSetup(ctx = {}) {
 
 async function saveResult({ monthCtx, actor, act, status, result = null, error = '' }) {
     const at = new Date().toISOString();
-    const setupRef = doc(db, monthSetupPath(monthCtx.nextKey));
+    const setupRef = doc(db, monthSetupPath(monthCtx.targetKey));
     const audit = buildMonthAudit({
-        act, nextKey: monthCtx.nextKey, status, actor, at,
+        act, nextKey: monthCtx.targetKey, status, actor, at,
         result: result
-            ? `${result.targetName || monthCtx.nextLabel}${result.duplicate ? ' · existing' : ''}`
+            ? `${result.targetName || monthCtx.targetLabel}${result.duplicate ? ' · existing' : ''}`
                 + (result.verify
                     ? ` · opening ${result.verify.openingMatched}/${result.verify.openingTotal}` : '')
             : status,
         error
     });
-    const auditRef = doc(db, `${monthSetupPath(monthCtx.nextKey)}/audit/${audit.key}`);
+    const auditRef = doc(db, `${monthSetupPath(monthCtx.targetKey)}/audit/${audit.key}`);
     return runTransaction(db, async (txn) => {
         const [setupSnap, auditSnap] = await Promise.all([txn.get(setupRef), txn.get(auditRef)]);
         const previous = setupSnap.exists() ? setupSnap.data() : null;
         const docData = buildMonthSetupDoc({
-            nextKey: monthCtx.nextKey, currentKey: monthCtx.currentKey,
+            nextKey: monthCtx.targetKey, currentKey: monthCtx.sourceKey,
             status, actor, at, previous, result, error
         });
         txn.set(setupRef, docData);
         if (!auditSnap.exists()) txn.set(auditRef, audit.doc);
-        return normalizeSetupDoc(docData, monthCtx.nextKey);
+        return normalizeSetupDoc(docData, monthCtx.targetKey);
     });
 }
 
-// Create the next month sheet. Idempotent: existing Created/Verified/
+// Create the target month sheet (current recovery or next). Idempotent: existing Created/Verified/
 // Active state returns as-is; a stale 'creating'/'failed' retries the
 // same idempotency key and the script returns the existing sheet.
 export async function createNextMonth(ctx = {}) {
@@ -199,7 +245,7 @@ export async function createNextMonth(ctx = {}) {
     assertActor(actor);
     const monthCtx = contextOf(ctx);
     const config = ctx.config || endpointConfig(AppState);
-    return guard(`month-create_${monthCtx.nextKey}`, async () => {
+    return guard(`month-create_${monthCtx.currentKey}`, async () => {
         const loaded = await loadMonthSetup({ ...ctx, actor, config });
         if (['created', 'verified', 'active'].includes(loaded.derived.status)) {
             return { setup: loaded.setup, derived: loaded.derived, duplicate: true };
@@ -210,16 +256,16 @@ export async function createNextMonth(ctx = {}) {
         if (!plan.ok && loaded.derived.status !== 'creating') {
             throw new MonthSetupError(plan.error);
         }
-        // Even a stale-'creating' retry re-checks the last-day gate:
-        // if the day was reopened, opening is no longer final.
-        if (!loaded.derived.gate.ok) {
+        // Even a stale-'creating' retry re-checks the last-day gate
+        // (recovery creation is exempt: opening as-is, warned in UI).
+        if (!loaded.derived.gateOk) {
             throw new MonthSetupError(loaded.derived.gate.reason);
         }
         if (!config.configured) throw new MonthSetupError(config.error);
 
         try {
             await saveResult({
-                monthCtx, actor, act: 'create', status: 'creating'
+                monthCtx: loaded, actor, act: 'create', status: 'creating'
             });
         } catch (error) {
             throw wrap(error, 'Could not start Month Setup. Nothing changed.');
@@ -228,18 +274,18 @@ export async function createNextMonth(ctx = {}) {
         let result;
         try {
             const payload = buildMonthRolloverPayload({
-                nextKey: monthCtx.nextKey, currentKey: monthCtx.currentKey, actor
+                nextKey: loaded.targetKey, currentKey: loaded.sourceKey, actor
             });
             const data = await postMonthEndpoint(config, payload,
                 { fetchImpl: ctx.fetchImpl });
-            result = parseMonthResult(data, monthCtx.nextKey);
+            result = parseMonthResult(data, loaded.targetKey);
             if (!result.ok) throw new MonthSetupError(scrub(result.error, config.secret));
         } catch (error) {
             const message = error instanceof MonthSetupError
                 ? error.message : 'Month setup failed. Check status — safe to repeat.';
             try {
                 await saveResult({
-                    monthCtx, actor, act: 'create-failed', status: 'failed',
+                    monthCtx: loaded, actor, act: 'create-failed', status: 'failed',
                     result: result && result.verify ? result : null,
                     error: scrub(message, config.secret)
                 });
@@ -249,7 +295,7 @@ export async function createNextMonth(ctx = {}) {
 
         try {
             const setup = await saveResult({
-                monthCtx, actor,
+                monthCtx: loaded, actor,
                 act: result.status === 'verified' ? 'verified' : 'created',
                 status: result.status, result
             });
@@ -269,7 +315,7 @@ export async function checkMonthStatus(ctx = {}) {
     const monthCtx = contextOf(ctx);
     const config = ctx.config || endpointConfig(AppState);
     if (!config.configured) throw new MonthSetupError(config.error);
-    return guard(`month-status_${monthCtx.nextKey}`, async () => {
+    return guard(`month-status_${monthCtx.currentKey}`, async () => {
         // Verified/Active is final: later Stock In rows in the new
         // sheet must never downgrade it via a status re-check.
         const loaded = await loadMonthSetup({ ...ctx, actor, config });
@@ -277,24 +323,24 @@ export async function checkMonthStatus(ctx = {}) {
             return { setup: loaded.setup, exists: true, duplicate: true };
         }
         const payload = buildMonthStatusPayload({
-            nextKey: monthCtx.nextKey, currentKey: monthCtx.currentKey, actor
+            nextKey: loaded.targetKey, currentKey: loaded.sourceKey, actor
         });
         const data = await postMonthEndpoint(config, payload,
             { fetchImpl: ctx.fetchImpl });
-        const result = parseMonthResult(data, monthCtx.nextKey);
+        const result = parseMonthResult(data, loaded.targetKey);
         if (!result.ok) {
             throw new MonthSetupError(scrub(result.error, config.secret));
         }
         if (!result.exists) {
             const setup = await saveResult({
-                monthCtx, actor, act: 'create-failed', status: 'failed',
+                monthCtx: loaded, actor, act: 'create-failed', status: 'failed',
                 error: 'Sheet not found. Create again — safe to repeat.'
             }).catch((error) => { throw wrap(error, 'Could not save Month Setup state.'); });
             return { setup, result, exists: false };
         }
         try {
             const setup = await saveResult({
-                monthCtx, actor,
+                monthCtx: loaded, actor,
                 act: result.status === 'verified' ? 'verified' : 'created',
                 status: result.status, result
             });
@@ -309,7 +355,7 @@ async function transition(ctx, act) {
     const actor = ctx.actor || currentActor();
     assertActor(actor);
     const monthCtx = contextOf(ctx);
-    return guard(`month-${act}_${monthCtx.nextKey}`, async () => {
+    return guard(`month-${act}_${monthCtx.currentKey}`, async () => {
         const loaded = await loadMonthSetup({
             ...ctx, actor,
             newEndpointConfirmed: ctx.newEndpointConfirmed === true
@@ -319,7 +365,7 @@ async function transition(ctx, act) {
         if (!plan.ok) throw new MonthSetupError(plan.error);
         try {
             const setup = await saveResult({
-                monthCtx, actor, act, status: plan.nextStatus || plan.status
+                monthCtx: loaded, actor, act, status: plan.nextStatus || plan.status
             });
             return { setup, plan };
         } catch (error) {

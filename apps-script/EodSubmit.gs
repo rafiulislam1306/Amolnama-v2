@@ -1307,7 +1307,34 @@ function eodMonth_(payload, env) {
   var errors = eodValidateMonth_(payload);
   if (errors.length) return { ok: false, error: errors[0] };
   var action = eodMonthAction_(payload);
-  var fn = action === 'monthRollover' ? env.monthRollover : env.monthStatus;
+  // Source guard: create only from the previous month workbook
+  // (Jan 2027 from Dec 2026). Endpoint already on the target month
+  // = existing sheet, never a second copy. Unknown source (old
+  // workbook without a date formula/title month) falls through to
+  // the duplicate check in the rollover core.
+  var sourceMonthKey = eodWorkbookMonthKey_(env, null);
+  if (action === 'monthRollover' && sourceMonthKey) {
+    if (sourceMonthKey === payload.monthKey) {
+      return {
+        ok: true, exists: true, duplicate: true,
+        targetName: '', url: '', verify: null,
+        sourceMonthKey: sourceMonthKey,
+        report: 'Endpoint already points at this month sheet.',
+        monthKey: payload.monthKey,
+        idempotencyKey: payload.idempotencyKey, action: action
+      };
+    }
+    if (sourceMonthKey !== payload.fromMonthKey) {
+      return {
+        ok: false, sourceMonthKey: sourceMonthKey,
+        error: 'Wrong source month workbook. Open the previous month Sheet.'
+      };
+    }
+  }
+  var fn = action === 'monthStatus' && payload.probe === true
+    && typeof env.monthStatusProbe === 'function'
+    ? env.monthStatusProbe
+    : action === 'monthRollover' ? env.monthRollover : env.monthStatus;
   if (typeof fn !== 'function') {
     return {
       ok: false,
@@ -1327,6 +1354,7 @@ function eodMonth_(payload, env) {
   result.monthKey = payload.monthKey;
   result.idempotencyKey = payload.idempotencyKey;
   result.action = action;
+  if (sourceMonthKey) result.sourceMonthKey = sourceMonthKey;
   return result;
 }
 
@@ -2582,6 +2610,10 @@ function eodGasEnv_() {
     monthStatus: function (year, month) {
       if (typeof mtMonthStatus_ !== 'function') return null;
       return mtMonthStatus_(year, month);
+    },
+    monthStatusProbe: function (year, month) {
+      if (typeof mtMonthProbe_ !== 'function') return null;
+      return mtMonthProbe_(year, month);
     },
     backupOnce: function (payload) {
       if (props.getProperty('EOD_BACKUP_FILE_ID')) return '';

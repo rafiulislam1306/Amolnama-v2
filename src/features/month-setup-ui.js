@@ -98,17 +98,20 @@ export function initMonthSetupCard({ embedded = false } = {}) {
 
     const derived = () => deriveMonthSetup({
         currentKey: monthCtx.currentKey,
-        setup: loaded ? loaded.setup : null,
+        currentSetup: loaded ? loaded.currentSetup : undefined,
+        nextSetup: loaded ? loaded.nextSetup : undefined,
+        currentSheetExists: loaded ? loaded.currentSheetExists : null,
         lastDayState: loaded ? loaded.lastDayState : null,
+        previousLastDayState: loaded ? loaded.previousLastDayState : null,
         endpointConfigured: endpointConfig(AppState).configured,
         newEndpointConfirmed
     });
 
     function headerSummary(d) {
-        if (!loaded) return `Next: ${monthCtx.nextLabel} · Tap to check`;
-        if (d.status === 'active') return `${monthCtx.nextLabel} Active`;
-        if (d.status === 'rolled-back') return `Rolled back to ${monthCtx.currentLabel}`;
-        if (d.canCreate) return `Ready to create ${monthCtx.nextLabel}`;
+        if (!loaded) return 'Tap to check';
+        if (d.status === 'active') return `${d.targetLabel} Active`;
+        if (d.status === 'rolled-back') return `Rolled back to ${d.sourceLabel}`;
+        if (d.canCreate) return `Ready to create ${d.targetLabel}`;
         return d.createReason || d.statusLabel;
     }
 
@@ -123,9 +126,9 @@ export function initMonthSetupCard({ embedded = false } = {}) {
         const verify = setup && setup.verify;
         const showGuide = ['created', 'verified', 'rolled-back'].includes(d.status);
         const confirmLabel = {
-            create: `Confirm create ${monthCtx.nextLabel}`,
-            activate: `Confirm activate ${monthCtx.nextLabel}`,
-            rollback: `Confirm rollback to ${monthCtx.currentLabel}`
+            create: `Confirm create ${d.targetLabel}`,
+            activate: `Confirm activate ${d.targetLabel}`,
+            rollback: `Confirm rollback to ${d.sourceLabel}`
         }[confirmAction];
 
         // Row status in Manager Tools (no extra reads).
@@ -150,13 +153,15 @@ export function initMonthSetupCard({ embedded = false } = {}) {
                 <button type="button" data-ms-retry>Retry</button>
             </div>` : `
             <ol class="ms-steps" aria-label="Month setup steps">${steps}</ol>
+            ${d.recoveryWarning ? `<div class="ms-reason">⚠ ${escapeHtml(d.recoveryWarning)}</div>` : ''}
+            ${loaded && loaded.probeError ? `<div class="ms-reason">Sheet check failed. Reopen to retry.</div>` : ''}
             ${verify ? `<div class="ms-meta">Opening ${verify.openingMatched}/${verify.openingTotal} matched · Formula mismatches ${verify.formulaMismatches} · Protection ${verify.protectionOk ? 'OK' : 'check needed'}${setup.duplicate ? ' · Existing sheet' : ''}</div>` : ''}
             ${setup && setup.url ? `<div class="ms-meta"><a href="${escapeHtml(setup.url)}" target="_blank" rel="noopener noreferrer">Open ${escapeHtml(setup.targetName)} sheet</a></div>` : ''}
             ${setup && setup.updatedBy ? `<div class="ms-meta">Last: ${escapeHtml(d.statusLabel)} · ${escapeHtml(setup.updatedBy.name || '')} · ${escapeHtml(String(setup.updatedAt || '').slice(0, 16).replace('T', ' '))}</div>` : ''}
             ${showGuide ? `<div class="ms-guide">
                 <h4>New sheet endpoint setup</h4>
                 <ol>
-                    <li>Open the ${escapeHtml(monthCtx.nextLabel)} sheet.</li>
+                    <li>Open the ${escapeHtml(d.targetLabel)} sheet.</li>
                     <li>Extensions → Apps Script. Confirm both script files are present.</li>
                     <li>Project Settings → Script Properties: set the shared secret.</li>
                     <li>Deploy → Web App (Execute as Me, access Anyone). Copy the URL.</li>
@@ -169,19 +174,19 @@ export function initMonthSetupCard({ embedded = false } = {}) {
                 <h4>Rollback</h4>
                 <ol>
                     <li>Tap Rollback below.</li>
-                    <li>App Settings: restore the ${escapeHtml(monthCtx.currentLabel)} URL + secret.</li>
-                    <li>The ${escapeHtml(monthCtx.nextLabel)} sheet is kept, not deleted.</li>
+                    <li>App Settings: restore the ${escapeHtml(d.sourceLabel)} URL + secret.</li>
+                    <li>The ${escapeHtml(d.targetLabel)} sheet is kept, not deleted.</li>
                 </ol>
             </div>` : ''}
             ${confirmAction ? `<div class="ms-actions">
                 <button type="button" class="primary" data-ms-confirm ${busy ? 'disabled' : ''}>${busy ? 'Working…' : escapeHtml(confirmLabel)}</button>
                 <button type="button" data-ms-cancel ${busy ? 'disabled' : ''}>Cancel</button>
             </div>` : `<div class="ms-actions">
-                <button type="button" class="primary" data-ms-create ${d.canCreate && !busy ? '' : 'disabled'}>Create ${escapeHtml(monthCtx.nextLabel)} Sheet</button>
+                <button type="button" class="primary" data-ms-create ${d.canCreate && !busy ? '' : 'disabled'}>Create ${escapeHtml(d.targetLabel)} Sheet</button>
                 ${d.canCheckStatus ? `<button type="button" data-ms-check ${busy ? 'disabled' : ''}>Check Status</button>` : ''}
                 ${['created', 'verified', 'rolled-back'].includes(d.status)
-                    ? `<button type="button" class="primary" data-ms-activate ${d.canActivate && !busy ? '' : 'disabled'}>Activate ${escapeHtml(monthCtx.nextLabel)}</button>` : ''}
-                ${d.canRollback ? `<button type="button" class="danger" data-ms-rollback ${busy ? 'disabled' : ''}>Rollback to ${escapeHtml(monthCtx.currentLabel)}</button>` : ''}
+                    ? `<button type="button" class="primary" data-ms-activate ${d.canActivate && !busy ? '' : 'disabled'}>Activate ${escapeHtml(d.targetLabel)}</button>` : ''}
+                ${d.canRollback ? `<button type="button" class="danger" data-ms-rollback ${busy ? 'disabled' : ''}>Rollback to ${escapeHtml(d.sourceLabel)}</button>` : ''}
             </div>
             ${!d.canCreate && d.createReason ? `<div class="ms-reason">${escapeHtml(d.createReason)}</div>` : ''}
             ${['created', 'verified', 'rolled-back'].includes(d.status) && !d.canActivate && d.activateReason
@@ -265,15 +270,16 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             act(store => store.checkMonthStatus({ todayISO }), 'Status updated');
         });
         root.querySelector('[data-ms-confirm]')?.addEventListener('click', () => {
+            const now = derived();
             if (confirmAction === 'create') {
                 act(store => store.createNextMonth({ todayISO }),
-                    `${monthCtx.nextLabel} sheet ready`);
+                    `${now.targetLabel} sheet ready`);
             } else if (confirmAction === 'activate') {
                 act(store => store.activateMonthSetup({ todayISO, newEndpointConfirmed }),
-                    `${monthCtx.nextLabel} Active`);
+                    `${now.targetLabel} Active`);
             } else if (confirmAction === 'rollback') {
                 act(store => store.rollbackMonthSetup({ todayISO }),
-                    `Rolled back to ${monthCtx.currentLabel}. Restore its endpoint in Settings.`);
+                    `Rolled back to ${now.sourceLabel}. Restore its endpoint in Settings.`);
             }
         });
     }
