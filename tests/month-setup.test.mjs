@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {
-    buildMonthAudit, buildMonthRolloverPayload, buildMonthSetupDoc,
+    activeMonthGuard, activeMonthKeyOf, buildMonthAudit, buildMonthRolloverPayload, buildMonthSetupDoc,
     buildMonthSharePayload, buildMonthStatusPayload, canManageMonthSetup,
     canShareMonthSetup, compareOpening, deriveMonthSetup,
     isMonthSetupEnabled, lastDayGate, monthContext, monthIdempotencyKey,
@@ -555,4 +555,19 @@ test('store + UI + wiring contract', () => {
     assert.match(rules, /'month_' \+ monthKey/);
     assert.match(rules, /share-owner/);
     assert.match(rules, /unchanged\(\['sharing'\]\) \|\| isAdmin\(\)/);
+});
+
+
+test('active month: rollback Dec governs writes on 2 Jan', () => {
+    assert.equal(activeMonthKeyOf({
+        currentKey: '2027-01',
+        currentSetup: { status: 'rolled-back', activeMonthKey: '2026-12' },
+        nextSetup: null
+    }), '2026-12');
+    assert.equal(activeMonthKeyOf({
+        currentKey: '2027-01',
+        currentSetup: { status: 'active' }, nextSetup: null
+    }), '2027-01');
+    assert.match(activeMonthGuard('2027-01-02', '2026-12'), /Active sheet is Dec 2026/);
+    assert.equal(activeMonthGuard('2026-12-31', '2026-12'), '');
 });

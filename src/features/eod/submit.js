@@ -308,6 +308,7 @@ export function buildSubmitPayload({ dateStr, match, transactions = [], version 
     const payload = {
         v: 1, mode: 'submit', submitId,
         date: dateStr, dateKey: data.dateKey, tab: data.tab,
+        targetMonthKey: data.dateKey.slice(0, 7),
         version: num(version, 1), quantitiesHash,
         products, services, ersAmount, devices, handovers,
         mysimQty: serviceQty['My SIM'],
@@ -481,6 +482,7 @@ export function buildReversalPayload({ dateStr, submitId, reason, expectWritten 
     return {
         v: 1, mode: 'reversal', submitId,
         date: dateStr, dateKey: dateKeyOf(dateStr), tab: tabOf(dateStr),
+        targetMonthKey: dateKeyOf(dateStr).slice(0, 7),
         reason: clean(reason).slice(0, 120),
         expectWritten: Boolean(expectWritten)
     };

@@ -165,6 +165,16 @@ test('Stock In: roles, validation, deterministic id, POST type stock-in', async 
     const wrongMonth = stockIn.buildStockInPayload(
         { ...input, date: '30/11/2026' }, actor, { todayStr: '31/12/2026' });
     assert.equal(wrongMonth.ok, false);
+    // Rolled back to Dec on 2 Jan: Dec date writes Dec, Jan blocked.
+    const decActive = stockIn.buildStockInPayload(
+        input, actor, { todayStr: '02/01/2027', activeMonthKey: '2026-12' });
+    assert.ok(decActive.ok);
+    assert.equal(decActive.payload.targetMonthKey, '2026-12');
+    const janBlocked = stockIn.buildStockInPayload(
+        { ...input, date: '02/01/2027' }, actor,
+        { todayStr: '02/01/2027', activeMonthKey: '2026-12' });
+    assert.equal(janBlocked.ok, false);
+    assert.match(janBlocked.errors[0], /Active sheet is 2026-12/);
 
     let sent = null;
     const proof = await stockIn.postStockIn(

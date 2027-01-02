@@ -1424,6 +1424,18 @@ function eodExecute_(payload, env) {
   if (!payload || payload.secret !== env.secret) {
     return { ok: false, error: 'Unauthorized.' };
   }
+  var targetMonth = eodClean_(payload.targetMonthKey);
+  var payloadDateKey = eodClean_(payload.dateKey);
+  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(targetMonth)
+      && /^\d{4}-\d{2}-\d{2}$/.test(payloadDateKey)
+      && payloadDateKey.slice(0, 7) !== targetMonth) {
+    return {
+      ok: false,
+      error: 'Active sheet is ' + targetMonth
+        + '. Use a date in the active month, or Activate the other month first. '
+        + 'Nothing was written.'
+    };
+  }
   // Metrics cache is per-request only (env may be reused in tests).
   if (env._eodMetricsCache) delete env._eodMetricsCache;
   // Workbook maintenance (unhide daily tabs + protection repair)
@@ -2729,6 +2741,11 @@ function eodPayloadMonthKey_(payload) {
   if (action === 'monthRollover' || action === 'monthStatus') {
     return eodClean_(payload.fromMonthKey);
   }
+  // App sends the Active workbook as targetMonthKey. Route there,
+  // and eodExecute_ rejects a date outside that month, so a
+  // rollback can never silently write the other month's sheet.
+  var target = eodClean_(payload.targetMonthKey);
+  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(target)) return target;
   var dateKey = eodClean_(payload.dateKey || payload.date);
   var m = /^(\d{4}-\d{2})-\d{2}/.exec(dateKey);
   return m ? m[1] : '';

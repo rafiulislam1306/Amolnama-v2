@@ -33,7 +33,7 @@ import { normalizeRole } from '../utils/roles.js';
 import { endpointConfig } from '../utils/sheet-endpoint.js';
 import { getBusinessISODate } from '../utils/helpers.js';
 import {
-    buildMonthAudit, buildMonthRolloverPayload, buildMonthSetupDoc,
+    activeMonthKeyOf, buildMonthAudit, buildMonthRolloverPayload, buildMonthSetupDoc,
     buildMonthSharePayload, buildMonthStatusPayload, canManageMonthSetup,
     canShareMonthSetup, deriveMonthSetup, monthContext, monthLabel,
     monthSetupPath, monthShareRecipient, normalizeSetupDoc, parseMonthKey,
@@ -139,6 +139,21 @@ export async function postMonthEndpoint(config, payload, {
     if (data.error) data = { ...data, error: scrub(data.error, config.secret) };
     if (data.report) data = { ...data, report: scrub(data.report, config.secret) };
     return data;
+}
+
+// Lightweight active-workbook lookup for Stock In / Day Close
+// guards: current + next setup docs only, no endpoint probe.
+export async function loadActiveMonthKey(ctx = {}) {
+    const monthCtx = contextOf(ctx);
+    const [currentSnap, nextSnap] = await Promise.all([
+        getDoc(doc(db, monthSetupPath(monthCtx.currentKey))),
+        getDoc(doc(db, monthSetupPath(monthCtx.nextKey)))
+    ]);
+    return activeMonthKeyOf({
+        currentKey: monthCtx.currentKey,
+        currentSetup: currentSnap.exists() ? currentSnap.data() : null,
+        nextSetup: nextSnap.exists() ? nextSnap.data() : null
+    });
 }
 
 function contextOf(ctx = {}) {

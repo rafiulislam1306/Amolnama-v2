@@ -168,6 +168,24 @@ export async function finalSubmit(ctx) {
         transactions: ctx.transactions || [], version,
         handoverSummary: ctx.handoverSummary || null
     });
+    // Active workbook governs destination. Rolled back to Dec,
+    // a Jan submit must block here — never silently write Jan.
+    let activeMonthKey = ctx.activeMonthKey;
+    if (activeMonthKey === undefined) {
+        try {
+            const { loadActiveMonthKey } = await import('../month-setup-store.js');
+            activeMonthKey = await loadActiveMonthKey();
+        } catch (_) {
+            throw new EodSubmitError(
+                'Could not check the Active sheet. Nothing was written.');
+        }
+    }
+    if (activeMonthKey) {
+        const { activeMonthGuard } = await import('../month-setup.js');
+        const guardError = activeMonthGuard(payload.dateKey, activeMonthKey);
+        if (guardError) throw new EodSubmitError(guardError);
+        payload.targetMonthKey = activeMonthKey;
+    }
     const payloadErrors = [...payloadBuildErrors, ...validatePayload(payload)];
     const checklist = submitChecklist({
         match: ctx.match, proof: ctx.proof,

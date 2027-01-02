@@ -452,6 +452,32 @@ export function deriveMonthSetup({
     };
 }
 
+// Which workbook is Active right now, from current/next setup docs.
+// Rolled-back Jan means Dec is Active even though today is January:
+// writes must follow this, never silently route by today's date.
+export function activeMonthKeyOf({ currentKey, currentSetup = null, nextSetup = null } = {}) {
+    const ctx = monthContext(currentKey);
+    if (!ctx) return '';
+    const current = normalizeSetupDoc(currentSetup, ctx.currentKey);
+    const next = normalizeSetupDoc(nextSetup, ctx.nextKey);
+    if (next && next.status === 'active') return ctx.nextKey;
+    if (current && current.status === 'active') return ctx.currentKey;
+    if (current && current.status === 'rolled-back'
+        && parseMonthKey(current.activeMonthKey)) return current.activeMonthKey;
+    if (next && next.status === 'rolled-back'
+        && parseMonthKey(next.activeMonthKey)) return next.activeMonthKey;
+    return '';
+}
+
+export function activeMonthGuard(dateKey, activeMonthKey) {
+    const active = parseMonthKey(activeMonthKey);
+    if (!active) return '';
+    const month = String(dateKey || '').slice(0, 7);
+    if (month === active.key) return '';
+    return `Active sheet is ${active.label}. Use a ${active.label} date, `
+        + `or Activate ${monthLabel(month)} first. Nothing was written.`;
+}
+
 export function planCreate(derived) {
     if (!derived) return { ok: false, error: 'Month not found.' };
     if (!derived.canCreate) return { ok: false, error: derived.createReason || 'Not ready.' };

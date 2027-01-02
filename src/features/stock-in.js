@@ -54,7 +54,7 @@ function canonicalModelCategory(value) {
     return DEVICE_MODEL_CATEGORIES.find(c => c.toLowerCase() === wanted) || '';
 }
 
-export function validateStockIn(input = {}, { todayStr = '' } = {}) {
+export function validateStockIn(input = {}, { todayStr = '', activeMonthKey = '' } = {}) {
     const errors = [];
     const date = clean(input.date);
     // A built-in model keeps its exact registry name (spelling and
@@ -74,13 +74,22 @@ export function validateStockIn(input = {}, { todayStr = '' } = {}) {
     const liftingPrice = roundMoney(num(input.liftingPrice, NaN));
     const invoice = clean(input.invoice).slice(0, 80);
     if (!validCalendarDate(date)) errors.push('Enter a valid date.');
-    if (todayStr && validCalendarDate(date) && validCalendarDate(todayStr)) {
+    if (validCalendarDate(date) && /^\d{4}-\d{2}$/.test(activeMonthKey)) {
+        // Active workbook governs destination: rolled back to Dec
+        // on 2 Jan, a Dec date writes Dec; a Jan date is blocked
+        // instead of silently landing in the Jan sheet.
+        if (stockInDateKey(date).slice(0, 7) !== activeMonthKey) {
+            errors.push(`Active sheet is ${activeMonthKey}. `
+                + 'Use a date in the active month, or Activate the other month first.');
+        }
+    } else if (todayStr && validCalendarDate(date) && validCalendarDate(todayStr)) {
         if (stockInDateKey(date).slice(0, 7) !== stockInDateKey(todayStr).slice(0, 7)) {
             errors.push('Date must be in the current month.');
         }
-        if (stockInDateKey(date) > stockInDateKey(todayStr)) {
-            errors.push('Date cannot be in the future.');
-        }
+    }
+    if (todayStr && validCalendarDate(date) && validCalendarDate(todayStr)
+        && stockInDateKey(date) > stockInDateKey(todayStr)) {
+        errors.push('Date cannot be in the future.');
     }
     if (!item || item.length > 80 || /^[=+\-@\t]/.test(item)) {
         errors.push('Enter item or model.');
@@ -136,6 +145,8 @@ export function buildStockInPayload(input, actor = {}, opts = {}) {
             hash,
             date: value.date,
             dateKey,
+            targetMonthKey: /^\d{4}-\d{2}$/.test(opts.activeMonthKey || '')
+                ? opts.activeMonthKey : dateKey.slice(0, 7),
             item: value.item,
             qty: value.qty,
             liftingPrice: value.liftingPrice,
@@ -304,6 +315,19 @@ export function openStockInModal() {
     syncStockInHint();
     const dateEl = document.getElementById('stock-in-date');
     if (dateEl) dateEl.value = gbToIso(getStrictDate());
+    // Rolled back to a previous month: default to its last day so
+    // the entry lands in the Active sheet, not today's month.
+    import('./month-setup-store.js')
+        .then(({ loadActiveMonthKey }) => loadActiveMonthKey())
+        .then(activeMonthKey => {
+            if (!dateEl || !/^\d{4}-\d{2}$/.test(activeMonthKey)) return;
+            const todayIso = gbToIso(getStrictDate());
+            if (todayIso.slice(0, 7) === activeMonthKey) return;
+            const [y, m] = activeMonthKey.split('-').map(Number);
+            const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+            dateEl.value = `${activeMonthKey}-${String(last).padStart(2, '0')}`;
+        })
+        .catch(() => { /* save guard still checks */ });
     for (const id of ['stock-in-qty', 'stock-in-price', 'stock-in-invoice']) {
         const el = document.getElementById(id);
         if (el) { el.value = ''; clearInputError(el); }
@@ -344,6 +368,15 @@ export async function saveStockIn() {
     // is a new model the Sheet auto-adds with this lifting.
     const typed = normalizeModelName(fields.item?.value);
     const existing = exactModelMatch(stockInOptions, typed);
+    let activeMonthKey = '';
+    try {
+        const { loadActiveMonthKey } = await import('./month-setup-store.js');
+        activeMonthKey = await loadActiveMonthKey();
+    } catch (_) {
+        showAppAlert('Check Stock In',
+            'Could not check the Active sheet. Nothing was written.');
+        return;
+    }
     const built = buildStockInPayload({
         date: isoToGb(fields.date?.value),
         item: existing || typed,
@@ -354,7 +387,7 @@ export async function saveStockIn() {
             isNewModel: true,
             modelCategory: inferModelCategory(typed)
         } : {})
-    }, actor, { todayStr: getStrictDate() });
+    }, actor, { todayStr: getStrictDate(), activeMonthKey });
     if (!built.ok) {
         showAppAlert('Check Stock In', built.errors[0]);
         return;
