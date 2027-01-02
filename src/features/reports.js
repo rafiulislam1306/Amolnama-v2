@@ -903,11 +903,6 @@ export async function renderPersonalReport() {
     const personalCountLabel = !personalIsFiltered
         ? `${personalShownCount} transaction${personalShownCount === 1 ? '' : 's'} &middot; ৳${fmt(personalFilteredVolume)}`
         : `${personalShownCount} of ${personalTotalCount} &middot; ৳${fmt(personalFilteredVolume)}`;
-    const transactionsSummaryEl = document.getElementById('transactions-summary');
-    if (transactionsSummaryEl) {
-        transactionsSummaryEl.textContent =
-            `${fmt(personalShownCount)} · ৳${fmt(personalFilteredVolume)}`;
-    }
     const personalCountBar = historyHTML
         ? `<div class="ledger-count-bar" role="status" aria-live="polite"><span>${personalCountLabel}</span>${personalIsFiltered ? '<button type="button" class="ledger-reset-link" onclick="resetPersonalFilter()">Reset Filters</button>' : ''}</div>`
         : '';

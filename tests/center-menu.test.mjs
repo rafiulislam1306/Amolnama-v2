@@ -84,8 +84,8 @@ test('center V9 layout: hero, handover, tools, open Items Stock Transactions', (
         '<th scope="col">Left</th>', 'id="floor-stock-list"',
         'data-report-more="stock"', 'Show all stock',
         // 5 Transactions open card
-        'id="center-transactions-card"', '>Transactions<',
-        'id="transactions-summary"', 'id="personal-ledger-search"',
+        'id="center-transactions-card"', '>Transaction History<',
+        'id="personal-ledger-search"',
         '<span>Filter</span>', 'id="personal-advanced-filters"', '>Type</span>',
         'aria-label="Report category filters"', '>Payment</span>',
         'id="personal-agent-filter"', 'id="personal-sort-filter"',
@@ -137,7 +137,7 @@ test('center V9 layout: hero, handover, tools, open Items Stock Transactions', (
     assert.match(main, /initCenterMenu\(\)/);
     const css = fs.readFileSync('src/style.css', 'utf8');
     assert.match(css, /#tab-report \{[^}]*padding-bottom: calc\(32px \+ env\(safe-area-inset-bottom\)\)/s);
-    assert.match(css, /\.center-transactions-card \{ overflow: visible; \}/);
+    assert.match(css, /#tab-report \.center-transactions-card \{ overflow: hidden; \}/);
     assert.match(css, /\.stock-table th:first-child/);
     assert.match(css, /\.stock-table \.stock-plus/);
     assert.match(css, /\.stock-table \.stock-minus/);
@@ -165,7 +165,7 @@ test('center V9: Stock manager only, signed In/Out, hero + PDF preserved', () =>
     assert.ok(!reports.includes('Sales Dashboard'));
     assert.ok(!reports.includes('items-sold-summary'));
     assert.match(reports, /stock-low-summary/);
-    assert.match(reports, /transactions-summary/);
+    assert.ok(!reports.includes('transactions-summary'));
     assert.match(reports, /<tr class="report-stock-row/);
     assert.match(reports, /data-stock-expected/);
     assert.match(reports, /inOut > 0 \? `\+\$\{fmt\(inOut\)\}`/);
@@ -262,4 +262,25 @@ test('center Items flush like Stock: list to card border, no nested card', () =>
     assert.match(css, /\.center-items-card \.report-item-row \{[^}]*padding: 10px 18px;/s);
     assert.match(css, /#tab-report \.items-more \{[^}]*border-top: 1px solid var\(--hairline\);[^}]*border-radius: 0;[^}]*margin: 0;/s);
     assert.match(css, /#tab-report \.items-more\[hidden\]/);
+});
+
+test('center Transactions flush like Items/Stock: single header, no nested card', () => {
+    const html = fs.readFileSync('index.html', 'utf8');
+    const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
+    assert.match(center, /center-transactions-card" id="center-transactions-card"/);
+    assert.match(center, /<span class="center-card-title">Transaction History<\/span>/);
+    assert.ok(!center.includes('transactions-summary'));
+    assert.ok(!center.includes('<small>Today</small>'));
+    assert.match(center, /center-card-body center-transactions-body/);
+    assert.match(center, /<div id="history-log">/);
+    const css = fs.readFileSync('src/style.css', 'utf8');
+    assert.match(css, /Center Transactions flush/);
+    assert.match(css, /#tab-report \.center-transactions-card \.center-transactions-body \{\s+padding: 0; margin: 0;/);
+    assert.match(css, /\.center-transactions-card \.ledger-filter-bar \{[^}]*margin: 0; padding: 12px 18px 10px; border: 0; border-radius: 0;/s);
+    assert.match(css, /\.center-transactions-card \.ledger-advanced-panel \{[^}]*margin: 10px -18px -10px;[^}]*border-radius: 0;/s);
+    assert.match(css, /\.center-transactions-card #history-log \.tx-row \{[^}]*padding: 11px 18px !important;[^}]*border-radius: 0 !important;/s);
+    assert.match(css, /\.center-transactions-card \.report-trash \{[^}]*margin: 0;[^}]*border-top: 1px solid var\(--hairline\); border-radius: 0;/s);
+    const reports = fs.readFileSync('src/features/reports.js', 'utf8');
+    assert.ok(!reports.includes('transactions-summary'));
+    assert.match(reports, /personalCountLabel/);
 });
