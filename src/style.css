@@ -4598,36 +4598,79 @@ header { box-shadow: var(--shadow-sm); }
   font-weight: 800; color: var(--text-primary);
 }
 
-/* Center V1 (approved preview): one phone-width column.
-   Header, Handover, Manager Tools, Today, Items, Floor Stock,
-   Month Setup, then search + transactions last. */
+/* Center V3 (approved preview): big visual hero card first,
+   then Handover, Manager Tools, Items, Floor Stock, Month
+   Setup, then search + transactions last. One phone column. */
 #tab-report { box-sizing: border-box; }
-.center-head {
-  display: flex; justify-content: space-between; align-items: center;
-  gap: 10px; margin: 6px 2px 12px;
+.center-hero {
+  position: relative; overflow: hidden; color: #fff;
+  background: linear-gradient(145deg, #0b3b5e 0%, #075985 58%, #0e7490 100%);
+  border-radius: 26px; padding: 20px 18px 18px; margin-bottom: 12px;
+  box-shadow: 0 16px 34px rgba(7, 60, 95, 0.28); box-sizing: border-box;
 }
-.center-head h2 { margin: 0; font-size: 1.5rem; font-weight: 900; color: var(--text-primary); }
-.center-date-wrap { display: flex; align-items: center; gap: 8px; flex: none; }
+.center-hero::before {
+  content: ""; position: absolute; width: 230px; height: 230px;
+  border-radius: 50%; background: rgba(255,255,255,0.10);
+  right: -90px; top: -110px; pointer-events: none;
+}
+.center-hero::after {
+  content: ""; position: absolute; width: 150px; height: 150px;
+  border-radius: 50%; border: 26px solid rgba(255,255,255,0.07);
+  right: -45px; bottom: -85px; pointer-events: none;
+}
+.center-hero > * { position: relative; z-index: 1; }
+.center-hero-top {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+}
+.center-hero-top h2 {
+  margin: 0; font-size: 1.55rem; font-weight: 900; letter-spacing: -0.02em; color: #fff;
+}
+.center-date-wrap { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
 .center-date-pill { position: relative; }
-#financial-date-label {
+.center-hero #financial-date-label {
   min-height: 44px; box-sizing: border-box;
   display: flex; align-items: center; gap: 6px;
-  background: var(--surface-color); border: 1px solid var(--border-color);
-  border-radius: 999px; padding: 9px 13px;
-  font-size: 0.82rem; font-weight: 800; color: var(--text-primary);
+  background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.22);
+  border-radius: 999px; padding: 8px 12px;
+  font-size: 0.82rem; font-weight: 800; color: #fff;
   white-space: nowrap; cursor: pointer;
 }
 .center-date-pill input[type="date"] {
   position: absolute; inset: 0; width: 100%; height: 100%;
   opacity: 0; cursor: pointer; margin: 0;
 }
-.center-card, .center-today-card {
+.center-hero .report-today-btn {
+  background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.22);
+  color: #fff; border-radius: 999px; padding: 8px 12px; font-weight: 800; cursor: pointer;
+}
+.center-hero #report-last-synced {
+  font-size: 0.75rem; font-weight: 600; color: rgba(255,255,255,0.78);
+  margin: 6px 0 18px !important; min-height: 1em;
+}
+.center-hero-expected {
+  width: 100%; display: block; text-align: left; position: relative;
+  background: none; border: 0; padding: 0; margin: 0 0 16px;
+  font: inherit; color: #fff; cursor: pointer; box-sizing: border-box;
+}
+.center-hero-label {
+  display: block; font-size: 0.7rem; font-weight: 900;
+  letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255,255,255,0.78);
+}
+.center-hero-big {
+  display: block; font-size: 2.6rem; line-height: 1.05; font-weight: 950;
+  letter-spacing: -0.035em; margin-top: 4px; overflow-wrap: anywhere;
+}
+.center-hero-expected .center-chev {
+  position: absolute; right: 2px; bottom: 10px; color: rgba(255,255,255,0.75);
+}
+.center-hero-expected:focus-visible { outline: 3px solid #fff; outline-offset: 4px; border-radius: 8px; }
+.center-card {
   background: var(--surface-color); border: 1px solid var(--border-color);
-  border-radius: 18px; margin-bottom: 10px; overflow: hidden;
-  box-shadow: 0 2px 8px rgba(15, 40, 70, 0.04); box-sizing: border-box;
+  border-radius: 20px; margin-bottom: 10px; overflow: hidden;
+  box-shadow: 0 3px 12px rgba(15, 40, 70, 0.05); box-sizing: border-box;
 }
 .center-card-head {
-  width: 100%; min-height: 60px; border: 0; background: none;
+  width: 100%; min-height: 62px; border: 0; background: none;
   font: inherit; display: flex; align-items: center; gap: 10px;
   padding: 14px 16px; text-align: left; cursor: pointer;
   color: var(--text-primary); box-sizing: border-box;
@@ -4642,58 +4685,42 @@ header { box-shadow: var(--shadow-sm); }
   transition: transform 0.2s ease;
 }
 .center-card-head[aria-expanded="true"] .center-chev { transform: rotate(180deg); }
-.center-card-head:focus-visible, .center-expected:focus-visible {
+.center-card-head:focus-visible {
   outline: 3px solid #15803d; outline-offset: -3px;
 }
 .center-card-body { border-top: 1px solid var(--border-color); padding: 6px 16px 12px; }
 .center-card-body[hidden] { display: none; }
-.center-today-card { padding: 16px; }
-.center-today-head {
-  display: flex; justify-content: space-between; align-items: center;
-  gap: 10px; margin-bottom: 12px;
-}
-.center-today-head h3 { margin: 0; font-size: 1rem; font-weight: 800; color: var(--text-primary); }
 .center-pdf-btn {
-  background: rgba(var(--accent-rgb, 51, 144, 236), 0.08);
-  border: 1px solid rgba(var(--accent-rgb, 51, 144, 236), 0.25);
-  border-radius: 12px; width: 38px; height: 38px; flex: none;
+  background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.22);
+  border-radius: 12px; width: 44px; height: 44px; flex: none;
   display: flex; align-items: center; justify-content: center;
-  color: var(--accent-color); cursor: pointer;
+  color: #fff; cursor: pointer;
 }
 .center-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .center-num {
-  background: var(--bg-color); border-radius: 13px;
-  padding: 11px 6px; text-align: center; min-width: 0;
+  background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 16px; padding: 12px 8px; text-align: center; min-width: 0;
 }
 .center-num small {
-  display: block; color: var(--text-secondary); font-weight: 800;
-  font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em;
+  display: block; color: rgba(255,255,255,0.78); font-weight: 900;
+  font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.1em;
 }
 .center-num strong {
-  display: block; margin-top: 5px; font-size: 1rem; font-weight: 800;
-  color: var(--text-primary); overflow-wrap: anywhere;
+  display: block; margin-top: 5px; font-size: 1.05rem; font-weight: 900;
+  color: #fff; white-space: nowrap;
 }
-.center-expected {
-  width: 100%; display: flex; justify-content: space-between; align-items: center;
-  gap: 10px; margin-top: 12px; padding: 13px;
-  background: var(--warning-bg, #fffbeb);
-  border: 1px solid var(--warning-border, #fde68a); border-radius: 13px;
-  font: inherit; cursor: pointer; color: var(--text-primary); box-sizing: border-box;
-}
-.center-expected .center-expected-label { font-weight: 800; }
-.center-expected .center-expected-value {
-  font-size: 1.25rem; font-weight: 900; color: var(--warning-text, #b45309);
-  white-space: nowrap; margin-left: auto;
-}
-.center-expected[aria-expanded="true"] .center-chev { transform: rotate(180deg); }
-.center-cash-actions { margin-top: 10px; }
+.center-cash-actions { margin-top: 12px; color: var(--text-primary); }
 .center-cash-actions-row {
   display: flex; justify-content: space-between; align-items: center;
-  gap: 10px; padding: 4px 2px 10px; font-weight: 800; color: var(--text-primary);
+  gap: 10px; padding: 4px 2px 10px; font-weight: 800; color: #fff;
 }
-#report-last-synced { margin: 0 2px 10px !important; }
+@media (max-width: 360px) {
+  .center-hero-big { font-size: 2.25rem; }
+  .center-num strong { font-size: 0.95rem; }
+  .center-card-sum { font-size: 0.85rem; }
+}
 @media (min-width: 760px) {
-  /* Center stays one column (V1), centred at phone-plus width. */
+  /* Center stays one column (V3), centred at phone-plus width. */
   #tab-report.active {
     display: block !important; max-width: 600px;
     margin: 0 auto; width: 100%; box-sizing: border-box;

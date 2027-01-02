@@ -161,7 +161,7 @@ export function updateLastSyncedDisplay({ offline = false } = {}) {
     }
     let el = document.getElementById('report-last-synced');
     if (!el) {
-        const anchor = document.getElementById('cash-handover-root')
+        const anchor = document.getElementById('report-profile-card-container')
             || document.getElementById('report-profile-card-container');
         if (!anchor || !anchor.parentNode || typeof anchor.parentNode.insertBefore !== 'function') return;
         el = document.createElement('div');
@@ -772,39 +772,30 @@ export async function renderPersonalReport() {
         `;
     }).join('');
     
-    // Today card (V1): Cash / MFS / ERS + Expected Cash, one card.
+    // Hero card (V3): Expected Cash big, then Cash / MFS / ERS.
     // Cash Actions detail stays one tap away on Expected Cash —
     // Expected = Cash + Cash Actions, and PDF reads the same ids.
     const cardContainer = document.getElementById('report-profile-card-container');
     if (cardContainer) {
-        const isTodayView = targetDateStr === getStrictDate();
         const signed = (v) => v < 0 ? `-৳${fmt(Math.abs(v))}` : `৳${fmt(v)}`;
         cardContainer.innerHTML = `
-            <section class="center-today-card" aria-label="Today">
-                <div class="center-today-head">
-                    <h3>${isTodayView ? 'Today' : escapeHtml(targetDateStr)}</h3>
-                    <button type="button" class="center-pdf-btn" onclick="downloadReportAsPDF('tab-report', 'Center_Report')" title="Download PDF" aria-label="Download PDF">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
-                    </button>
+            <button type="button" class="center-hero-expected" aria-expanded="${centerCashActionsExpanded ? 'true' : 'false'}" aria-controls="center-cash-accordion" onclick="toggleCenterCashActions()">
+                <span class="center-hero-label">Expected Cash</span>
+                <span id="center-tot-expected" class="center-hero-big tabular-nums">${signed(expectedCenterCash)}</span>
+                <svg id="center-cash-chevron" class="center-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: ${centerCashActionsExpanded ? 'rotate(180deg)' : 'rotate(0deg)'};"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="center-nums">
+                <div class="center-num"><small>Cash</small><strong id="tot-cash-sales" class="tabular-nums">${signed(myCash)}</strong></div>
+                <div class="center-num"><small>MFS</small><strong id="tot-mfs" class="tabular-nums">${signed(myMfs)}</strong></div>
+                <div class="center-num"><small>ERS</small><strong id="tot-ers" class="tabular-nums">${signed(myErsTotal)}</strong></div>
+            </div>
+            <div id="center-cash-accordion" class="center-cash-actions" style="display: ${centerCashActionsExpanded ? 'flex' : 'none'}; flex-direction: column; gap: 8px;">
+                <div class="center-cash-actions-row">
+                    <span>Cash Actions</span>
+                    <span id="center-tot-drops" class="tabular-nums" style="color: ${floorManagerDrops >= 0 ? '#86efac' : '#fca5a5'};">${floorManagerDrops >= 0 ? '+' : '-'}৳${fmt(Math.abs(floorManagerDrops))}</span>
                 </div>
-                <div class="center-nums">
-                    <div class="center-num"><small>Cash</small><strong id="tot-cash-sales" class="tabular-nums">${signed(myCash)}</strong></div>
-                    <div class="center-num"><small>MFS</small><strong id="tot-mfs" class="tabular-nums">${signed(myMfs)}</strong></div>
-                    <div class="center-num"><small>ERS</small><strong id="tot-ers" class="tabular-nums">${signed(myErsTotal)}</strong></div>
-                </div>
-                <button type="button" class="center-expected" aria-expanded="${centerCashActionsExpanded ? 'true' : 'false'}" aria-controls="center-cash-accordion" onclick="toggleCenterCashActions()">
-                    <span class="center-expected-label">Expected Cash</span>
-                    <span id="center-tot-expected" class="center-expected-value tabular-nums">${signed(expectedCenterCash)}</span>
-                    <svg id="center-cash-chevron" class="center-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: ${centerCashActionsExpanded ? 'rotate(180deg)' : 'rotate(0deg)'};"><path d="m6 9 6 6 6-6"/></svg>
-                </button>
-                <div id="center-cash-accordion" class="center-cash-actions" style="display: ${centerCashActionsExpanded ? 'flex' : 'none'}; flex-direction: column; gap: 8px;">
-                    <div class="center-cash-actions-row">
-                        <span>Cash Actions</span>
-                        <span id="center-tot-drops" class="tabular-nums" style="color: ${floorManagerDrops >= 0 ? 'var(--success-text, #15803d)' : 'var(--danger-text, #b91c1c)'};">${floorManagerDrops >= 0 ? '+' : '-'}৳${fmt(Math.abs(floorManagerDrops))}</span>
-                    </div>
-                    ${categoriesHTML}
-                </div>
-            </section>
+                ${categoriesHTML}
+            </div>
         `;
     }
 
