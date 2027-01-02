@@ -4598,7 +4598,7 @@ header { box-shadow: var(--shadow-sm); }
   font-weight: 800; color: var(--text-primary);
 }
 
-/* Center V4 (approved preview): hero card unchanged, then
+/* Center V5 (approved preview): hero + 3 groups unchanged, then
    3 groups — Cash Handover, Report, Manager Tools. One phone
    column; bottom padding clears the nav + safe area. */
 #tab-report {
@@ -4700,6 +4700,77 @@ header { box-shadow: var(--shadow-sm); }
 #center-report-body { padding-bottom: 16px; }
 #center-report-body .ledger-filter-bar { top: 8px; margin-top: 12px; }
 #manager-tools-section[hidden] { display: none; }
+/* Report V5: Items | Stock | Transactions, one pane at a time. */
+.report-seg {
+  display: flex; background: var(--bg-color); border-radius: 14px;
+  padding: 4px; margin: 10px 0 4px; box-sizing: border-box;
+}
+.report-seg button {
+  flex: 1; min-height: 44px; border: 0; border-radius: 10px;
+  background: none; font: inherit; font-size: 0.88rem; font-weight: 800;
+  color: var(--text-secondary); cursor: pointer; padding: 0 4px;
+}
+.report-seg button.on {
+  background: var(--surface-color); color: var(--text-primary);
+  box-shadow: 0 2px 8px rgba(15, 40, 70, 0.10);
+}
+.report-seg button[hidden] { display: none; }
+.report-seg button:focus-visible, .report-more:focus-visible,
+.report-trash:focus-visible { outline: 3px solid #15803d; outline-offset: 2px; }
+.report-pane[hidden] { display: none; }
+.report-rsum {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 12px 2px 4px; color: var(--text-secondary);
+  font-weight: 700; font-size: 0.82rem;
+}
+.report-rsum b { color: var(--text-primary); font-size: 0.92rem; }
+.report-item-row {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 11px 2px; border-bottom: 1px solid var(--border-color);
+}
+.report-item-row:last-child { border-bottom: 0; }
+.report-item-name {
+  font-weight: 600; color: var(--text-primary); flex: 1; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 12px;
+}
+.report-item-qty { font-weight: 900; color: var(--text-secondary); white-space: nowrap; }
+.report-stock-row {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 12px; padding: 11px 2px; border-bottom: 1px solid var(--border-color);
+}
+.report-stock-row:last-child { border-bottom: 0; }
+.report-stock-name { min-width: 0; }
+.report-stock-name b {
+  display: block; color: var(--text-primary); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.report-stock-name small, .report-stock-exp small {
+  display: block; color: var(--text-secondary); font-weight: 650;
+  font-size: 0.78rem; margin-top: 2px;
+}
+.report-stock-exp { text-align: right; flex: none; }
+.report-stock-exp b { font-size: 1.18rem; color: var(--text-primary); }
+.report-stock-exp small { margin-top: 0; }
+.report-stock-exp .low { color: var(--warning-text, #b45309); font-weight: 900; }
+/* First 4 rows, then Show all (preview). PDF reads hidden rows too. */
+#inventory-list:not(.show-all) > .report-item-row:nth-child(n+5),
+#floor-stock-list:not(.show-all) > .report-stock-row:nth-child(n+5) { display: none; }
+.report-more {
+  width: 100%; min-height: 46px; border: 0; background: var(--bg-color);
+  border-radius: 12px; font: inherit; font-weight: 800;
+  color: var(--text-primary); margin-top: 10px; cursor: pointer;
+}
+.report-more[hidden] { display: none; }
+.report-trash {
+  width: 100%; min-height: 46px; margin: 12px 0 8px;
+  border: 1px dashed var(--border-color); background: none;
+  border-radius: 12px; font: inherit; font-weight: 750;
+  color: var(--text-secondary); cursor: pointer;
+  display: flex; justify-content: center; align-items: center; gap: 8px;
+}
+#report-pane-transactions .ledger-filter-bar { margin-top: 12px; }
+#report-pane-transactions .ledger-filter-pills-scroll { padding-bottom: 8px; }
+
 .center-card-sum {
   margin-left: auto; font-weight: 800; color: var(--text-secondary);
   white-space: nowrap; font-size: 0.92rem;

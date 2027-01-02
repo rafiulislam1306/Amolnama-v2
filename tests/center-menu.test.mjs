@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { managerToolTabs, nextCenterMenuTab, canSeeFloorStock } from '../src/features/center-menu.js';
+import { managerToolTabs, nextCenterMenuTab, canSeeFloorStock, reportTabs } from '../src/features/center-menu.js';
 import { handoverHeader } from '../src/features/eod/handover-ui.js';
 
-test('manager tools V4: Day Close, Stock In, Month Setup rows with status', () => {
+test('manager tools V5: Day Close, Stock In, Month Setup rows with status', () => {
     const tabs = managerToolTabs({ role: 'admin', eodEnabled: true, monthEnabled: true });
     assert.deepEqual(tabs.map(t => t.label), ['Day Close', 'Stock In', 'Month Setup']);
     assert.deepEqual(tabs.map(t => t.detail),
@@ -16,7 +16,7 @@ test('manager tools V4: Day Close, Stock In, Month Setup rows with status', () =
     assert.equal(nextCenterMenuTab('day-close', 'month-setup'), 'month-setup');
 });
 
-test('manager tools V4: agents see nothing, flags and approval preserved', () => {
+test('manager tools V5: agents see nothing, flags and approval preserved', () => {
     assert.deepEqual(managerToolTabs({ role: 'agent', eodEnabled: true, monthEnabled: true }), []);
     assert.deepEqual(managerToolTabs({ role: 'floor_agent', eodEnabled: true, monthEnabled: true }), []);
     // EOD flag OFF: no Day Close. Month flag OFF: no Month Setup.
@@ -35,7 +35,7 @@ test('manager tools V4: agents see nothing, flags and approval preserved', () =>
         { role: 'admin', eodEnabled: true, monthEnabled: true, approved: false }), []);
 });
 
-test('handover header V4: manager progress, agent own status', () => {
+test('handover header V5: manager progress, agent own status', () => {
     assert.deepEqual(handoverHeader({ manager: true, done: 0, total: 6 }),
         { summary: '0/6 approved', subtitle: 'Waiting: 6 agents', percent: 0 });
     assert.deepEqual(handoverHeader({ manager: true, done: 5, total: 6 }),
@@ -56,7 +56,7 @@ test('handover header V4: manager progress, agent own status', () => {
     assert.match(ui, /data-ho-card-toggle/);
 });
 
-test('center V4 layout: hero unchanged, then 3 groups in exact order', () => {
+test('center V5 layout: hero + 3 groups, Report tabs one pane at a time', () => {
     const html = fs.readFileSync('index.html', 'utf8');
     const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
     const order = [
@@ -66,11 +66,23 @@ test('center V4 layout: hero unchanged, then 3 groups in exact order', () => {
         // 1 Cash Handover
         'id="cash-handover-root"',
         // 2 Report: Items, Floor Stock, Transactions in one card
-        'id="center-report-card"', 'Items · Stock · Transactions',
+        'id="center-report-card"', 'id="report-card-sub"',
+        'Items · Stock · Transactions',
         'id="items-sold-summary"', 'id="center-report-body"',
-        'Items &amp; Services', 'id="items-services-section"', 'id="inventory-list"',
-        'id="floor-stock-section"', '>Floor Stock<', 'id="floor-stock-list"',
-        '>Transactions<', 'id="personal-ledger-search"', 'id="history-log"', 'View Trash',
+        'role="tablist" aria-label="Report sections"',
+        'data-report-tab="items"', 'data-report-tab="stock"',
+        'data-report-tab="transactions"',
+        'id="report-pane-items"', 'Items &amp; Services',
+        'id="items-pane-summary"', 'id="items-services-section"',
+        'id="inventory-list"', 'data-report-more="items"', 'Show all items',
+        'id="report-pane-stock"', 'id="floor-stock-section"',
+        '>Floor Stock<', '>Expected<', 'id="floor-stock-list"',
+        'data-report-more="stock"', 'Show all stock',
+        'id="report-pane-transactions"', 'id="personal-ledger-search"',
+        '<span>Filter</span>', 'id="personal-advanced-filters"',
+        'aria-label="Report category filters"', '>Payment</span>',
+        'id="personal-agent-filter"', 'id="personal-sort-filter"',
+        'id="history-log"', 'View Trash',
         // 3 Manager Tools: Day Close, Stock In, Month Setup panels
         'id="manager-tools-section" hidden', '>Manager Tools<',
         'id="manager-tools-sub"', 'id="manager-tools-sum"',
@@ -82,7 +94,7 @@ test('center V4 layout: hero unchanged, then 3 groups in exact order', () => {
     let last = -1;
     for (const marker of order) {
         const at = center.indexOf(marker);
-        assert.ok(at > last, `${marker} out of V4 order`);
+        assert.ok(at > last, `${marker} out of V5 order`);
         last = at;
     }
     // One Report card, one Manager Tools card; no old separate cards.
@@ -91,6 +103,19 @@ test('center V4 layout: hero unchanged, then 3 groups in exact order', () => {
     assert.ok(!center.includes('data-center-card-toggle="floor-stock-body"'));
     assert.ok(!center.includes('Sales Dashboard'));
     assert.match(center, /placeholder="Search transactions"/);
+    // V5 panes: Items first, Stock/Transactions hidden, one at a time.
+    assert.match(center, /data-report-tab="items" aria-selected="true"/);
+    assert.match(center, /data-report-tab="stock" aria-selected="false" aria-controls="report-pane-stock" hidden/);
+    assert.match(center, /id="report-pane-items" role="tabpanel">/);
+    assert.match(center, /id="report-pane-stock" role="tabpanel" hidden/);
+    assert.match(center, /id="report-pane-transactions" role="tabpanel" hidden/);
+    // Category pills live inside the Filter panel now, not outside.
+    assert.ok(center.indexOf('id="personal-advanced-filters"')
+        < center.indexOf('aria-label="Report category filters"'));
+    assert.ok(center.indexOf('aria-label="Report category filters"')
+        < center.indexOf('id="personal-active-filters"'));
+    assert.ok(!center.includes('<span>Options</span>'));
+    assert.match(center, /class="report-trash" onclick="openTrash\(\)"/);
     // Closed by default with summaries + standard chevron.
     assert.match(center, /data-center-card-toggle="center-report-body" aria-expanded="false"/);
     assert.match(center, /id="center-report-body" class="center-card-body" hidden/);
@@ -121,9 +146,12 @@ test('center V4 layout: hero unchanged, then 3 groups in exact order', () => {
     const css = fs.readFileSync('src/style.css', 'utf8');
     assert.match(css, /#tab-report \{[^}]*padding-bottom: calc\(32px \+ env\(safe-area-inset-bottom\)\)/s);
     assert.match(css, /\.center-report-card \{ overflow: visible; \}/);
+    assert.match(css, /\.report-seg button\.on/);
+    assert.match(css, /#inventory-list:not\(\.show-all\) > \.report-item-row:nth-child\(n\+5\)/);
+    assert.match(css, /#floor-stock-list:not\(\.show-all\) > \.report-stock-row:nth-child\(n\+5\)/);
 });
 
-test('center V4: Floor Stock manager only, hero + PDF ids preserved', () => {
+test('center V5: Stock tab manager only, hero + PDF ids preserved', () => {
     for (const role of ['admin', 'super_admin', 'Super Admin', 'manager', 'owner']) {
         assert.equal(canSeeFloorStock({ role }), true, role);
     }
@@ -131,6 +159,15 @@ test('center V4: Floor Stock manager only, hero + PDF ids preserved', () => {
         assert.equal(canSeeFloorStock({ role }), false, role);
     }
     assert.equal(canSeeFloorStock({ role: 'manager', approved: false }), false);
+    assert.deepEqual(reportTabs({ role: 'manager' }).map(t => t.label),
+        ['Items', 'Stock', 'Transactions']);
+    assert.deepEqual(reportTabs({ role: 'agent' }).map(t => t.label),
+        ['Items', 'Transactions']);
+    assert.deepEqual(reportTabs({ role: 'admin', approved: false }).map(t => t.id),
+        ['items', 'transactions']);
+    const menu = fs.readFileSync('src/features/center-menu.js', 'utf8');
+    assert.match(menu, /Items · Transactions/);
+    assert.match(menu, /selectReportTab\('items'\)/);
     const reports = fs.readFileSync('src/features/reports.js', 'utf8');
     // Hero unchanged: Expected big first, Cash/MFS/ERS, detail on tap.
     assert.ok(reports.indexOf('center-hero-big') < reports.indexOf('class="center-nums"'));
@@ -144,21 +181,28 @@ test('center V4: Floor Stock manager only, hero + PDF ids preserved', () => {
     assert.ok(!reports.includes('Center Report</h3>'));
     assert.ok(!reports.includes('Sales Dashboard'));
     assert.match(reports, /items-sold-summary/);
+    assert.match(reports, /items-pane-summary/);
+    assert.match(reports, /report-stock-row/);
+    assert.match(reports, /data-stock-expected/);
+    assert.match(reports, /Start \$\{fmt\(d\.open\)\}/);
+    assert.match(reports, /'low' : 'left'/);
+    assert.match(reports, /Show all items/);
+    assert.match(reports, /Show all stock/);
     assert.match(reports, /sold`/);
     assert.match(reports, /isManagerRole\(AppState\.currentUserRole\)/);
     // PDF reads closed (hidden) Report content via textContent.
     assert.match(reports, /center-tot-drops'\)\?\.textContent/);
     assert.match(reports, /cols\[0\]\.textContent/);
-    assert.match(reports, /#floor-stock-list > div:not\(:first-child\)/);
+    assert.match(reports, /#floor-stock-list > \.report-stock-row/);
     assert.match(reports, /#inventory-list > div/);
     const month = fs.readFileSync('src/features/month-setup-ui.js', 'utf8');
     assert.match(month, /Month Setup/);
     assert.ok(!month.includes('⌄') && !month.includes('⌃'));
     const notices = fs.readFileSync('src/utils/update-notices.js', 'utf8');
-    assert.match(notices, /2027-01-02-center-v4/);
+    assert.match(notices, /2027-01-02-center-v5/);
 });
 
-test('center V4: date pill label', async () => {
+test('center V5: date pill label', async () => {
     const { centerDateLabel } = await import('../src/utils/helpers.js');
     assert.equal(centerDateLabel('2027-01-02', '2027-01-02'), 'Today · 2 Jan');
     assert.equal(centerDateLabel('2027-01-01', '2027-01-02'), '1 Jan');

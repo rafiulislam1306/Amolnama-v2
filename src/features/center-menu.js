@@ -1,8 +1,7 @@
-// Center V4 (approved preview): hero card unchanged (index.html),
-// then 3 groups only:
+// Center V5 (approved preview): hero + 3 groups unchanged.
 // 1. Cash Handover — daily, everyone (own card above, handover-ui).
-// 2. Report — Items & Services, Floor Stock (manager only),
-//    Search/Transactions in one closed card (index.html).
+// 2. Report — Items | Stock | Transactions tabs, one pane at a
+//    time; Stock manager only, agents see Items · Transactions.
 // 3. Manager Tools — Admin/Manager/Owner only (normalized roles):
 //    Day Close · Stock In · Month Setup rows, each with status,
 //    one panel open at a time. Agents never see it or Floor Stock.
@@ -62,6 +61,25 @@ if (typeof window !== 'undefined') {
     });
 }
 
+// Report V5 tabs. Stock is manager-only; agents never get a dead tab.
+export function reportTabs({ role, approved = true } = {}) {
+    const tabs = [{ id: 'items', label: 'Items' }];
+    if (canSeeFloorStock({ role, approved })) tabs.push({ id: 'stock', label: 'Stock' });
+    tabs.push({ id: 'transactions', label: 'Transactions' });
+    return tabs;
+}
+
+function selectReportTab(id) {
+    document.querySelectorAll('[data-report-tab]').forEach(btn => {
+        const on = btn.dataset.reportTab === id;
+        btn.setAttribute('aria-selected', String(on));
+        btn.classList.toggle('on', on);
+    });
+    document.querySelectorAll('.report-pane').forEach(pane => {
+        pane.hidden = pane.id !== `report-pane-${id}`;
+    });
+}
+
 const STYLE = `<style>
 .cm-act{width:100%;min-height:54px;border:0;border-bottom:1px solid var(--border-color);background:none;font:inherit;display:flex;align-items:center;gap:10px;padding:8px 0;text-align:left;cursor:pointer;color:var(--text-primary);box-sizing:border-box}
 .cm-act:last-child{border-bottom:0}
@@ -84,13 +102,33 @@ const STYLE = `<style>
 // and in reports.js (both normalized manager roles only).
 export function initCenterCards() {
     if (typeof document === 'undefined') return;
+    const approved = !!AppState.currentUser && AppState.isApproved !== false;
+    const canStock = canSeeFloorStock({ role: AppState.currentUserRole, approved });
     const floor = document.getElementById('floor-stock-section');
-    if (floor) {
-        floor.style.display = canSeeFloorStock({
-            role: AppState.currentUserRole,
-            approved: !!AppState.currentUser && AppState.isApproved !== false
-        }) ? '' : 'none';
-    }
+    if (floor) floor.style.display = canStock ? '' : 'none';
+    const sub = document.getElementById('report-card-sub');
+    if (sub) sub.textContent = canStock
+        ? 'Items · Stock · Transactions' : 'Items · Transactions';
+    document.querySelectorAll('[data-report-tab]').forEach(btn => {
+        if (btn.dataset.reportTab === 'stock') btn.hidden = !canStock;
+        if (btn.dataset.reportTabBound === '1') return;
+        btn.dataset.reportTabBound = '1';
+        btn.addEventListener('click', () => selectReportTab(btn.dataset.reportTab));
+    });
+    document.querySelectorAll('[data-report-more]').forEach(btn => {
+        if (btn.dataset.reportMoreBound === '1') return;
+        btn.dataset.reportMoreBound = '1';
+        btn.addEventListener('click', () => {
+            const list = document.getElementById(
+                btn.dataset.reportMore === 'stock' ? 'floor-stock-list' : 'inventory-list');
+            if (!list) return;
+            const open = list.classList.toggle('show-all');
+            btn.setAttribute('aria-expanded', String(open));
+            btn.textContent = open ? 'Show less'
+                : (btn.dataset.reportMore === 'stock' ? 'Show all stock' : 'Show all items');
+        });
+    });
+    selectReportTab('items'); // Report opens on Items, every Center open
     document.querySelectorAll('[data-center-card-toggle]').forEach(btn => {
         const body = document.getElementById(btn.dataset.centerCardToggle);
         if (body) body.hidden = true;

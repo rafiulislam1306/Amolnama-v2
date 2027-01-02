@@ -825,71 +825,72 @@ export async function renderPersonalReport() {
 
     for (const [name, qty] of sortedPersonalItems) {
         invHTML += `
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 14px 4px; border-bottom: 1px solid var(--border-color);">
-                <span style="font-weight: 600; color: var(--text-primary); font-size: 1rem; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 12px;">${escapeHtml(name)}</span>
-                <span class="tabular-nums" style="font-weight: 800; color: var(--text-secondary); font-size: 1.1rem; flex-shrink: 0;">${fmt(qty)}x</span>
+            <div class="report-item-row">
+                <span class="report-item-name">${escapeHtml(name)}</span>
+                <span class="report-item-qty tabular-nums">${fmt(qty)}x</span>
             </div>
         `;
     }
 
     const inventoryListEl = document.getElementById('inventory-list');
     if (inventoryListEl) inventoryListEl.innerHTML = invHTML || '<div class="report-row" style="color: var(--text-secondary); font-style: italic; padding: 12px 4px;">No Items Sold</div>';
-    const itemsSummaryEl = document.getElementById('items-sold-summary');
-    if (itemsSummaryEl) {
-        const soldTotal = Object.values(myItemsSold).reduce((sum, qty) => sum + num(qty), 0);
-        itemsSummaryEl.textContent = `${fmt(soldTotal)} sold`;
+    const soldTotal = Object.values(myItemsSold).reduce((sum, qty) => sum + num(qty), 0);
+    for (const id of ['items-sold-summary', 'items-pane-summary']) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = `${fmt(soldTotal)} sold`;
+    }
+    const itemsMoreBtn = document.querySelector('[data-report-more="items"]');
+    if (itemsMoreBtn) {
+        itemsMoreBtn.hidden = sortedPersonalItems.length <= 4;
+        const open = !!inventoryListEl?.classList.contains('show-all');
+        itemsMoreBtn.setAttribute('aria-expanded', String(open));
+        itemsMoreBtn.textContent = open ? 'Show less' : 'Show all items';
     }
 
     let floorStockSection = document.getElementById('floor-stock-section');
     if (floorStockSection) {
-        // V1: Floor Stock is manager-only; agents see no dead card.
+        // V5: Floor Stock is manager-only; agents see no dead card.
         floorStockSection.style.display = isManagerRole(AppState.currentUserRole)
             && AppState.isApproved !== false ? '' : 'none';
     }
 
-    let liveStockHTML = `
-            <div style="display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.2fr); gap: 4px; padding: 4px 4px 8px 4px; border-bottom: 2px solid var(--border-color); font-size: 0.7rem; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px;">
-                <div style="min-width: 0;">Item</div>
-                <div style="text-align: center;">Start</div>
-                <div style="text-align: center;">In/Out</div>
-                <div style="text-align: center;">Sold</div>
-                <div style="text-align: center; color: var(--info-text);">Expected</div>
+    // V5 Stock pane: big Expected + left/low, Start · Sold below
+    // the name (In/Out shown only when it moved). Data attributes
+    // keep the PDF table exact without a 5-column phone table.
+    let liveStockHTML = '';
+    let hasLiveStock = false;
+    let sortedFloorInv = Object.entries(floorInvStats).sort((a, b) => {
+        let indexA = priorityInventorySortOrder.indexOf(a[0]);
+        let indexB = priorityInventorySortOrder.indexOf(b[0]);
+        if (indexA !== -1 && indexB !== -1) return indexA - indexB;
+        if (indexA !== -1) return -1;
+        if (indexB !== -1) return 1;
+        return a[0].localeCompare(b[0]);
+    });
+    const lowThreshold = num(AppState.globalLowStockThreshold);
+    for (const [item, d] of sortedFloorInv) {
+        hasLiveStock = true;
+        const inOutStr = num(d.inOut) > 0 ? `+${fmt(d.inOut)}`
+            : (num(d.inOut) < 0 ? `${fmt(d.inOut)}` : '0');
+        const low = num(d.rem) <= lowThreshold;
+        liveStockHTML += `
+            <div class="report-stock-row tabular-nums" data-stock-item="${escapeHtml(item)}" data-stock-start="${fmt(d.open)}" data-stock-inout="${inOutStr}" data-stock-sold="${fmt(d.sold)}" data-stock-expected="${fmt(d.rem)}">
+                <span class="report-stock-name"><b onclick="showTooltip(this, '${escapeJsSingleQuote(item)}')">${escapeHtml(item)}</b><small>Start ${fmt(d.open)}${num(d.inOut) !== 0 ? ` · In/Out ${inOutStr}` : ''} · Sold ${fmt(d.sold)}</small></span>
+                <span class="report-stock-exp"><b${low ? ' class="low"' : ''}>${fmt(d.rem)}</b><small${low ? ' class="low"' : ''}>${low ? 'low' : 'left'}</small></span>
             </div>
         `;
-        
-        let hasLiveStock = false;
-        let sortedFloorInv = Object.entries(floorInvStats).sort((a, b) => {
-            let indexA = priorityInventorySortOrder.indexOf(a[0]);
-            let indexB = priorityInventorySortOrder.indexOf(b[0]);
-            if (indexA !== -1 && indexB !== -1) return indexA - indexB;
-            if (indexA !== -1) return -1;
-            if (indexB !== -1) return 1;
-            return a[0].localeCompare(b[0]);
-        });
+    }
+    if (!hasLiveStock) liveStockHTML = '<div style="color: var(--text-secondary); font-style: italic; padding: 12px 4px;">No stock recorded today</div>';
+    const floorStockListEl = document.getElementById('floor-stock-list');
+    if (floorStockListEl) floorStockListEl.innerHTML = liveStockHTML;
+    const stockMoreBtn = document.querySelector('[data-report-more="stock"]');
+    if (stockMoreBtn) {
+        stockMoreBtn.hidden = sortedFloorInv.length <= 4;
+        const open = !!floorStockListEl?.classList.contains('show-all');
+        stockMoreBtn.setAttribute('aria-expanded', String(open));
+        stockMoreBtn.textContent = open ? 'Show less' : 'Show all stock';
+    }
 
-        for (const [item, d] of sortedFloorInv) {
-            hasLiveStock = true;
-            
-            let inOutColor = num(d.inOut) > 0 ? 'var(--success-text)' : (num(d.inOut) < 0 ? 'var(--danger-text)' : 'var(--text-secondary)');
-            let inOutStr = num(d.inOut) > 0 ? `+${fmt(d.inOut)}` : (num(d.inOut) < 0 ? `${fmt(d.inOut)}` : `0`);
-
-            liveStockHTML += `
-                <div class="tabular-nums" style="display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.2fr); gap: 4px; align-items: center; padding: 12px 4px; border-bottom: 1px dashed var(--border-color); font-size: 0.85rem;">
-                    <div style="min-width: 0; font-weight: 700; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 4px; cursor: pointer;" onclick="showTooltip(this, '${escapeJsSingleQuote(item)}')">${escapeHtml(item)}</div>
-                    <div style="text-align: center; color: var(--text-secondary); font-weight: 600;">${fmt(d.open)}</div>
-                    <div style="text-align: center; color: ${inOutColor}; font-weight: 700;">${inOutStr}</div>
-                    <div style="text-align: center; color: var(--warning-text); font-weight: 700;">${fmt(d.sold)}</div>
-                    <div style="text-align: center; color: var(--info-text); font-weight: 800; font-size: 1rem;">${fmt(d.rem)}</div>
-                </div>
-            `;
-        }
-        
-        if (!hasLiveStock) liveStockHTML += '<div style="color: var(--text-secondary); font-style: italic; padding: 12px 4px;">No stock recorded today</div>';
-        
-        if (document.getElementById('floor-stock-list')) {
-            document.getElementById('floor-stock-list').innerHTML = liveStockHTML;
-        }
-    
     const personalCountLabel = !personalIsFiltered
         ? `${personalShownCount} transaction${personalShownCount === 1 ? '' : 's'} &middot; ৳${fmt(personalFilteredVolume)}`
         : `${personalShownCount} of ${personalTotalCount} &middot; ৳${fmt(personalFilteredVolume)}`;
@@ -1070,11 +1071,19 @@ async function executeDownloadReportAsPDF(mode, prefix) {
 
         // 2. Build Inventory Table Rows
         let inventoryRowsText = '';
-        let stockRows = document.querySelectorAll(mode === 'tab-desk' ? '#live-dashboard-wrapper > div:nth-child(3) > div:nth-child(2) > div > div:not(:first-child)' : '#floor-stock-list > div:not(:first-child)');
+        let stockRows = document.querySelectorAll(mode === 'tab-desk' ? '#live-dashboard-wrapper > div:nth-child(3) > div:nth-child(2) > div > div:not(:first-child)' : '#floor-stock-list > .report-stock-row');
         
         if (stockRows && stockRows.length > 0) {
             stockRows.forEach((row, index) => {
-                let cols = row.children;
+                // Center V5 rows carry exact values in data attributes;
+                // Desk rows are still the old 5-column layout.
+                let cols = row.dataset.stockItem ? [
+                    { textContent: row.dataset.stockItem },
+                    { textContent: row.dataset.stockStart },
+                    { textContent: row.dataset.stockInout },
+                    { textContent: row.dataset.stockSold },
+                    { textContent: row.dataset.stockExpected }
+                ] : row.children;
                 if(cols.length === 5) {
                     let bg = index % 2 === 0 ? '#ffffff' : '#f8fafc';
                     inventoryRowsText += `
