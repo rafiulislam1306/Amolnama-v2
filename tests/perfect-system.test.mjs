@@ -298,7 +298,7 @@ test('UI contracts: no Expense option, model select, Stock In, notice, Day Close
 
 test('Stock In timeout fix: scoped repair + longer app timeout', () => {
     const script = fs.readFileSync('apps-script/EodSubmit.gs', 'utf8');
-    assert.match(script, /eodRepairFormulas_\(env, \['Stock In', 'Master Database'\]\)/);
+    assert.doesNotMatch(script, /eodRepairFormulas_\(env, \['Stock In', 'Master Database'\]\)/);
     assert.match(fs.readFileSync('src/features/stock-in.js', 'utf8'),
         /timeoutMs = 90000/);
     assert.match(fs.readFileSync('src/features/eod/submit-store.js', 'utf8'),

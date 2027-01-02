@@ -1926,8 +1926,15 @@ function eodMasterProof_(entry, env, stockSheet, dailyNames) {
     entry.hit.sheetName, dailyNames);
   var intended = eodMasterFormulas_(entry.masterRow, dailyNames);
   var master = eodMasterSheet_(env);
-  var formulaRow = eodSheetFormulas_(master, 1200, 8)[entry.masterRow - 1] || [];
-  var valueRow = eodSheetValues_(master, 1200, 8)[entry.masterRow - 1] || [];
+  var formulaRow = (master && typeof master.getValues === 'function'
+    && typeof master.getFormula === 'function')
+    ? [0,1,2,3,4,5,6,7].map(function (c) {
+        return master.getFormula(eodColName_(c + 1) + entry.masterRow);
+      })
+    : eodSheetFormulas_(master, 1200, 8)[entry.masterRow - 1] || [];
+  var valueRow = (master && typeof master.getValues === 'function')
+    ? ((master.getValues('A' + entry.masterRow + ':H' + entry.masterRow) || [])[0] || [])
+    : eodSheetValues_(master, 1200, 8)[entry.masterRow - 1] || [];
   function actual(colIndex, fallback) {
     var formula = eodClean_(formulaRow[colIndex]);
     if (formula) return formula;
@@ -2265,26 +2272,42 @@ function eodStockProofTop_(proofRows) {
 }
 // Backup, formula repair, then Items/Master ensure — in that order,
 // before the Stock In append. Returns {backup, repair} or {error}.
-function eodStockPrepare_(payload, env, logSheet, entries, dailyNames) {
+function eodStockPrepare_(payload, env, logSheet, entries, dailyNames, stockSheet, stockValues) {
   var backup = '';
   try {
     backup = env.backupOnce(payload) || '';
   } catch (err) {
     return { error: 'Workbook backup failed. Nothing was written.' };
   }
+  // No grid repair scan on Stock In: eodEnsureStockModel_ already
+  // repairs the exact Master row (blank B/C/D/G/H + weighted E),
+  // and the Stock In row writes its own F/G formulas. Scanning
+  // Master+Stock In grids (1000+ rows x 30 cols, values+formulas)
+  // was the Stock In latency. Full repair runs on Final Submit.
   var repair = { repairs: [], checked: [], skipped: [] };
-  try {
-    // Stock In touches Stock In + Master only. Full 35-sheet repair
-    // runs on Final Submit; scanning every daily tab here pushed
-    // Stock In past the app timeout (write landed, reply lost).
-    repair = eodRepairFormulas_(env, ['Stock In', 'Master Database']);
-  } catch (repairErr) {
-    return {
-      error: 'Formula repair failed. Stock In was not written. Check the Sheet.'
-    };
+  // Targeted F-total hole repair from already-read rows only.
+  if (stockSheet && stockValues) {
+    stockValues.forEach(function (rowValues, i) {
+      if (i === 0) return;
+      var hasData = eodClean_((rowValues || [])[2])
+        && eodClean_((rowValues || [])[3]) !== ''
+        && eodClean_((rowValues || [])[4]) !== '';
+      var fBlank = eodClean_((rowValues || [])[5]) === '';
+      if (!hasData || !fBlank) return;
+      var cell = 'F' + (i + 1);
+      var existing = typeof stockSheet.getFormula === 'function'
+        ? stockSheet.getFormula(cell) : '';
+      if (existing) return;
+      var formula = '=ROUND(D' + (i + 1) + '*E' + (i + 1) + ',2)';
+      eodSheetWriteFormula_(stockSheet, cell, formula);
+      repair.repairs.push({ sheet: 'Stock In', cell: cell, prior: '', formula: formula });
+    });
+    if (repair.repairs.length) {
+      repair.checked.push('Stock In');
+      eodLogRepair_(logSheet, env, payload.stockInId, payload.date,
+        'Stock In', eodStockBy_(payload), repair);
+    }
   }
-  eodLogRepair_(logSheet, env, payload.stockInId, payload.date, 'Stock In',
-    eodStockBy_(payload), repair);
   for (var i = 0; i < entries.length; i++) {
     var ensureError = eodEnsureStockModel_(entries[i], env, dailyNames);
     if (ensureError) return { error: ensureError };
@@ -2370,7 +2393,7 @@ function eodStockIn_(payload, env) {
       return { ok: false, error: 'Stock In ID already used with different rows.' };
     }
     var recovered = eodStockPrepare_(payload, env, logSheet, entries,
-      dailyNames);
+      dailyNames, stockSheet, stockValuesBefore);
     if (recovered.error) return { ok: false, error: recovered.error };
     var recoveredRows = markedRows.map(function (marked, i) {
       var entry = entries[i];
@@ -2406,7 +2429,7 @@ function eodStockIn_(payload, env) {
   }
 
   var prepared = eodStockPrepare_(payload, env, logSheet, entries,
-    dailyNames);
+    dailyNames, stockSheet, stockValuesBefore);
   if (prepared.error) return { ok: false, error: prepared.error };
   var backup = prepared.backup;
   var repair = prepared.repair;
@@ -2895,6 +2918,16 @@ function eodGasEnv_(payload) {
       var backupKey = 'EOD_BACKUP_' + ss.getId();
       if (props.getProperty(backupKey)) return '';
       var name = ss.getName() + ' — backup before EOD ' + payload.dateKey;
+      // Reuse an existing backup copy instead of copying the whole
+      // workbook again (the copy was minutes of submit latency).
+      var existing = DriveApp.getFilesByName(name);
+      while (existing.hasNext()) {
+        var found = existing.next();
+        if (!found.isTrashed()) {
+          props.setProperty(backupKey, found.getId());
+          return '';
+        }
+      }
       var copy = DriveApp.getFileById(ss.getId()).makeCopy(name);
       props.setProperty(backupKey, copy.getId());
       return name;
