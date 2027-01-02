@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { managerToolTabs, nextCenterMenuTab, canSeeFloorStock } from '../src/features/center-menu.js';
 import { handoverHeader } from '../src/features/eod/handover-ui.js';
 
-test('manager tools V8: Day Close, Stock In, Month Setup rows with status', () => {
+test('manager tools V9: Day Close, Stock In, Month Setup rows with status', () => {
     const tabs = managerToolTabs({ role: 'admin', eodEnabled: true, monthEnabled: true });
     assert.deepEqual(tabs.map(t => t.label), ['Day Close', 'Stock In', 'Month Setup']);
     assert.deepEqual(tabs.map(t => t.detail),
@@ -16,7 +16,7 @@ test('manager tools V8: Day Close, Stock In, Month Setup rows with status', () =
     assert.equal(nextCenterMenuTab('day-close', 'month-setup'), 'month-setup');
 });
 
-test('manager tools V8: agents see nothing, flags and approval preserved', () => {
+test('manager tools V9: agents see nothing, flags and approval preserved', () => {
     assert.deepEqual(managerToolTabs({ role: 'agent', eodEnabled: true, monthEnabled: true }), []);
     assert.deepEqual(managerToolTabs({ role: 'floor_agent', eodEnabled: true, monthEnabled: true }), []);
     // EOD flag OFF: no Day Close. Month flag OFF: no Month Setup.
@@ -35,7 +35,7 @@ test('manager tools V8: agents see nothing, flags and approval preserved', () =>
         { role: 'admin', eodEnabled: true, monthEnabled: true, approved: false }), []);
 });
 
-test('handover header V8: manager progress, agent own status', () => {
+test('handover header V9: manager progress, agent own status', () => {
     assert.deepEqual(handoverHeader({ manager: true, done: 0, total: 6 }),
         { summary: '0/6 approved', subtitle: 'Waiting: 6 agents', percent: 0 });
     assert.deepEqual(handoverHeader({ manager: true, done: 5, total: 6 }),
@@ -56,7 +56,7 @@ test('handover header V8: manager progress, agent own status', () => {
     assert.match(ui, /data-ho-card-toggle/);
 });
 
-test('center V8 layout: hero, handover, tools, open Items Stock Transactions', () => {
+test('center V9 layout: hero, handover, tools, open Items Stock Transactions', () => {
     const html = fs.readFileSync('index.html', 'utf8');
     const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
     const order = [
@@ -86,7 +86,7 @@ test('center V8 layout: hero, handover, tools, open Items Stock Transactions', (
         // 5 Transactions open card
         'id="center-transactions-card"', '>Transactions<',
         'id="transactions-summary"', 'id="personal-ledger-search"',
-        '<span>Filter</span>', 'id="personal-advanced-filters"',
+        '<span>Filter</span>', 'id="personal-advanced-filters"', '>Type</span>',
         'aria-label="Report category filters"', '>Payment</span>',
         'id="personal-agent-filter"', 'id="personal-sort-filter"',
         'id="history-log"', 'View Trash'
@@ -94,7 +94,7 @@ test('center V8 layout: hero, handover, tools, open Items Stock Transactions', (
     let last = -1;
     for (const marker of order) {
         const at = center.indexOf(marker);
-        assert.ok(at > last, `${marker} out of V8 order`);
+        assert.ok(at > last, `${marker} out of V9 order`);
         last = at;
     }
     // No Report wrapper, no tabs, no separate In/Out columns.
@@ -145,7 +145,7 @@ test('center V8 layout: hero, handover, tools, open Items Stock Transactions', (
     assert.match(css, /#floor-stock-list:not\(\.show-all\) > \.report-stock-row:nth-child\(n\+5\)/);
 });
 
-test('center V8: Stock manager only, signed In/Out, hero + PDF preserved', () => {
+test('center V9: Stock manager only, signed In/Out, hero + PDF preserved', () => {
     for (const role of ['admin', 'super_admin', 'Super Admin', 'manager', 'owner']) {
         assert.equal(canSeeFloorStock({ role }), true, role);
     }
@@ -178,17 +178,17 @@ test('center V8: Stock manager only, signed In/Out, hero + PDF preserved', () =>
     assert.match(reports, /#floor-stock-list > \.report-stock-row/);
     assert.match(reports, /#inventory-list > div/);
     const notices = fs.readFileSync('src/utils/update-notices.js', 'utf8');
-    assert.match(notices, /2027-01-02-center-v8/);
+    assert.match(notices, /2027-01-02-center-v9/);
 });
 
-test('center V8: date pill label', async () => {
+test('center V9: date pill label', async () => {
     const { centerDateLabel } = await import('../src/utils/helpers.js');
     assert.equal(centerDateLabel('2027-01-02', '2027-01-02'), 'Today · 2 Jan');
     assert.equal(centerDateLabel('2027-01-01', '2027-01-02'), '1 Jan');
     assert.equal(centerDateLabel('2026-12-31', '2027-01-02'), '31 Dec 2026');
 });
 
-test('center V8 phone polish: short labels, wrapped names, compact rows', () => {
+test('center V9 phone polish: short labels, wrapped names, compact rows', () => {
     const html = fs.readFileSync('index.html', 'utf8');
     const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
     assert.match(center, /placeholder="Search"/);
@@ -205,4 +205,19 @@ test('center V8 phone polish: short labels, wrapped names, compact rows', () => 
     const reports = fs.readFileSync('src/features/reports.js', 'utf8');
     assert.match(reports, /history-item tx-row/);
     assert.match(reports, /class="tx-name"/);
+});
+
+test('center V9 polish: summary pills, even rows, clean Filter', () => {
+    const css = fs.readFileSync('src/style.css', 'utf8');
+    assert.match(css, /Center V9 polish/);
+    assert.match(css, /#tab-report \.center-card-sum \{[^}]*border-radius: 999px/s);
+    assert.match(css, /#tab-report \.report-item-qty \{[^}]*border-radius: 9px/s);
+    assert.match(css, /#tab-report \.stock-table tbody tr:nth-child\(even\) td/);
+    assert.match(css, /#tab-report \.center-transactions-card \.ledger-filter-bar \{[^}]*background: none/s);
+    assert.match(css, /#tab-report #history-log \.tx-row \{[^}]*border-bottom: 1px solid/s);
+    const ho = fs.readFileSync('src/features/eod/handover-ui.js', 'utf8');
+    assert.match(ho, /\.ho-prog\{[^}]*border-radius:999px/);
+    const menu = fs.readFileSync('src/features/center-menu.js', 'utf8');
+    assert.match(menu, /\.cm-status\{[^}]*border-radius:999px/);
+    assert.match(menu, /\.cm-status:empty\{display:none\}/);
 });

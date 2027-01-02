@@ -37,22 +37,22 @@ let storePromise = null;
 const loadStore = () => storePromise || (storePromise = import('./handover-store.js'));
 
 const STYLE = `<style>
-.ho-card{background:var(--surface-color);border:1px solid var(--border-color);border-radius:20px;padding:0;margin-bottom:104px;overflow:hidden;box-shadow:0 3px 12px rgba(15,40,70,.05);box-sizing:border-box}
-.ho-card.embedded{margin-bottom:10px}
+.ho-card{background:var(--surface-color);border:1px solid var(--border-color);border-radius:24px;padding:0;margin-bottom:104px;overflow:hidden;box-shadow:0 8px 24px rgba(23,54,84,.07),0 1px 3px rgba(23,54,84,.05);box-sizing:border-box}
+.ho-card.embedded{margin-bottom:13px}
 .ho-prog-row{display:flex;justify-content:flex-end;padding:14px 16px 4px}
-.ho-head{width:100%;min-height:62px;display:flex;align-items:center;gap:10px;background:none;border:0;padding:14px 16px;cursor:pointer;color:var(--text-primary);text-align:left;font:inherit;box-sizing:border-box}
+.ho-head{width:100%;min-height:66px;display:flex;align-items:center;gap:10px;background:none;border:0;padding:15px 18px 13px;cursor:pointer;color:var(--text-primary);text-align:left;font:inherit;box-sizing:border-box}
 .ho-head-text{min-width:0}
-.ho-head h3{margin:0;font-size:1rem;font-weight:800}
+.ho-head h3{margin:0;font-size:1.09rem;font-weight:850;letter-spacing:-.015em}
 .ho-sub{display:block;color:var(--text-secondary);font-weight:650;font-size:.8rem;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ho-prog{margin-left:auto;font-weight:850;white-space:nowrap;font-size:.92rem;color:var(--text-secondary);text-align:right}
+.ho-prog{margin-left:auto;font-weight:800;white-space:nowrap;font-size:.84rem;color:var(--text-secondary);text-align:right;background:var(--bg-color);border:1px solid var(--hairline,var(--border-color));padding:6px 10px;border-radius:999px;font-variant-numeric:tabular-nums}
 .ho-chev{color:#94a3b8;display:inline-flex;width:18px;height:18px;flex:none;transition:transform .2s ease}
 .ho-head[aria-expanded="true"] .ho-chev{transform:rotate(180deg)}
 .ho-head:focus-visible{outline:3px solid #15803d;outline-offset:-3px}
-.ho-bar{height:6px;background:var(--bg-color,#eef2f7);border-radius:99px;margin:0 16px 14px;overflow:hidden}
+.ho-bar{height:5px;background:var(--bg-color,#eef2f7);border-radius:99px;margin:0 18px 16px;overflow:hidden}
 .ho-bar i{display:block;height:100%;background:#16a34a;border-radius:99px;transition:width .25s ease}
-.ho-body{border-top:1px solid var(--border-color);padding:6px 16px 16px}
+.ho-body{border-top:1px solid var(--hairline,var(--border-color));padding:6px 18px 16px}
 .ho-alerts{padding:0 16px 14px}
-.ho-row{display:flex;align-items:center;gap:10px;min-height:44px;padding:2px 0;border-bottom:1px solid var(--border-color)}
+.ho-row{display:flex;align-items:center;gap:12px;min-height:52px;padding:10px 2px;border-bottom:1px solid var(--border-color)}
 .ho-name{font-weight:700;background:none;border:0;padding:6px 0;color:var(--text-primary);font:inherit;text-align:left;cursor:pointer;min-height:44px}
 .ho-amt{margin-left:auto;color:var(--text-secondary);font-weight:700;white-space:nowrap}
 .ho-approve{min-height:40px;border:0;border-radius:10px;background:#15803d;color:#fff;padding:0 14px;font-weight:800;cursor:pointer}
@@ -62,9 +62,9 @@ const STYLE = `<style>
 .ho-sec h4{margin:0 0 8px;font-size:.95rem}
 .ho-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .ho-field{display:block;min-width:0;font-size:.8rem;font-weight:700;color:var(--text-secondary)}
-.ho-field input{display:block;width:100%;min-height:48px;font-size:16px;margin-top:5px;padding:8px 12px;border-radius:12px;border:1.5px solid var(--border-color);background:var(--bg-color,#fff);color:var(--text-primary);box-sizing:border-box}
+.ho-field input{display:block;width:100%;min-height:48px;border-radius:13px;font-size:16px;margin-top:5px;padding:8px 12px;border-radius:12px;border:1.5px solid var(--border-color);background:var(--bg-color,#fff);color:var(--text-primary);box-sizing:border-box}
 .ho-field input:focus{outline:2px solid #15803d;outline-offset:1px}
-.ho-primary{display:block;width:100%;min-height:50px;margin-top:10px;border:0;border-radius:12px;background:#15803d;color:#fff;font-weight:800;font-size:1rem;cursor:pointer}
+.ho-primary{display:block;width:100%;min-height:50px;margin-top:14px;border:0;border-radius:14px;box-shadow:0 8px 18px rgba(21,128,61,.22);background:#15803d;color:#fff;font-weight:800;font-size:1rem;cursor:pointer}
 .ho-primary:disabled{opacity:.45}
 .ho-sheet{border:1px solid #15803d;border-radius:14px;padding:12px;margin:4px 0 10px}
 .ho-sheet h4{margin:0 0 8px;font-size:.95rem}

@@ -1,4 +1,4 @@
-// Center V8 (approved preview): hero, Cash Handover, Manager
+// Center V9 (approved preview, V8 structure): hero, Cash Handover, Manager
 // Tools, then open Items, Stock and Transactions cards one after
 // another — no Report wrapper, no tabs. Manager Tools and Stock
 // are Admin/Manager/Owner only; agents never see either.
@@ -59,12 +59,12 @@ if (typeof window !== 'undefined') {
 }
 
 const STYLE = `<style>
-.cm-act{width:100%;min-height:54px;border:0;border-bottom:1px solid var(--border-color);background:none;font:inherit;display:flex;align-items:center;gap:10px;padding:8px 0;text-align:left;cursor:pointer;color:var(--text-primary);box-sizing:border-box}
+.cm-act{width:100%;min-height:60px;border:0;border-bottom:1px solid var(--border-color);background:none;font:inherit;display:flex;align-items:center;gap:10px;padding:10px 2px;text-align:left;cursor:pointer;color:var(--text-primary);box-sizing:border-box}
 .cm-act:last-child{border-bottom:0}
 .cm-act-text{min-width:0}
-.cm-act-text b{font-size:.95rem;font-weight:800;display:block}
+.cm-act-text b{font-size:.94rem;font-weight:800;display:block}
 .cm-act-text small{display:block;color:var(--text-secondary);font-weight:650;font-size:.8rem;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cm-status{margin-left:auto;font-weight:800;color:var(--text-secondary);font-size:.82rem;white-space:nowrap;text-align:right}
+.cm-status{margin-left:auto;font-weight:750;color:var(--text-secondary);font-size:.78rem;white-space:nowrap;text-align:right;background:var(--bg-color);padding:5px 9px;border-radius:999px}.cm-status:empty{display:none}
 .cm-go{width:18px;height:18px;flex:none;color:#cbd5e1;transition:transform .2s ease}
 .cm-act[aria-expanded="true"] .cm-go{transform:rotate(90deg)}
 .cm-act:focus-visible{outline:3px solid #15803d;outline-offset:-3px;border-radius:10px}
@@ -74,7 +74,7 @@ const STYLE = `<style>
 .cm-panel .eod-head{display:none}
 </style>`;
 
-// Open cards (V8): Items, Stock, Transactions stay open.
+// Open cards (V9): Items, Stock, Transactions stay open.
 // Only role visibility and Show all/less need binding here.
 export function initCenterCards() {
     if (typeof document === 'undefined') return;

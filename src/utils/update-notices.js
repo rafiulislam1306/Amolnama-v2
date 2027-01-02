@@ -5,6 +5,14 @@
 // No Firestore reads/writes (Spark free tier).
 export const UPDATE_NOTICES = [
     {
+        id: '2027-01-02-center-v9',
+        date: '2027-01-02',
+        lines: [
+            'Center cards are cleaner and easier to read.',
+            'Items, Stock and Transactions stay open in order.'
+        ]
+    },
+    {
         id: '2027-01-02-center-v8',
         date: '2027-01-02',
         lines: [

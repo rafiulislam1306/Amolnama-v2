@@ -383,9 +383,8 @@
     </section>
 
     <section id="tab-report" class="tab-content">
-        <!-- Center V8 (approved preview): hero, Cash Handover,
-             Manager Tools, then open Items, Stock and Transactions
-             cards one after another. Stock is manager only. -->
+        <!-- Center V9 (approved preview): V8 structure, polished
+             cards, summary pills, rows and Filter. Stock manager only. -->
         <section class="center-hero" aria-label="Today summary">
             <div class="center-hero-top">
                 <h2>Center</h2>
@@ -494,6 +493,8 @@
             </div>
             <div id="personal-advanced-filters" class="ledger-advanced-panel" style="display: none;">
                 <div class="ledger-filter-grid">
+            <div class="ledger-filter-field">
+                <span class="ledger-filter-label">Type</span>
             <div class="ledger-filter-pills-scroll" role="group" aria-label="Report category filters">
                 <button type="button" class="desk-filter-pill active" data-filter="all" aria-pressed="true" onclick="applyPersonalFilter(this, 'all')">All</button>
                 <button type="button" class="desk-filter-pill" data-filter="ers" aria-pressed="false" onclick="applyPersonalFilter(this, 'ers')">ERS</button>
@@ -505,6 +506,7 @@
                 <button type="button" class="desk-filter-pill" data-filter="foc" aria-pressed="false" onclick="applyPersonalFilter(this, 'foc')">FOC</button>
                 <button type="button" class="desk-filter-pill" data-filter="service" aria-pressed="false" onclick="applyPersonalFilter(this, 'service')">Services</button>
                 <button type="button" class="desk-filter-pill" data-filter="free-action" aria-pressed="false" onclick="applyPersonalFilter(this, 'free-action')">Free Actions</button>
+            </div>
             </div>
                     <div class="ledger-filter-field">
                         <span class="ledger-filter-label">Payment</span>

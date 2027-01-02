@@ -4852,3 +4852,102 @@ header { box-shadow: var(--shadow-sm); }
     margin: 0 auto; width: 100%; box-sizing: border-box;
   }
 }
+
+/* Center V9 polish (approved preview): same V8 structure/order.
+   Soft card depth, summary pills, even rows, clean Filter. */
+#tab-report .center-card {
+  border-color: var(--hairline); border-radius: 24px; margin-bottom: 13px;
+  box-shadow: 0 8px 24px rgba(23, 54, 84, 0.07), 0 1px 3px rgba(23, 54, 84, 0.05);
+}
+#tab-report .center-card-head { min-height: 66px; padding: 15px 18px 13px; }
+#tab-report .center-card-title { font-size: 1.09rem; letter-spacing: -0.015em; font-weight: 850; }
+#tab-report .center-card-text small { font-size: 0.78rem; font-weight: 600; margin-top: 2px; }
+#tab-report .center-card-sum {
+  font-size: 0.84rem; font-weight: 800; color: var(--text-secondary);
+  background: var(--bg-color); border: 1px solid var(--hairline);
+  padding: 6px 10px; border-radius: 999px; font-variant-numeric: tabular-nums;
+}
+#tab-report .center-chev { width: 17px; height: 17px; color: #9db0c2; }
+#tab-report .center-card-body { border-top-color: var(--hairline); padding: 6px 18px 16px; }
+#tab-report .center-open-card .center-card-body { padding: 6px 18px 16px; }
+#tab-report .report-item-row { min-height: 52px; padding: 10px 2px; border-bottom-color: var(--hairline); }
+#tab-report .report-item-name { font-weight: 650; }
+#tab-report .report-item-qty {
+  font-weight: 850; color: var(--accent-color); background: rgba(var(--accent-rgb), 0.09);
+  border-radius: 9px; padding: 4px 9px; font-size: 0.84rem; font-variant-numeric: tabular-nums;
+}
+#tab-report .stock-table-wrap {
+  margin: 8px 0 2px; border: 1px solid var(--hairline);
+  border-radius: 16px; overflow: hidden; background: var(--surface-color);
+}
+#tab-report .stock-table th {
+  font-size: 10.5px; letter-spacing: 0.07em; padding: 10px 6px;
+  border-bottom-color: var(--hairline); background: var(--bg-color);
+}
+#tab-report .stock-table th:first-child { padding-left: 13px; border-radius: 0; }
+#tab-report .stock-table th:last-child { padding-right: 13px; border-radius: 0; }
+#tab-report .stock-table td { padding: 12px 6px; border-bottom-color: var(--hairline); font-weight: 650; color: var(--text-secondary); font-size: 0.91rem; }
+#tab-report .stock-table tbody tr:nth-child(even) td { background: rgba(var(--accent-rgb), 0.025); }
+#tab-report .stock-table td:first-child { padding-left: 13px; color: var(--text-primary); font-weight: 800; }
+#tab-report .stock-table td:last-child { padding-right: 13px; color: var(--text-primary); font-size: 1.03rem; font-weight: 900; }
+#tab-report .stock-table .low { color: var(--warning-text, #b45309); }
+#tab-report .report-more { min-height: 47px; border-radius: 14px; margin-top: 12px; font-size: 0.88rem; }
+#tab-report .report-trash { min-height: 47px; border-radius: 14px; margin-top: 12px; }
+/* Search + Filter: no outer box, separate clean controls. */
+#tab-report .center-transactions-card .ledger-filter-bar {
+  position: static; background: none; border: 0; box-shadow: none;
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+  margin: 4px 0 10px; overflow: visible;
+}
+#tab-report .center-transactions-card .ledger-search-row { gap: 9px; padding: 0; }
+#tab-report .center-transactions-card .search-bar {
+  height: 48px; border: 1px solid var(--hairline); border-radius: 15px;
+  background: var(--bg-color); font-size: 0.91rem;
+}
+#tab-report .center-transactions-card .ledger-filter-toggle-btn {
+  min-height: 48px; height: 48px; border-radius: 15px; padding-inline: 16px;
+  border-color: var(--hairline); background: rgba(var(--accent-rgb), 0.07);
+  color: var(--accent-color); font-size: 0.88rem; font-weight: 800;
+}
+#tab-report .center-transactions-card .ledger-advanced-panel {
+  background: var(--bg-color); border: 1px solid var(--hairline);
+  border-radius: 18px; padding: 14px; margin-top: 10px;
+}
+#tab-report .center-transactions-card .ledger-filter-grid { gap: 12px; }
+#tab-report .center-transactions-card .ledger-filter-label {
+  font-size: 10.5px; font-weight: 850; letter-spacing: 0.12em; color: var(--text-secondary);
+}
+#tab-report .center-transactions-card .ledger-filter-pills-scroll { gap: 7px; }
+#tab-report .center-transactions-card .desk-filter-pill,
+#tab-report .center-transactions-card .ledger-seg-btn {
+  min-height: 37px; border-radius: 999px; padding-inline: 13px;
+  font-size: 0.81rem; font-weight: 700; box-shadow: 0 1px 3px rgba(23, 54, 84, 0.04);
+}
+#tab-report .center-transactions-card .desk-filter-pill.active {
+  background: #075985; border-color: #075985; color: #fff;
+  box-shadow: 0 6px 14px rgba(7, 89, 133, 0.24);
+}
+#tab-report .center-transactions-card .ledger-filter-select {
+  min-height: 44px; border-radius: 12px; border-color: var(--hairline);
+}
+#tab-report #history-log { margin-bottom: 0 !important; }
+#tab-report #history-log .tx-row {
+  padding: 11px 2px !important; margin-bottom: 0 !important; border-radius: 0 !important;
+  background: none !important; border: 0 !important; border-bottom: 1px solid var(--hairline) !important;
+  box-shadow: none !important; min-height: 64px; justify-content: center;
+}
+#tab-report #history-log .tx-row:last-child { border-bottom: 0 !important; }
+#tab-report #history-log .tx-main { gap: 12px !important; align-items: center !important; }
+#tab-report #history-log .tx-qty { width: 40px !important; height: 40px !important; border-radius: 13px !important; font-size: 0.84rem !important; }
+#tab-report #history-log .tx-name { font-size: 0.94rem !important; font-weight: 800 !important; letter-spacing: -0.01em; }
+#tab-report #history-log .tx-amount { font-size: 1rem !important; font-weight: 900 !important; font-variant-numeric: tabular-nums; }
+@media (max-width: 360px) {
+  #tab-report .center-card-head { padding-inline: 15px; }
+  #tab-report .center-card-body,
+  #tab-report .center-open-card .center-card-body { padding-inline: 15px; }
+  #tab-report .center-card-sum { font-size: 0.78rem; padding: 5px 8px; }
+  #tab-report .stock-table th { font-size: 9.5px; padding-inline: 3px; }
+  #tab-report .stock-table td { padding-inline: 3px; font-size: 0.84rem; }
+  #tab-report .stock-table td:first-child { padding-left: 9px; }
+  #tab-report .stock-table td:last-child { padding-right: 9px; }
+}
