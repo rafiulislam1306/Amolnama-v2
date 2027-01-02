@@ -245,3 +245,18 @@ test('center V10: Stock table flush, low row marked, rest unchanged', () => {
     assert.match(reports, /low \? ' low-row' : ''/);
     assert.match(reports, /classList\.toggle\('is-low', lowStockCount > 0\)/);
 });
+
+test('center Items flush like Stock: list to card border, no nested card', () => {
+    const html = fs.readFileSync('index.html', 'utf8');
+    const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
+    assert.match(center, /center-items-card" id="center-items-card"/);
+    assert.match(center, /center-card-body center-items-body/);
+    assert.match(center, /class="report-more items-more" data-report-more="items"/);
+    const css = fs.readFileSync('src/style.css', 'utf8');
+    assert.match(css, /Center Items flush/);
+    assert.match(css, /#tab-report \.center-items-card \.center-items-body \{ padding: 0; margin: 0; \}/);
+    assert.match(css, /\.center-items-card #inventory-list \{[^}]*margin: 0; padding: 0; border: 0 !important;[^}]*border-radius: 0 !important; box-shadow: none !important;/s);
+    assert.match(css, /\.center-items-card \.report-item-row \{[^}]*padding: 10px 18px;/s);
+    assert.match(css, /#tab-report \.items-more \{[^}]*border-top: 1px solid var\(--hairline\);[^}]*border-radius: 0;[^}]*margin: 0;/s);
+    assert.match(css, /#tab-report \.items-more\[hidden\]/);
+});

@@ -5036,3 +5036,46 @@ header { box-shadow: var(--shadow-sm); }
   #tab-report .center-stock-card .stock-table th:last-child,
   #tab-report .center-stock-card .stock-table td:last-child { padding-right: 15px; }
 }
+
+/* Center Items flush (like Stock): list extends to card border,
+   no card inside card. Rest of Center unchanged. */
+#tab-report .center-items-card .center-items-body { padding: 0; margin: 0; }
+#tab-report .center-items-card #items-services-section { margin: 0; padding: 0; }
+#tab-report .center-items-card #inventory-list {
+  margin: 0; padding: 0; border: 0 !important;
+  border-radius: 0 !important; box-shadow: none !important;
+}
+#tab-report .center-items-card .report-item-row {
+  min-height: 52px; padding: 10px 18px; margin: 0;
+  border-bottom: 1px solid var(--hairline); box-sizing: border-box;
+}
+#tab-report .center-items-card .report-item-row:last-child { border-bottom: 0; }
+#tab-report .center-items-card #inventory-list:not(.show-all) > .report-item-row:nth-child(4) {
+  border-bottom: 0;
+}
+#tab-report .center-items-card #inventory-list > .report-row {
+  padding: 12px 18px !important; margin: 0;
+}
+#tab-report .items-more {
+  width: 100%; min-height: 48px; border: 0; border-top: 1px solid var(--hairline);
+  border-radius: 0; background: none; font: inherit; font-size: 0.88rem;
+  font-weight: 800; color: var(--accent-color); cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  margin: 0;
+}
+#tab-report .items-more[hidden],
+#tab-report .stock-more[hidden] { display: none; }
+#tab-report .items-more::after {
+  content: ""; width: 8px; height: 8px; flex: none;
+  border-right: 2px solid #9db0c2; border-bottom: 2px solid #9db0c2;
+  transform: translateY(-2px) rotate(45deg); transition: transform 0.2s;
+}
+#tab-report .items-more[aria-expanded="true"]::after {
+  transform: translateY(2px) rotate(225deg);
+}
+@media (max-width: 360px) {
+  #tab-report .center-items-card .report-item-row { padding-inline: 15px; }
+  #tab-report .center-items-card #inventory-list > .report-row {
+    padding-inline: 15px !important;
+  }
+}
