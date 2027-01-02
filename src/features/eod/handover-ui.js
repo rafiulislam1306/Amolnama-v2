@@ -34,7 +34,7 @@ export function handoverHeader({ manager = false, done = 0, total = 0,
     };
 }
 let storePromise = null;
-const loadStore = () => storePromise || (storePromise = import('./handover-store.js'));
+const loadStore = () => storePromise || (storePromise = import('./handover-store.js').catch(err => { storePromise = null; throw err; }));
 
 const STYLE = `<style>
 .ho-card{background:var(--surface-color);border:1px solid var(--border-color);border-radius:24px;padding:0;margin-bottom:104px;overflow:hidden;box-shadow:0 8px 24px rgba(23,54,84,.07),0 1px 3px rgba(23,54,84,.05);box-sizing:border-box}

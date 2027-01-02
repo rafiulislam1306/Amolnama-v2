@@ -70,7 +70,7 @@ const PILL_CLASS = {
 };
 
 let storePromise = null;
-const loadStore = () => storePromise || (storePromise = import('./month-setup-store.js'));
+const loadStore = () => storePromise || (storePromise = import('./month-setup-store.js').catch(err => { storePromise = null; throw err; }));
 
 // Embedded panel opener, set by initMonthSetupCard. Center calls
 // this when the Month Setup row first opens — no reads before.

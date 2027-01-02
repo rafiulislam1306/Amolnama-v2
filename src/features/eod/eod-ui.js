@@ -282,9 +282,9 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         return acts;
     };
     let storePromise = null;
-    const loadStore = () => storePromise || (storePromise = import('./modify-store.js'));
+    const loadStore = () => storePromise || (storePromise = import('./modify-store.js').catch(err => { storePromise = null; throw err; }));
     let lockStorePromise = null;
-    const loadLockStore = () => lockStorePromise || (lockStorePromise = import('./lock-store.js'));
+    const loadLockStore = () => lockStorePromise || (lockStorePromise = import('./lock-store.js').catch(err => { lockStorePromise = null; throw err; }));
     let submitPromise = null;
     const loadSubmit = () => submitPromise || (submitPromise = Promise.all([
         import('./submit.js'), import('./submit-store.js')

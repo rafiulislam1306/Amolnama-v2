@@ -104,10 +104,15 @@ self.addEventListener('activate', event => {
   event.waitUntil(
     (async () => {
       const cacheNames = await caches.keys();
+      // Keep the previous build's cache: a page left open across deploy
+      // may still request its hashed lazy chunks. Deleting it instantly
+      // turned Cash Handover into a dynamic-import 404. Older than the
+      // previous build is still cleaned up.
+      const ours = cacheNames.filter(name => name.startsWith('amolnama-'));
+      const previous = ours.filter(name => name !== CACHE_NAME).pop();
       await Promise.all(
-        cacheNames
-          // Only our own old caches — never other apps on this origin
-          .filter(name => name.startsWith('amolnama-') && name !== CACHE_NAME)
+        ours
+          .filter(name => name !== CACHE_NAME && name !== previous)
           .map(name => caches.delete(name))
       );
       await self.clients.claim();
@@ -150,13 +155,15 @@ self.addEventListener('fetch', event => {
   // Stale-while-revalidate for hashed assets, icons and fonts
   event.respondWith(
     caches.open(CACHE_NAME).then(async cache => {
-      const cached = await cache.match(event.request);
+      // Fall back to the retained previous-build cache for hashed chunks
+      // requested by a page opened before this deploy.
+      const cached = await cache.match(event.request) || await caches.match(event.request);
       const network = fetch(event.request)
         .then(response => {
           if (isCacheableResponse(event.request, response)) {
             return putInCache(event.request, response.clone()).then(() => response);
           }
-          return response;
+          return cached || response;
         })
         .catch(() => cached || new Response('Network error and resource not found in cache.', {
           status: 503,

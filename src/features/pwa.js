@@ -1,5 +1,6 @@
 // src/features/pwa.js
 import { showAppAlert, showFlashMessage } from '../utils/ui-helpers.js';
+import { isStaleChunkError } from '../utils/chunk-error.js';
 
 let deferredPrompt = null;
 let waitingWorker = null;
@@ -7,6 +8,28 @@ let updateAccepted = false;
 let updateRepromptTimer = null;
 
 const UPDATE_CHECK_MS = 60 * 60 * 1000; // hourly (POS stays open all day)
+const CHUNK_RELOAD_KEY = 'amolnama-chunk-reload-at';
+const CHUNK_RELOAD_GUARD_MS = 2 * 60 * 1000;
+let chunkRecoveryStarted = false;
+
+// A page left open across a deploy still references the previous build's
+// hashed lazy chunks. Once Pages/SW move on, that chunk 404s and dynamic
+// import rejects (seen live on Cash Handover). Recover by reloading into
+// the fresh shell — once, and never over unsaved work.
+function recoverFromStaleChunk() {
+    if (chunkRecoveryStarted) return;
+    chunkRecoveryStarted = true;
+    let lastReload = 0;
+    try { lastReload = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0); } catch (_) {}
+    const recentlyReloaded = Date.now() - lastReload < CHUNK_RELOAD_GUARD_MS;
+    if (hasDirtyInput() || recentlyReloaded) {
+        // Unsaved work (or a reload that did not fix it): staff choose.
+        showUpdateBanner(true);
+        return;
+    }
+    try { sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now())); } catch (_) {}
+    window.location.reload();
+}
 
 function isIos() {
     return /iphone|ipad|ipod/i.test(navigator.userAgent || '')
@@ -70,8 +93,8 @@ function hideUpdateBanner() {
 
 // Non-blocking update pill (P2-14): staff can finish the current sale first.
 // "Later" re-prompts in an hour while the worker is still waiting.
-function showUpdateBanner() {
-    if (!waitingWorker || document.getElementById('pwa-update-banner')) return;
+function showUpdateBanner(force = false) {
+    if ((!waitingWorker && !force) || document.getElementById('pwa-update-banner')) return;
     const banner = document.createElement('div');
     banner.id = 'pwa-update-banner';
     banner.className = 'pwa-update-banner';
@@ -127,6 +150,16 @@ function trackWaitingWorker(worker) {
 }
 
 export function initPWA() {
+    window.addEventListener('vite:preloadError', (event) => {
+        event.preventDefault();
+        recoverFromStaleChunk();
+    });
+    window.addEventListener('unhandledrejection', (event) => {
+        if (isStaleChunkError(event.reason)) recoverFromStaleChunk();
+    });
+    window.addEventListener('error', (event) => {
+        if (isStaleChunkError(event.error || event.message)) recoverFromStaleChunk();
+    });
     if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
             const baseUrl = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
