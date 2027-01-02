@@ -41,9 +41,9 @@ const INITIAL_STATE = {
     // EOD Reconciliation feature flag (Phase 1). Default OFF = app exactly
     // as today; set from global/settings.eodReconciliation in app-init.
     eodReconciliation: false,
-    // EOD Final Submit endpoint (Phase 4). From global/settings
-    // eodSheetEndpointUrl / eodSheetSecret in app-init. Never hardcoded,
-    // logged, displayed or cached to localStorage.
+    // EOD Final Submit endpoint (Phase 4). From global_private/eod
+    // (manager+ only; legacy global/settings fallback) in app-init.
+    // Never hardcoded, logged, displayed or cached to localStorage.
     eodSheetEndpointUrl: '',
     eodSheetSecret: '',
     needsRender: { desk: true, report: true, floor: true },

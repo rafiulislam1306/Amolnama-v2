@@ -21,7 +21,7 @@ import {
 import { endpointConfig, hashString } from '../utils/sheet-endpoint.js';
 import { offlineBlock } from '../utils/online-guard.js';
 
-import { MANAGER_ROLES, isManagerRole } from '../utils/roles.js';
+import { MANAGER_ROLES, isManagerRole, normalizeRole } from '../utils/roles.js';
 export const STOCK_IN_ROLES = MANAGER_ROLES;
 export const canStockIn = isManagerRole;
 
@@ -148,7 +148,7 @@ export function buildStockInPayload(input, actor = {}, opts = {}) {
             actor: {
                 uid: clean(actor.uid),
                 name: clean(actor.name).slice(0, 80),
-                role: clean(actor.role).toLowerCase()
+                role: normalizeRole(actor.role)
             }
         }
     };
@@ -158,7 +158,7 @@ export function buildStockInAudit(payload, actor, status) {
     return {
         byUid: actor.uid,
         byName: clean(actor.name).slice(0, 120),
-        byRole: clean(actor.role).toLowerCase(),
+        byRole: normalizeRole(actor.role),
         action: `stock-in-${status}`,
         dateStr: payload.date,
         details: {
@@ -329,7 +329,7 @@ export async function saveStockIn() {
     const actor = {
         uid: AppState.realUser?.uid || AppState.currentUser.uid,
         name: AppState.userNickname || AppState.userDisplayName || 'Unknown',
-        role: String(AppState.currentUserRole || '').toLowerCase()
+        role: normalizeRole(AppState.currentUserRole)
     };
     const fields = {
         date: document.getElementById('stock-in-date'),

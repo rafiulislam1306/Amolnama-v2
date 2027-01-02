@@ -1,5 +1,5 @@
 // src/features/admin.js
-import { collection, doc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, query, where, serverTimestamp, writeBatch } from "firebase/firestore";
+import { collection, doc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, deleteField, query, where, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { getStrictDate, formatToGBDate, generateReceiptNo, generateTxId, escapeHtml, escapeJsSingleQuote, formatUserIdentifier, isApprovedUser, safeImageUrl, sanitizePhoneForTel, num, roundMoney, generateUuid, getBusinessISODate } from '../utils/helpers.js';
@@ -11,6 +11,8 @@ import { ReadCache, invalidateUserCaches, invalidateDeskCaches } from '../utils/
 import { writeGuardedTransactions, isStockGuardError } from './stock-guard-write.js';
 import { selectTodaysOpenSessions, resolveDrawerDisplay, isPersonalDrawerId, isAgentLessSession, isEmptySession } from '../utils/desk-session.js';
 import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
+import { isAdminRole, normalizeRole } from '../utils/roles.js';
+import { SHEET_PRIVATE_PATH, sheetEndpointSavePlan } from '../utils/sheet-endpoint.js';
 import { roleLabel, userStatus, userDisplayTitle, validateNickname, sortUsersForManagement, matchesUserRoleFilter, countUsersByFilter, validateUserDelete, userActivityLine, findDuplicateGroups, duplicateUids, validateApprovalIdentity } from '../utils/user-management.js';
 
 let isSaving = false;
@@ -94,6 +96,8 @@ async function deleteTxDocsWithTombstones(txDocs, reason) {
             txId: d.id,
             deletedByUid: actor.uid,
             deletedByName: actor.name,
+            permanentlyDeletedByUid: actor.uid,
+            permanentlyDeletedBy: actor.name,
             deletedAt: serverTimestamp(),
             reason: String(reason || 'admin_delete'),
             snapshot: data,
@@ -118,12 +122,25 @@ async function deleteTxDocsWithTombstones(txDocs, reason) {
  */
 export function validateUserConfigChange({ actorUid, actorRole, targetUid, targetCurrentRole = 'user', newRole = 'user', users = [], newApproved = true, newDisabled = false, targetCurrentlyApproved = true }) {
     const fail = (reason) => ({ ok: false, reason });
-    if (actorRole !== 'admin') return fail('Center Admin only.');
-    const validRoles = ['user', 'manager', 'center_manager', 'admin', 'owner'];
-    if (!validRoles.includes(newRole)) return fail('Invalid role.');
+    const actor = normalizeRole(actorRole);
+    const targetRole = normalizeRole(targetCurrentRole);
+    const nextRole = normalizeRole(newRole);
+    if (!isAdminRole(actor)) return fail('Center Admin only.');
+    const validRoles = ['user', 'manager', 'center_manager', 'admin', 'super_admin', 'owner'];
+    if (!validRoles.includes(nextRole)) return fail('Invalid role.');
+    // Only a Super Admin may change a Super Admin account (role,
+    // approval or disabled state) — a regular admin saving the card
+    // must never silently demote/disable it.
+    if (targetRole === 'super_admin' && actor !== 'super_admin'
+        && (nextRole !== 'super_admin' || newApproved === false || newDisabled === true)) {
+        return fail('Super Admin only.');
+    }
     // Pre-upgrade rule: a Center Admin may promote to / change System Owner.
     const isSelf = actorUid && targetUid && actorUid === targetUid;
-    if (isSelf && !['admin', 'owner'].includes(newRole)) {
+    if (isSelf && targetRole === 'super_admin' && nextRole !== 'super_admin') {
+        return fail('Cannot demote yourself. Ask another Super Admin.');
+    }
+    if (isSelf && !['admin', 'super_admin', 'owner'].includes(nextRole)) {
         return fail('Cannot demote yourself. Ask another Center Admin.');
     }
     if (isSelf && (newApproved === false || newDisabled === true)) {
@@ -132,9 +149,9 @@ export function validateUserConfigChange({ actorUid, actorRole, targetUid, targe
     const list = Array.isArray(users) ? users : [];
     // Owner is observer and cannot manage users — only admin counts,
     // else demoting the sole admin to owner locks user management.
-    const countsAsAdmin = (role, approved, disabled) => role === 'admin' && approved !== false && disabled !== true;
-    if (countsAsAdmin(targetCurrentRole, targetCurrentlyApproved, false)
-        && !countsAsAdmin(newRole, newApproved, newDisabled)
+    const countsAsAdmin = (role, approved, disabled) => isAdminRole(role) && approved !== false && disabled !== true;
+    if (countsAsAdmin(targetRole, targetCurrentlyApproved, false)
+        && !countsAsAdmin(nextRole, newApproved, newDisabled)
         && list.length > 0) {
         const remaining = list.filter(u => u && u.id !== targetUid
             && countsAsAdmin(u.role || 'user', u.approved, u.disabled === true)).length;
@@ -651,21 +668,45 @@ export async function saveSettings() {
             lastModifiedByName: realActor().name,
             updatedAt: serverTimestamp()
         };
-        if (eodClear) {
-            settingsWrite.eodSheetEndpointUrl = '';
-            settingsWrite.eodSheetSecret = '';
-        } else {
-            if (eodUrlValue) settingsWrite.eodSheetEndpointUrl = eodUrlValue;
-            if (eodSecretValue) settingsWrite.eodSheetSecret = eodSecretValue;
+        // Endpoint URL + secret go to global_private/eod (manager+
+        // read, Admin write); legacy global/settings copies are
+        // deleted in the same save once the full pair is known.
+        // Pre-rules rollout: if the private write is denied, fall
+        // back to the legacy fields so Day Close keeps working
+        // until Eric publishes the updated rules.
+        const endpointPlan = sheetEndpointSavePlan({
+            clear: eodClear, urlValue: eodUrlValue, secretValue: eodSecretValue,
+            currentUrl: AppState.eodSheetEndpointUrl,
+            currentSecret: AppState.eodSheetSecret
+        });
+        let endpointPrivateSaved = false;
+        if (endpointPlan.privateWrite) {
+            try {
+                await setDoc(doc(db, ...SHEET_PRIVATE_PATH), {
+                    ...endpointPlan.privateWrite,
+                    updatedByUid: realActor().uid,
+                    updatedAt: serverTimestamp()
+                }, { merge: true });
+                endpointPrivateSaved = true;
+            } catch (_) { endpointPrivateSaved = false; }
+        }
+        if (endpointPrivateSaved && endpointPlan.deleteLegacy) {
+            settingsWrite.eodSheetEndpointUrl = deleteField();
+            settingsWrite.eodSheetSecret = deleteField();
+        } else if (!endpointPrivateSaved && endpointPlan.privateWrite) {
+            if (eodClear) {
+                settingsWrite.eodSheetEndpointUrl = '';
+                settingsWrite.eodSheetSecret = '';
+            } else {
+                if (eodUrlValue) settingsWrite.eodSheetEndpointUrl = eodUrlValue;
+                if (eodSecretValue) settingsWrite.eodSheetSecret = eodSecretValue;
+            }
         }
         await setDoc(doc(db, 'global', 'settings'), settingsWrite, { merge: true });
         AppState.eodReconciliation = eodEnabled;
-        if (eodClear) {
-            AppState.eodSheetEndpointUrl = '';
-            AppState.eodSheetSecret = '';
-        } else {
-            if (eodUrlValue) AppState.eodSheetEndpointUrl = eodUrlValue;
-            if (eodSecretValue) AppState.eodSheetSecret = eodSecretValue;
+        if (endpointPlan.privateWrite) {
+            AppState.eodSheetEndpointUrl = endpointPlan.nextUrl;
+            AppState.eodSheetSecret = endpointPlan.nextSecret;
         }
         ReadCache.invalidate('global_settings');
         await writeAuditLog('catalog_settings_update', {
@@ -762,7 +803,7 @@ export function renderUsersList(usersOverride = null) {
 
     renderUserFilterCounts();
     const filteredUsers = sortUsersForManagement(cachedUsersForManagement.filter(u => {
-        const currentRole = u.role || 'user';
+        const currentRole = normalizeRole(u.role);
         if (!matchesRoleFilter(currentRole, activeUserRoleFilter, u)) return false;
         if (!queryText) return true;
         const userIdentifier = u.email ? formatUserIdentifier(u.email) : 'No contact linked';
@@ -829,7 +870,7 @@ export function renderUsersList(usersOverride = null) {
         const safeUidJs = escapeJsSingleQuote(uid);
         const userIdentifier = u.email ? formatUserIdentifier(u.email) : 'No contact linked';
         const currentNick = u.nickname || '';
-        const currentRole = u.role || 'user';
+        const currentRole = normalizeRole(u.role);
         const canPerformCashActions = Boolean(u.canPerformCashActions);
         const isPending = u.approved === false && u.disabled !== true;
         const isDisabled = u.disabled === true;
@@ -867,6 +908,7 @@ export function renderUsersList(usersOverride = null) {
                 <option value="manager" ${currentRole === 'manager' ? 'selected' : ''}>Floor Manager</option>
                 <option value="center_manager" ${currentRole === 'center_manager' ? 'selected' : ''}>Center Manager</option>
                 <option value="admin" ${currentRole === 'admin' ? 'selected' : ''}>Center Admin</option>
+                <option value="super_admin" ${currentRole === 'super_admin' ? 'selected' : ''}>Super Admin</option>
                 <option value="owner" ${currentRole === 'owner' ? 'selected' : ''} >System Owner</option>
             </select>
         `;
@@ -1116,7 +1158,7 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
 
             const floorMgrCashBar = document.getElementById('floor-manager-cash-bar');
             if (floorMgrCashBar) {
-                const showCashBar = AppState.currentUserRole === 'manager' && Boolean(AppState.canPerformCashActions);
+                const showCashBar = normalizeRole(AppState.currentUserRole) === 'manager' && Boolean(AppState.canPerformCashActions);
                 floorMgrCashBar.style.display = showCashBar ? 'block' : 'none';
             }
 
@@ -1129,6 +1171,7 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
                 if (newRole === 'manager') displayRole = 'Floor Manager';
                 if (newRole === 'center_manager') displayRole = 'Center Manager';
                 if (newRole === 'admin') displayRole = 'Center Admin';
+                if (newRole === 'super_admin') displayRole = 'Super Admin';
                 if (newRole === 'owner') displayRole = 'System Owner';
                 
                 roleBadge.innerText = displayRole;
@@ -1139,7 +1182,7 @@ export async function saveUserConfig(uid, nickInputId, roleSelectId, btnEl = nul
 
             const hubAdmin = document.getElementById('hub-admin-section');
             if (hubAdmin) {
-                hubAdmin.style.display = newRole === 'admin' ? 'flex' : 'none';
+                hubAdmin.style.display = isAdminRole(newRole) ? 'flex' : 'none';
             }
         }
         

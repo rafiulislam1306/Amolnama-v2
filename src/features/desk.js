@@ -11,6 +11,7 @@ import { canUserPerformCashActions, openManagerCashModal } from './transfers.js'
 import { syncStockInBar } from './stock-in.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 import { computeLiveCashVariance, formatLiveVarianceLabel } from '../utils/redesign-helpers.js';
+import { isManagerRole, normalizeRole } from '../utils/roles.js';
 import { priorityInventorySortOrder } from '../core/constants.js';
 import {
     ReadCache,
@@ -158,7 +159,7 @@ export async function autoHealDeskOrphanedTransactions(deskId, activeSessionId, 
     const orphans = findOrphanedDeskTransactions(AppState.transactions, { deskId, activeSessionId, dateStr });
     if (orphans.length === 0) return 0;
 
-    const isPrivileged = ['admin', 'owner', 'manager', 'center_manager'].includes(AppState.currentUserRole);
+    const isPrivileged = isManagerRole(AppState.currentUserRole);
     const healable = orphans.filter(tx => (
         tx.docId &&
         !tx.isPending &&
@@ -207,7 +208,9 @@ export async function performLazyAutoClose() {
         // transaction itself fails (offline), skip rollover gracefully —
         // never run it unclaimed.
         const sysDocRef = doc(db, 'global', 'system_status');
-        const claimUid = AppState.currentUser?.uid || 'unknown';
+        // Real uid: rules bind rolloverClaimBy to the auth uid, so an
+        // impersonating admin must claim as themselves, not the target.
+        const claimUid = AppState.realUser?.uid || AppState.currentUser?.uid || 'unknown';
         let claim;
         try {
             claim = await runTransaction(db, async (tx) => {
@@ -940,7 +943,7 @@ export function generateFloorDeskCard({ session, isMyDesk, liveCash, invDisplay,
 export function shouldShowFloorManagerCashBar({ role, canPerformCashActions } = {}) {
     const userRole = role !== undefined ? role : AppState.currentUserRole;
     const canCash = canPerformCashActions !== undefined ? canPerformCashActions : AppState.canPerformCashActions;
-    return userRole === 'manager' && Boolean(canCash);
+    return normalizeRole(userRole) === 'manager' && Boolean(canCash);
 }
 
 export async function renderLiveFloorTab() {

@@ -48,7 +48,7 @@ test('recycle offline queues ONE recycle_sale entry; permission errors roll back
 });
 
 test('recycle guards, archive warning, debounce, Dhaka dates, tel sanitize', () => {
-    assert.match(recycle, /RECYCLE_DELETE_ROLES = \['admin', 'owner'\]/); // old rule restored
+    assert.match(recycle, /RECYCLE_DELETE_ROLES = \['admin', 'super_admin', 'owner'\]/); // old rule + super_admin
     assert.match(recycle, /requireApprovedLoggedIn\(\)/);
     assert.match(recycle, /limit\(101\)/);
     assert.match(recycle, /Archive: latest 100/);
@@ -60,7 +60,7 @@ test('recycle guards, archive warning, debounce, Dhaka dates, tel sanitize', () 
 });
 
 test('rates save/delete are real-role guarded transactional merges (P1-4/P2-9)', () => {
-    assert.match(rates, /RATES_MANAGER_ROLES = \['center_manager', 'admin', 'owner'\]/);
+    assert.match(rates, /RATES_MANAGER_ROLES = \['center_manager', 'admin', 'super_admin', 'owner'\]/);
     assert.match(rates, /AppState\.realUser \? AppState\.realUserRole : null/);
     assert.equal((rates.match(/runTransaction\(db, async \(txn\) => \{/g) || []).length, 3);
     assert.match(rates, /current\.filter\(item => String\(item\?\.packageName \|\| ''\) !== packageName\)/);
@@ -84,5 +84,5 @@ test('catalog search debounces only while typing; numerics coerced', () => {
     assert.match(catalog, /roundMoney\(Math\.min\(999999, Math\.max\(0, num\(item\.price\)\)\)\)/);
     assert.match(catalog, /currentStockCount = rawStock === undefined \? Infinity : num\(rawStock\)/);
     // managerOnly gate unchanged (strict center_manager rule + static test).
-    assert.match(catalog, /if \(item\.managerOnly && AppState\.currentUserRole !== 'center_manager'\) return;/);
+    assert.match(catalog, /if \(item\.managerOnly && normalizeRole\(AppState\.currentUserRole\) !== 'center_manager'\) return;/);
 });

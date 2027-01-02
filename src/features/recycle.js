@@ -8,6 +8,7 @@ import { getDeterministicSessionId, isSessionForDate } from '../utils/session-gu
 import { passStockFirewall } from './inventory.js';
 import { ensureFreshTodaySession } from './desk.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
+import { normalizeRole, roleIn } from '../utils/roles.js';
 import { createGuardCheck, isStockGuardError } from './stock-guard-write.js';
 import {
     ReadCache,
@@ -35,7 +36,7 @@ let recycleArchiveHasMore = false;
 const MOBILE_REGEX = /^01[3-9]\d{8}$/;
 const RECYCLE_STATUSES = ['applied', 'arrived', 'scheduled', 'completed', 'cancelled'];
 // Pre-upgrade rule restored 2026-12-16: only Admin/Owner delete recycle entries.
-const RECYCLE_DELETE_ROLES = ['admin', 'owner'];
+const RECYCLE_DELETE_ROLES = ['admin', 'super_admin', 'owner'];
 const MAX_RECYCLE_NOTE_LENGTH = 500;
 const MAX_RECYCLE_SALE_AMOUNT = 999999;
 
@@ -43,7 +44,7 @@ const MAX_RECYCLE_SALE_AMOUNT = 999999;
 // may create/update them (existing workflow), but nobody signed out or
 // unapproved may. Deletion is restricted separately (RECYCLE_DELETE_ROLES).
 function requireApprovedLoggedIn() {
-    const role = AppState.currentUserRole;
+    const role = normalizeRole(AppState.currentUserRole);
     if (!AppState.currentUser?.uid || AppState.currentUserApproved === false
         || ['pending', 'unapproved', 'disabled'].includes(role)) {
         showAppAlert("Access Denied", "Approved account required.");
@@ -816,7 +817,7 @@ export function openUpdateRecycleStatusModal(id) {
     
     const deleteBtn = document.getElementById('btn-delete-recycle-sim');
     if (deleteBtn) {
-        deleteBtn.style.display = RECYCLE_DELETE_ROLES.includes(AppState.currentUserRole) ? 'block' : 'none';
+        deleteBtn.style.display = roleIn(AppState.currentUserRole, RECYCLE_DELETE_ROLES) ? 'block' : 'none';
     }
 
     openModal('modal-recycle-status-update');
@@ -1022,7 +1023,7 @@ export async function deleteRecycleSimEntry() {
     if (!sim) return;
 
     if (!requireApprovedLoggedIn()) return;
-    if (!RECYCLE_DELETE_ROLES.includes(AppState.currentUserRole)) {
+    if (!roleIn(AppState.currentUserRole, RECYCLE_DELETE_ROLES)) {
         showAppAlert("Access Denied", "Admin or Owner only.");
         return;
     }

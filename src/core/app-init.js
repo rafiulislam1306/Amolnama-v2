@@ -20,6 +20,8 @@ import {
     renderImpersonationBanner
 } from '../utils/impersonation.js';
 import { ReadCache, CACHE_TTL } from '../utils/read-cache.js';
+import { isAdminOrOwnerRole, isManagerRole, normalizeRole, roleIn } from '../utils/roles.js';
+import { SHEET_PRIVATE_PATH, resolveSheetEndpoint } from '../utils/sheet-endpoint.js';
 
 export function updateCurrencyUI() { 
     const userCurrency = '৳';
@@ -83,7 +85,12 @@ export async function initUserData(onComplete) {
         // full network round-trip from the splash-screen waterfall.
         const globalSettingsPromise = ReadCache.getOrFetch('global_settings', CACHE_TTL.GLOBAL_SETTINGS_MS, async () => {
             const globalDoc = await getDoc(doc(db, 'global', 'settings'));
-            return (globalDoc.exists() && globalDoc.data().catalog) ? globalDoc.data() : null;
+            if (!globalDoc.exists() || !globalDoc.data().catalog) return null;
+            // Never cache legacy endpoint secret fields (readable by
+            // all approved staff); manager+ loads them separately.
+            const { eodSheetEndpointUrl, eodSheetSecret, ...rest } = globalDoc.data();
+            void eodSheetEndpointUrl; void eodSheetSecret;
+            return rest;
         }).then(data => ({ data }), error => ({ error }));
 
         let realUserData = {};
@@ -94,7 +101,7 @@ export async function initUserData(onComplete) {
                 realUserDocKnown = true;
                 realUserData = realDocSnap.data();
                 safeStorageSet('amolnama_cache_user_' + realUser.uid, realUserData);
-                AppState.realUserRole = realUserData.role || 'user';
+                AppState.realUserRole = normalizeRole(realUserData.role);
                 AppState.realUserNickname = realUserData.nickname || '';
                 AppState.realUserDisplayName = realDisplayName;
                 // Grandfathering (P0-1): docs without an `approved` field are
@@ -130,7 +137,7 @@ export async function initUserData(onComplete) {
                 // blip. Firestore rules remain the real gate for data.
                 realUserData = {};
             }
-            AppState.realUserRole = realUserData.role || 'user';
+            AppState.realUserRole = normalizeRole(realUserData.role);
             AppState.realUserNickname = realUserData.nickname || '';
             AppState.realUserDisplayName = realDisplayName;
         }
@@ -257,10 +264,6 @@ export async function initUserData(onComplete) {
                 AppState.globalTransferAgentsCount = gData.transferAgentsCount || 6;
                 AppState.globalLowStockThreshold = normalizeThreshold(gData.lowStockThreshold, DEFAULT_LOW_STOCK_THRESHOLD);
                 AppState.eodReconciliation = gData.eodReconciliation === true;
-                AppState.eodSheetEndpointUrl = typeof gData.eodSheetEndpointUrl === 'string'
-                    ? gData.eodSheetEndpointUrl : '';
-                AppState.eodSheetSecret = typeof gData.eodSheetSecret === 'string'
-                    ? gData.eodSheetSecret : '';
                 safeStorageSet('amolnama_cache_global', {
                     catalog: AppState.globalCatalog,
                     inventoryGroups: AppState.globalInventoryGroups,
@@ -272,7 +275,7 @@ export async function initUserData(onComplete) {
                 AppState.globalInventoryGroups = defaultInventoryGroups;
                 AppState.globalTransferAgentsCount = 6;
                 AppState.globalLowStockThreshold = DEFAULT_LOW_STOCK_THRESHOLD;
-                if (['admin', 'owner'].includes(AppState.realUserRole)) {
+                if (isAdminOrOwnerRole(AppState.realUserRole)) {
                     await setDoc(doc(db, 'global', 'settings'), {
                         catalog: AppState.globalCatalog,
                         inventoryGroups: AppState.globalInventoryGroups,
@@ -298,6 +301,32 @@ export async function initUserData(onComplete) {
             }
         }
 
+        // 2b. Sheet endpoint (URL + secret): manager+ only, from
+        // global_private/eod. Legacy global/settings fallback only
+        // when the private doc is absent/unreadable (pre-rules
+        // rollout); agents never load either copy into AppState.
+        AppState.eodSheetEndpointUrl = '';
+        AppState.eodSheetSecret = '';
+        if (isManagerRole(AppState.currentUserRole)) {
+            let privateData = null;
+            let legacyData = null;
+            try {
+                const privateSnap = await getDoc(doc(db, ...SHEET_PRIVATE_PATH));
+                if (privateSnap.exists()) privateData = privateSnap.data();
+            } catch (_) { privateData = null; }
+            if (!privateData) {
+                try {
+                    const legacySnap = await getDoc(doc(db, 'global', 'settings'));
+                    if (legacySnap.exists()) legacyData = legacySnap.data();
+                } catch (_) { legacyData = null; }
+            }
+            const endpoint = resolveSheetEndpoint({
+                role: AppState.currentUserRole, privateData, legacyData
+            });
+            AppState.eodSheetEndpointUrl = endpoint.url;
+            AppState.eodSheetSecret = endpoint.secret;
+        }
+
         // 3. NOW run auto-close so it knows which items to calculate leftovers for
         try {
             await performLazyAutoClose();
@@ -307,7 +336,7 @@ export async function initUserData(onComplete) {
         if (rName) rName.innerText = AppState.userDisplayName;
         const rEmail = document.getElementById('report-user-email');
         if (rEmail) rEmail.innerText = AppState.currentUser.email ? formatUserIdentifier(AppState.currentUser.email) : '';
-        const isCenterReportRole = ['admin', 'owner'].includes(AppState.currentUserRole);
+        const isCenterReportRole = isAdminOrOwnerRole(AppState.currentUserRole);
         let toggleWrapper = document.getElementById('admin-report-toggle-wrapper');
         if (toggleWrapper) toggleWrapper.style.display = isCenterReportRole ? 'flex' : 'none';
         const toggleInput = document.getElementById('admin-report-toggle');
@@ -326,7 +355,7 @@ export async function initUserData(onComplete) {
         // --- MANAGER ROLE UI RESTRICTIONS ---
         const navBtns = document.querySelectorAll('.nav-item');
         const bottomNav = document.querySelector('.bottom-nav');
-        if (['manager', 'owner'].includes(AppState.currentUserRole)) {
+        if (roleIn(AppState.currentUserRole, ['manager', 'owner'])) {
             if (navBtns.length >= 2) {
                 navBtns[0].style.display = 'none'; // Hide ERS
                 navBtns[1].style.display = 'none'; // Hide Store
@@ -342,7 +371,7 @@ export async function initUserData(onComplete) {
 
         const floorMgrCashBar = document.getElementById('floor-manager-cash-bar');
         if (floorMgrCashBar) {
-            const showCashBar = AppState.currentUserRole === 'manager' && Boolean(AppState.canPerformCashActions);
+            const showCashBar = normalizeRole(AppState.currentUserRole) === 'manager' && Boolean(AppState.canPerformCashActions);
             floorMgrCashBar.style.display = showCashBar ? 'block' : 'none';
         }
 
@@ -355,13 +384,13 @@ export async function initUserData(onComplete) {
         if (datePicker) datePicker.value = getBusinessISODate(); // Asia/Dhaka, agrees with getStrictDate()
         
         // --- ROUTING LOGIC ---
-        if (['manager', 'owner'].includes(AppState.currentUserRole)) {
+        if (roleIn(AppState.currentUserRole, ['manager', 'owner'])) {
             // Managers and Owners bypass desk selection and go straight to Floor Map
             document.getElementById('modal-desk-select').classList.remove('active');
             AppState.currentDeskId = null; 
             AppState.currentSessionId = null; 
             
-            let viewName = AppState.currentUserRole === 'owner' ? 'Owner View' : 'Manager View';
+            let viewName = normalizeRole(AppState.currentUserRole) === 'owner' ? 'Owner View' : 'Manager View';
             AppState.currentDeskName = viewName;
             document.getElementById('header-title').innerText = viewName;
             

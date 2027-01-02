@@ -14,7 +14,7 @@
 // Rollback returns activation to the previous month; it never
 // deletes a workbook (the script already trashes a partial copy when
 // verification fails during creation).
-import { isManagerRole } from '../utils/roles.js';
+import { isManagerRole, normalizeRole } from '../utils/roles.js';
 
 export const MONTH_STATUS_LABELS = {
     'not-ready': 'Not ready',
@@ -354,7 +354,7 @@ export function buildMonthPayload(action, { nextKey, currentKey, actor = {} } = 
         actor: {
             uid: String(actor.uid || '').slice(0, 128),
             name: String(actor.name || '').slice(0, 80),
-            role: String(actor.role || '').slice(0, 40)
+            role: normalizeRole(actor.role).slice(0, 40)
         }
     };
 }

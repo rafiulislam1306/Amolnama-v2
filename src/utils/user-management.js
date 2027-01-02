@@ -2,17 +2,19 @@
 // Pure helpers for User & Role Management (Center Admin only; old role
 // permissions unchanged). Kept side-effect free so delete guards, nickname
 // validation, sorting and counts are unit-testable without Firestore.
+import { isAdminRole, normalizeRole } from './roles.js';
 
 export const ROLE_LABELS = {
     user: 'Floor Agent',
     manager: 'Floor Manager',
     center_manager: 'Center Manager',
     admin: 'Center Admin',
+    super_admin: 'Super Admin',
     owner: 'System Owner'
 };
 
 export function roleLabel(role) {
-    return ROLE_LABELS[role] || ROLE_LABELS.user;
+    return ROLE_LABELS[normalizeRole(role)] || ROLE_LABELS.user;
 }
 
 /** 'pending' | 'disabled' | 'approved'. Missing approved = grandfathered. */
@@ -68,12 +70,13 @@ export function sortUsersForManagement(users) {
 }
 
 export function matchesUserRoleFilter(role, filterKey) {
+    const slug = normalizeRole(role);
     if (!filterKey || filterKey === 'all') return true;
-    if (filterKey === 'user') return role === 'user';
-    if (filterKey === 'managers') return role === 'manager' || role === 'center_manager';
-    if (filterKey === 'admin') return role === 'admin' || role === 'owner';
+    if (filterKey === 'user') return slug === 'user';
+    if (filterKey === 'managers') return slug === 'manager' || slug === 'center_manager';
+    if (filterKey === 'admin') return isAdminRole(slug) || slug === 'owner';
     if (filterKey === 'pending') return false; // status filter handled by caller via userStatus
-    return role === filterKey;
+    return slug === normalizeRole(filterKey);
 }
 
 export function countUsersByFilter(users) {
@@ -96,15 +99,20 @@ export function countUsersByFilter(users) {
  */
 export function validateUserDelete({ actorUid, actorRole, targetUid, target = null, users = [] } = {}) {
     const fail = (reason) => ({ ok: false, reason });
-    if (actorRole !== 'admin') return fail('Center Admin only.');
+    if (!isAdminRole(actorRole)) return fail('Center Admin only.');
     if (!targetUid) return fail('User not found.');
     if (actorUid && actorUid === targetUid) return fail('Cannot delete yourself.');
     const list = Array.isArray(users) ? users : [];
     const targetUser = target || list.find(u => u && u.id === targetUid) || null;
     if (!targetUser) return fail('User not found. Refresh.');
-    if ((targetUser.role || 'user') === 'admin' && userStatus(targetUser) === 'approved') {
+    // A regular Center Admin cannot delete a Super Admin account.
+    if (normalizeRole(targetUser.role) === 'super_admin'
+        && normalizeRole(actorRole) !== 'super_admin') {
+        return fail('Super Admin only.');
+    }
+    if (isAdminRole(targetUser.role) && userStatus(targetUser) === 'approved') {
         const otherAdmins = list.filter(u => u && u.id !== targetUid
-            && (u.role || 'user') === 'admin' && userStatus(u) === 'approved').length;
+            && isAdminRole(u.role) && userStatus(u) === 'approved').length;
         if (otherAdmins === 0) {
             return fail('Last Center Admin. Promote someone first.');
         }

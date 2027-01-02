@@ -44,7 +44,7 @@ import {
     auditCollectionPath, auditPath, buildAuditRecord, buildSnapshot, canModifyTx, catalogItemForCanonical,
     idempotencyKey, nextIdempotencyKey, permissionErrorMessage, planUndo,
     resolveAgent, snapshotGate, snapshotPath, splitForModify, staleCheck,
-    touchedEntryState, undoKey, undoStaleCheck, validateReason
+    SNAPSHOT_TOUCHED_MAX, touchedEntryState, undoKey, undoStaleCheck, validateReason
 } from './modify.js';
 import { canUseEod } from './eod-ui.js';
 
@@ -212,6 +212,13 @@ function deskInvalidation(txn, deskId, historical, actor) {
 // it would drop the merge on retry.
 function touchedMerge(txn, ctx, tx) {
     if (!tx?.docId || ctx.snapshotState.touched.has(tx.docId)) return;
+    if (ctx.snapshotState.touched.size >= SNAPSHOT_TOUCHED_MAX) {
+        // Rules cap the touched map; fail before any write so the
+        // entry is never changed without its before-state saved.
+        throw new EodModifyError(
+            'Day snapshot is full. Nothing changed. Admin: check Day Close.',
+            'snapshot-touched-full');
+    }
     txn.set(doc(db, snapshotPath(ctx.dateStr)),
         { touched: { [tx.docId]: touchedEntryState(tx) } }, { merge: true });
 }

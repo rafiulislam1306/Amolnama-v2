@@ -20,7 +20,20 @@ service cloud.firestore {
     function userPath() { return /databases/$(database)/documents/users/$(uid()); }
     function userExists() { return signedIn() && exists(userPath()); }
     function me() { return get(userPath()).data; }
-    function myRole() { return userExists() ? me().get('role', 'user') : 'user'; }
+    // Stored roles carry label variants ('Super Admin', 'Floor
+    // Manager'); normalize exactly like src/utils/roles.js so every
+    // gate sees the canonical slug. super_admin = Center Admin.
+    function normRole(r) {
+      let slug = r is string ? r.trim().lower().replace('[- ]+', '_') : 'user';
+      return slug == 'superadmin' ? 'super_admin'
+        : slug in ['center_admin', 'centre_admin'] ? 'admin'
+        : slug in ['floor_manager', 'shop_manager'] ? 'manager'
+        : slug == 'centre_manager' ? 'center_manager'
+        : slug in ['system_owner', 'center_owner', 'centre_owner', 'shop_owner'] ? 'owner'
+        : slug in ['floor_agent', 'agent', 'staff', ''] ? 'user'
+        : slug;
+    }
+    function myRole() { return userExists() ? normRole(me().get('role', 'user')) : 'user'; }
     // Expression-budget note: every me()/get() re-expansion counts toward
     // Firestore's 1000-expression limit, so helpers fetch once via let/get
     // defaults and the tx create/update paths bind role booleans once.
@@ -147,8 +160,8 @@ service cloud.firestore {
       return exists(path) && get(path).data.get('state', '') in ['submitted', 'locked'];
     }
     function rolloverClaimedByMe() {
-      return get(/databases/$(database)/documents/global/system_status)
-        .data.get('rolloverClaimBy', '') == uid();
+      let p = /databases/$(database)/documents/global/system_status;
+      return exists(p) && get(p).data.get('rolloverClaimBy', '') == uid();
     }
     function sessionDeskDateMatches(d) {
       // Missing session doc errors -> deny, same outcome as exists()==false,
@@ -162,7 +175,7 @@ service cloud.firestore {
     // on adjustment/main-stock/handover creates (CI rules tests 14/15/28).
     function txCreateAllowed(d) {
       let u = me();
-      let role = u.get('role', 'user');
+      let role = normRole(u.get('role', 'user'));
       let manager = role in ['manager', 'center_manager', 'admin', 'super_admin', 'owner'];
       // Old cash rule: anyone with an open desk (agents included), admin
       // always, floor manager only with canPerformCashActions, owner
@@ -203,7 +216,7 @@ service cloud.firestore {
     // as update with identical identity fields; covered by branch 1.
     function txUpdateAllowed(d) {
       let u = me();
-      let role = u.get('role', 'user');
+      let role = normRole(u.get('role', 'user'));
       let manager = role in ['manager', 'center_manager', 'admin', 'super_admin', 'owner'];
       let admin = role in ['admin', 'super_admin', 'owner'];
       let keys = d.diff(resource.data).affectedKeys();
@@ -352,22 +365,59 @@ service cloud.firestore {
       allow delete: if isAdminOrOwner();
     }
 
+    // Sheet endpoint URL + secret: manager+ read, Admin write.
+    // Separate collection on purpose — a doc under global/ would
+    // inherit the all-approved read below.
+    match /global_private/{docId} {
+      allow read: if docId == 'eod' && isManagerOrHigher();
+      allow create, update: if docId == 'eod' && isAdmin()
+        && request.resource.data.keys().hasOnly(
+             ['eodSheetEndpointUrl', 'eodSheetSecret',
+              'updatedByUid', 'updatedAt'])
+        && optStr(request.resource.data, 'eodSheetEndpointUrl', 300)
+        && optStr(request.resource.data, 'eodSheetSecret', 200)
+        && optStr(request.resource.data, 'updatedByUid', 128)
+        && (!('updatedByUid' in request.resource.data)
+            || request.resource.data.updatedByUid == uid());
+      allow delete: if docId == 'eod' && isAdmin();
+    }
+
     match /global/{docId} {
       allow read: if isApproved();
-      allow create, update: if isApproved() && (
+      // Create and update are separate: system_status may not exist
+      // yet (first rollover claim), and diff() against a null
+      // resource denied that create.
+      allow create: if isApproved() && (
         (docId == 'settings' && isAdminOrOwner())
         || (docId == 'rates'
             && (myRole() == 'center_manager' || isAdminOrOwner())
             && (!('packages' in request.resource.data)
                 || request.resource.data.packages is list))
         || (docId == 'system_status'
-            && (resource == null
-                || changedOnly(['lastRolloverDate', 'rolloverClaimDate',
-                                'rolloverClaimBy', 'rolloverClaimAt',
-                                'updatedAt']))
+            && request.resource.data.keys().hasOnly(
+                 ['lastRolloverDate', 'rolloverClaimDate',
+                  'rolloverClaimBy', 'rolloverClaimAt', 'updatedAt'])
             && optStr(request.resource.data, 'lastRolloverDate', 20)
             && optStr(request.resource.data, 'rolloverClaimDate', 20)
             && optStr(request.resource.data, 'rolloverClaimBy', 128)
+            && optNum(request.resource.data, 'rolloverClaimAt', 0, 9999999999999)
+            && (!('rolloverClaimBy' in request.resource.data)
+                || request.resource.data.rolloverClaimBy == uid()))
+      );
+      allow update: if isApproved() && (
+        (docId == 'settings' && isAdminOrOwner())
+        || (docId == 'rates'
+            && (myRole() == 'center_manager' || isAdminOrOwner())
+            && (!('packages' in request.resource.data)
+                || request.resource.data.packages is list))
+        || (docId == 'system_status'
+            && changedOnly(['lastRolloverDate', 'rolloverClaimDate',
+                            'rolloverClaimBy', 'rolloverClaimAt',
+                            'updatedAt'])
+            && optStr(request.resource.data, 'lastRolloverDate', 20)
+            && optStr(request.resource.data, 'rolloverClaimDate', 20)
+            && optStr(request.resource.data, 'rolloverClaimBy', 128)
+            && optNum(request.resource.data, 'rolloverClaimAt', 0, 9999999999999)
             && (!('rolloverClaimBy' in request.resource.data.diff(resource.data).affectedKeys())
                 || request.resource.data.rolloverClaimBy == uid()))
       );
@@ -414,12 +464,13 @@ service cloud.firestore {
     // until then snapshot/audit are permanent records.
     function eodActorOk(d) {
       let u = me();
+      let role = normRole(u.get('role', 'user'));
       return approvedOf(u)
-        && u.get('role', 'user') in ['admin', 'super_admin', 'manager', 'center_manager', 'owner']
+        && role in ['admin', 'super_admin', 'manager', 'center_manager', 'owner']
         && d.get('v', 0) == 1
         && isDateStr(d.get('date', ''))
         && d.get('by', {}).get('uid', '') == uid()
-        && d.get('by', {}).get('role', '') == u.get('role', 'user')
+        && normRole(d.get('by', {}).get('role', '')) == role
         && isStr(d.get('by', {}).get('name', ''), 120)
         && isStr(d.get('at', ''), 40);
     }
@@ -472,7 +523,8 @@ service cloud.firestore {
         && eodActorOk(request.resource.data)
         && request.resource.data.get('agg', null) is list
         && request.resource.data.agg.size() <= 500
-        && request.resource.data.get('touched', null) is map;
+        && request.resource.data.get('touched', null) is map
+        && request.resource.data.touched.size() <= 1000;
       // Lazy touched-entry before-state merge only; aggregates, actor
       // and date can never be rewritten after the snapshot exists.
       allow update: if snapshotId == 'pre'
@@ -555,15 +607,17 @@ service cloud.firestore {
     // month sheet in the app. One doc per target month
     // (month_setups/{yyyy-mm}) + append-only audit who/when/result.
     // No secret is ever stored here; endpoint URL + secret stay in
-    // global/settings. Rollback never deletes the workbook or doc.
+    // global_private/eod. Rollback never deletes the workbook or doc.
     function monthKeyOk(monthKey) {
       return monthKey.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
     }
     function monthActorOk(d, field) {
+      // Actor stamp must be the real uid AND the stored role
+      // (normalized), not a role the client claims.
       return d.get(field, {}).get('uid', '') == uid()
         && isStr(d.get(field, {}).get('name', ''), 120)
-        && d.get(field, {}).get('role', '')
-             in ['admin', 'super_admin', 'manager', 'center_manager', 'owner'];
+        && normRole(d.get(field, {}).get('role', '')) == myRole()
+        && myRole() in ['admin', 'super_admin', 'manager', 'center_manager', 'owner'];
     }
     function monthSetupOk(monthKey, d) {
       return monthKeyOk(monthKey)
@@ -590,7 +644,8 @@ service cloud.firestore {
     match /month_setups/{monthKey} {
       allow read: if isManagerOrHigher() && monthKeyOk(monthKey);
       allow create: if isManagerOrHigher()
-        && monthSetupOk(monthKey, request.resource.data);
+        && monthSetupOk(monthKey, request.resource.data)
+        && monthActorOk(request.resource.data, 'createdBy');
       allow update: if isManagerOrHigher()
         && monthSetupOk(monthKey, request.resource.data)
         && unchanged(['v', 'monthKey', 'fromMonthKey', 'idempotencyKey',
@@ -617,30 +672,63 @@ service cloud.firestore {
     // Cash+MFS (own doc only); Manager/Owner/Admin approve/correct
     // + final count, including their own declaration (Eric decision:
     // self-approve allowed, Rafi is Admin+agent). No auto amount.
+    // Once approved/corrected, the agent cannot redeclare over it —
+    // only a manager can correct (app rule, now also in rules).
+    // Manager stamps are bound: a declared record names its
+    // declarer, an approved/corrected record names its approver,
+    // and received amounts exist only on approved/corrected.
+    function handoverAgentOk(dateKey, agentUid, oldStatus) {
+      let d = request.resource.data;
+      let declared = d.get('status', '') == 'declared'
+        && d.get('receivedCash', null) == null
+        && d.get('receivedMfs', null) == null
+        && d.get('approvedByUid', null) == null
+        && d.get('declaredByUid', '') == uid();
+      let approved = d.get('status', '') in ['approved', 'corrected']
+        && isNum(d.get('receivedCash', -1), 0, 10000000)
+        && isNum(d.get('receivedMfs', -1), 0, 10000000)
+        && d.get('approvedByUid', '') == uid();
+      return eodDateKeyOk(dateKey) && !dayLockedKey(dateKey)
+        && d.get('uid', '') == agentUid
+        && isNum(d.get('declaredCash', -1), 0, 10000000)
+        && isNum(d.get('declaredMfs', -1), 0, 10000000)
+        && optNum(d, 'expectedCash', -10000000, 10000000)
+        && optNum(d, 'expectedMfs', -10000000, 10000000)
+        && optStr(d, 'name', 120) && optStr(d, 'date', 20)
+        && optStr(d, 'declaredBy', 120) && optStr(d, 'approvedBy', 120)
+        && optStr(d, 'reason', 120) && optStr(d, 'updatedAt', 40)
+        && optBool(d, 'managerEntered')
+        && (!('history' in d) || (d.history is list && d.history.size() <= 50))
+        && ((isManagerOrHigher() && (declared || approved))
+            || (uid() == agentUid && isApproved() && declared
+                && d.get('managerEntered', false) != true
+                && oldStatus in ['', 'declared']));
+    }
     match /cash_handovers/{dateKey} {
       allow read: if isManagerOrHigher() && eodDateKeyOk(dateKey);
       allow create, update: if isManagerOrHigher() && eodDateKeyOk(dateKey) && !dayLockedKey(dateKey)
         && isNum(request.resource.data.get('finalCashCount', -1), 0, 10000000)
         && optNum(request.resource.data, 'finalMfsCount', 0, 10000000)
-        && request.resource.data.get('byUid', '') == uid();
+        && optNum(request.resource.data, 'approvedCash', 0, 10000000)
+        && optNum(request.resource.data, 'approvedMfs', 0, 10000000)
+        && optNum(request.resource.data, 'cashDiff', -10000000, 10000000)
+        && optNum(request.resource.data, 'mfsDiff', -10000000, 10000000)
+        && optStr(request.resource.data, 'by', 120)
+        && optStr(request.resource.data, 'date', 20)
+        && optStr(request.resource.data, 'reason', 120)
+        && optStr(request.resource.data, 'updatedAt', 40)
+        && (!('history' in request.resource.data)
+            || (request.resource.data.history is list
+                && request.resource.data.history.size() <= 50))
+        && request.resource.data.get('byUid', '') == uid()
+        && normRole(request.resource.data.get('role', '')) == myRole();
       allow delete: if false;
       match /agents/{agentUid} {
         allow read: if eodDateKeyOk(dateKey)
           && (uid() == agentUid && isApproved() || isManagerOrHigher());
-        allow create, update: if eodDateKeyOk(dateKey) && !dayLockedKey(dateKey)
-          && request.resource.data.get('uid', '') == agentUid
-          && isNum(request.resource.data.get('declaredCash', -1), 0, 10000000)
-          && isNum(request.resource.data.get('declaredMfs', -1), 0, 10000000)
-          && optNum(request.resource.data, 'receivedCash', 0, 10000000)
-          && optNum(request.resource.data, 'receivedMfs', 0, 10000000)
-          && request.resource.data.get('status', '')
-               in ['declared', 'approved', 'corrected']
-          && (isManagerOrHigher()
-              || (uid() == agentUid && isApproved()
-                  && request.resource.data.get('status', '') == 'declared'
-                  && request.resource.data.get('receivedCash', null) == null
-                  && request.resource.data.get('receivedMfs', null) == null
-                  && request.resource.data.get('declaredByUid', '') == uid()));
+        allow create: if handoverAgentOk(dateKey, agentUid, '');
+        allow update: if handoverAgentOk(dateKey, agentUid,
+          resource.data.get('status', ''));
         allow delete: if false;
       }
     }

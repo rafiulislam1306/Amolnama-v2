@@ -6,6 +6,7 @@ import { buildAvailableStockMap } from './inventory.js';
 import { escapeHtml, num, roundMoney, debounce } from '../utils/helpers.js';
 import { resolveItemLowStockThreshold, getItemStockStatus } from '../utils/stock-alerts.js';
 import { catalogUnitPrice } from '../utils/gp-shield.js';
+import { normalizeRole } from '../utils/roles.js';
 
 let storeInStockOnly = false;
 
@@ -202,12 +203,12 @@ export function renderAppUI() {
             if (!container) return; // Skip if category HTML container doesn't exist
             
             // STRICT RULE: Death TOF and Govt. FOC are ONLY visible to center_manager
-            if ((item.name === 'Death TOF' || item.name === 'Govt. FOC') && AppState.currentUserRole !== 'center_manager') {
+            if ((item.name === 'Death TOF' || item.name === 'Govt. FOC') && normalizeRole(AppState.currentUserRole) !== 'center_manager') {
                 return; // Hide entirely
             }
 
             // Completely hide other restricted items from standard floor agents
-            if (item.managerOnly && AppState.currentUserRole !== 'center_manager') return;
+            if (item.managerOnly && normalizeRole(AppState.currentUserRole) !== 'center_manager') return;
 
             // --- REAL-TIME LIVE STOCK CALCULATION ---
             let stockStatusHTML = '';

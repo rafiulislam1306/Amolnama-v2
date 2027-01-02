@@ -29,6 +29,8 @@ let testEnv;
 const USERS = {
     owner: { role: 'owner', approved: true, email: 'owner@shop.test', displayName: 'Owner' },
     admin: { role: 'admin', approved: true, email: 'admin@shop.test', displayName: 'Admin' },
+    superAdmin: { role: 'super_admin', approved: true, email: 'root@shop.test', displayName: 'Root' },
+    superAdminLabel: { role: 'Super Admin', approved: true, email: 'root2@shop.test', displayName: 'Root Two' },
     manager: { role: 'manager', approved: true, canPerformCashActions: false, email: 'mgr@shop.test', displayName: 'Manager' },
     cashManager: { role: 'manager', approved: true, canPerformCashActions: true, email: 'cashmgr@shop.test', displayName: 'Cash Manager' },
     centerManager: { role: 'center_manager', approved: true, email: 'cm@shop.test', displayName: 'Center Manager' },
@@ -710,4 +712,185 @@ test('sheet log + final snapshot + mappings: append/immutable/Admin-write', asyn
         { products: {}, updatedByUid: 'manager' }));
     await assertSucceeds(getDoc(doc(db('manager'), 'eod_mappings', 'agents')));
     await assertFails(getDoc(doc(db('agent'), 'eod_mappings', 'agents')));
+});
+
+// ---------- Super Admin / role variants / secret / handover ----------
+
+test('super_admin and label variant: admin gates, user mgmt, EOD reopen', async () => {
+    for (const uid of ['superAdmin', 'superAdminLabel']) {
+        await assertSucceeds(setDoc(doc(db(uid), 'global', 'settings'), { catalog: {} }));
+        await assertSucceeds(updateDoc(doc(db(uid), 'users', 'agent'), { nickname: 'Agent' }));
+        await assertSucceeds(getDoc(doc(db(uid), 'audit_logs', 'none')));
+        await assertSucceeds(setDoc(doc(db(uid), 'trash_audit', `tx_${uid}`), {
+            docId: `tx_${uid}`, name: 'GP SIM', amount: 50,
+            permanentlyDeletedByUid: uid, permanentlyDeletedBy: 'Root'
+        }));
+        // Forged tombstone uid (impersonated target) is rejected.
+        await assertFails(setDoc(doc(db(uid), 'trash_audit', `tx_forge_${uid}`), {
+            docId: `tx_forge_${uid}`, permanentlyDeletedByUid: 'agent'
+        }));
+    }
+    await assertSucceeds(deleteDoc(doc(db('superAdminLabel'), 'users', 'pending')));
+    // EOD snapshot actor role may be the label; rules normalize it.
+    const path = ['reconciliations', '2026-12-28', 'snapshots', 'pre'];
+    await assertSucceeds(setDoc(doc(db('superAdminLabel'), ...path),
+        eodSnapshot('superAdminLabel', 'Super Admin', 'Root Two', { date: '28/12/2026' })));
+    // Reopen locked day: super_admin yes, manager/owner no (above).
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'reconciliations', '2026-12-28'),
+            eodDay('admin', 'admin', 'Admin', { date: '28/12/2026', state: 'locked', version: 1 }));
+    });
+    await assertSucceeds(updateDoc(doc(db('superAdmin'), 'reconciliations', '2026-12-28'),
+        { ...eodDay('superAdmin', 'super_admin', 'Root'), date: '28/12/2026', state: 'reopened', version: 2 }));
+});
+
+test('global_private/eod: manager+ read, Admin write, agent no access', async () => {
+    const secretDoc = {
+        eodSheetEndpointUrl: 'https://script.google.com/macros/s/x/exec',
+        eodSheetSecret: 'test-secret-value-123456',
+        updatedByUid: 'superAdmin'
+    };
+    await assertFails(setDoc(doc(db('manager'), 'global_private', 'eod'),
+        { ...secretDoc, updatedByUid: 'manager' }));
+    await assertFails(setDoc(doc(db('owner'), 'global_private', 'eod'),
+        { ...secretDoc, updatedByUid: 'owner' }));
+    await assertSucceeds(setDoc(doc(db('superAdmin'), 'global_private', 'eod'), secretDoc));
+    for (const uid of ['manager', 'centerManager', 'owner', 'admin', 'superAdminLabel']) {
+        await assertSucceeds(getDoc(doc(db(uid), 'global_private', 'eod')));
+    }
+    await assertFails(getDoc(doc(db('agent'), 'global_private', 'eod')));
+    await assertFails(getDoc(doc(db('pending'), 'global_private', 'eod')));
+    await assertFails(setDoc(doc(db('agent'), 'global_private', 'eod'),
+        { ...secretDoc, updatedByUid: 'agent' }));
+    // Unknown private docs stay default-denied.
+    await assertFails(getDoc(doc(db('admin'), 'global_private', 'other')));
+    await assertFails(setDoc(doc(db('admin'), 'global_private', 'other'), { a: 1 }));
+});
+
+test('system_status: create from absent, claim bound to self', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await deleteDoc(doc(ctx.firestore(), 'global', 'system_status'));
+    });
+    // Claiming for someone else on create is rejected.
+    await assertFails(setDoc(doc(db('agent'), 'global', 'system_status'), {
+        rolloverClaimDate: '16/12/2026', rolloverClaimBy: 'manager',
+        rolloverClaimAt: 1765000000000
+    }));
+    // Extra keys are rejected on create.
+    await assertFails(setDoc(doc(db('agent'), 'global', 'system_status'), {
+        rolloverClaimBy: 'agent', evil: true
+    }));
+    // First-login claim creates the doc.
+    await assertSucceeds(setDoc(doc(db('agent'), 'global', 'system_status'), {
+        rolloverClaimDate: '16/12/2026', rolloverClaimBy: 'agent',
+        rolloverClaimAt: 1765000000000
+    }));
+    await assertSucceeds(updateDoc(doc(db('agent'), 'global', 'system_status'), {
+        lastRolloverDate: '16/12/2026'
+    }));
+});
+
+test('cash handover: agent cannot redeclare approved; manager fields bound', async () => {
+    const path = ['cash_handovers', '2026-12-30', 'agents', 'agent'];
+    const declared = {
+        v: 1, date: '30/12/2026', uid: 'agent', name: 'Agent',
+        expectedCash: 1000, expectedMfs: 200,
+        declaredCash: 1000, declaredMfs: 200, status: 'declared',
+        receivedCash: null, receivedMfs: null,
+        declaredBy: 'Agent', declaredByUid: 'agent', managerEntered: false,
+        history: [], updatedAt: '2026-12-30T12:00:00.000Z'
+    };
+    await assertSucceeds(setDoc(doc(db('agent'), ...path), declared));
+    // Redeclare while still declared: allowed.
+    await assertSucceeds(setDoc(doc(db('agent'), ...path),
+        { ...declared, declaredCash: 990 }));
+    // Agent cannot approve own, nor forge the approver stamp.
+    await assertFails(setDoc(doc(db('agent'), ...path), {
+        ...declared, status: 'approved', receivedCash: 990, receivedMfs: 200,
+        approvedBy: 'Agent', approvedByUid: 'agent'
+    }));
+    await assertFails(setDoc(doc(db('manager'), ...path), {
+        ...declared, declaredCash: 990, status: 'approved',
+        receivedCash: 990, receivedMfs: 200,
+        approvedBy: 'Manager', approvedByUid: 'owner'
+    }));
+    // Manager approves with own stamp.
+    const approved = {
+        ...declared, declaredCash: 990, status: 'approved',
+        receivedCash: 990, receivedMfs: 200,
+        approvedBy: 'Manager', approvedByUid: 'manager'
+    };
+    await assertSucceeds(setDoc(doc(db('manager'), ...path), approved));
+    // Agent cannot redeclare over the approval.
+    await assertFails(setDoc(doc(db('agent'), ...path), declared));
+    // Another manager can correct, stamping themselves.
+    await assertSucceeds(setDoc(doc(db('centerManager'), ...path), {
+        ...approved, status: 'corrected', receivedCash: 980,
+        approvedBy: 'Center Manager', approvedByUid: 'centerManager',
+        reason: 'Counted again'
+    }));
+    // Declared records cannot carry received amounts.
+    const path2 = ['cash_handovers', '2026-12-30', 'agents', 'cashAgent'];
+    await assertFails(setDoc(doc(db('manager'), ...path2), {
+        ...declared, uid: 'cashAgent', name: 'Cash Agent',
+        receivedCash: 100, declaredBy: 'Manager', declaredByUid: 'manager',
+        managerEntered: true
+    }));
+    // Manager-entered declaration for an agent works.
+    await assertSucceeds(setDoc(doc(db('manager'), ...path2), {
+        ...declared, uid: 'cashAgent', name: 'Cash Agent',
+        declaredBy: 'Manager', declaredByUid: 'manager', managerEntered: true
+    }));
+    // Final count: byUid + role bound to the stored role.
+    const finalDoc = {
+        v: 1, date: '30/12/2026', finalCashCount: 1970, finalMfsCount: 400,
+        approvedCash: 1970, approvedMfs: 400, cashDiff: 0, mfsDiff: 0,
+        reason: '', by: 'Manager', byUid: 'manager', role: 'manager',
+        history: [], updatedAt: '2026-12-30T13:00:00.000Z'
+    };
+    await assertFails(setDoc(doc(db('manager'), 'cash_handovers', '2026-12-30'),
+        { ...finalDoc, role: 'admin' }));
+    await assertFails(setDoc(doc(db('manager'), 'cash_handovers', '2026-12-30'),
+        { ...finalDoc, byUid: 'owner' }));
+    await assertSucceeds(setDoc(doc(db('manager'), 'cash_handovers', '2026-12-30'), finalDoc));
+    await assertFails(setDoc(doc(db('agent'), 'cash_handovers', '2026-12-30'),
+        { ...finalDoc, by: 'Agent', byUid: 'agent', role: 'user' }));
+});
+
+test('month setup: actor role must equal stored role', async () => {
+    const actor = (uid, role, name) => ({ uid, role, name });
+    const monthDoc = (uid, role, name, overrides = {}) => ({
+        v: 1, monthKey: '2027-01', fromMonthKey: '2026-12',
+        status: 'ready', idempotencyKey: 'month_2027-01',
+        targetName: 'Jan 2027', url: '', duplicate: false, verify: null,
+        report: '', error: '', activeMonthKey: '', attempts: 0,
+        createdBy: actor(uid, role, name), createdAt: '2026-12-31T10:00:00.000Z',
+        updatedBy: actor(uid, role, name), updatedAt: '2026-12-31T10:00:00.000Z',
+        activatedAt: '', rolledBackAt: '',
+        ...overrides
+    });
+    // Manager claiming admin role: rejected.
+    await assertFails(setDoc(doc(db('manager'), 'month_setups', '2027-01'),
+        monthDoc('manager', 'admin', 'Manager')));
+    // Honest manager stamp: allowed.
+    await assertSucceeds(setDoc(doc(db('manager'), 'month_setups', '2027-01'),
+        monthDoc('manager', 'manager', 'Manager')));
+    // Update by super_admin (label stored) with canonical stamp.
+    await assertSucceeds(updateDoc(doc(db('superAdminLabel'), 'month_setups', '2027-01'),
+        monthDoc('superAdminLabel', 'super_admin', 'Root Two', {
+            createdBy: actor('manager', 'manager', 'Manager')
+        })));
+    // Audit actor role mismatch rejected, honest stamp allowed.
+    const audit = (uid, role, name) => ({
+        v: 1, monthKey: '2027-01', act: 'create', status: 'creating',
+        result: '', error: '', by: actor(uid, role, name),
+        at: '2026-12-31T10:00:00.000Z'
+    });
+    await assertFails(setDoc(
+        doc(db('manager'), 'month_setups', '2027-01', 'audit', 'a1'),
+        audit('manager', 'owner', 'Manager')));
+    await assertSucceeds(setDoc(
+        doc(db('manager'), 'month_setups', '2027-01', 'audit', 'a1'),
+        audit('manager', 'manager', 'Manager')));
+    await assertFails(getDoc(doc(db('agent'), 'month_setups', '2027-01')));
 });

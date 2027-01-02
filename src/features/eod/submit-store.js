@@ -26,7 +26,7 @@ import { normalizeRole } from '../../utils/roles.js';
 //
 // Spark: submit ~6 reads / 7 writes total (+1 write first day doc),
 // reopen ~4 reads / 4 writes, no listeners, no day refetch. The
-// endpoint URL + secret come from global/settings via AppState and are
+// endpoint URL + secret come from global_private/eod via AppState and are
 // never logged or shown in any message.
 
 import { doc, getDoc, runTransaction, setDoc } from 'firebase/firestore';

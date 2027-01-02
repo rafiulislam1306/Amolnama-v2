@@ -27,7 +27,7 @@ import {
 import {
     classifyCashAction, isDeviceSaleTx
 } from './cash-actions.js';
-import { isManagerRole } from '../utils/roles.js';
+import { isManagerRole, normalizeRole, roleIn } from '../utils/roles.js';
 
 const userCurrency = '৳';
 let centerPdfTotals = null;
@@ -112,8 +112,8 @@ export function dedupeOfflineTransactions(snapshotTxs = [], offlineTxs = []) {
 // --- Trash visibility (pre-upgrade rule restored 2026-12-16): every
 // signed-in staff member sees every deleted tx. Offline-queued deleted
 // entries are only ever shown to the user who queued them on this device.
-export const PRIVILEGED_ROLES = ['admin', 'owner', 'manager', 'center_manager'];
-export function isPrivilegedRole(role) { return PRIVILEGED_ROLES.includes(role); }
+export const PRIVILEGED_ROLES = ['admin', 'super_admin', 'owner', 'manager', 'center_manager'];
+export function isPrivilegedRole(role) { return roleIn(role, PRIVILEGED_ROLES); }
 
 export function mergeTransactionsForDate(rawList = [], offlineTxs = [], { targetDateStr, uid, role } = {}) {
     const transactions = [];
@@ -1618,7 +1618,7 @@ export async function renderDeskDashboard(targetDeskId = AppState.viewingDeskId 
         }
         
         let actionBtns = '';
-        if (targetDeskId === AppState.currentDeskId || ['admin', 'owner', 'manager', 'center_manager'].includes(AppState.currentUserRole)) {
+        if (targetDeskId === AppState.currentDeskId || isManagerRole(AppState.currentUserRole)) {
             actionBtns = `
                 <div class="tx-actions" style="display: none; width: 100%; padding-top: 12px; margin-top: 12px; border-top: 1px dashed var(--border-color); justify-content: flex-end; gap: 8px;">
                     <button type="button" class="btn-outline" style="height: auto; padding: 6px 16px; font-size: 0.85rem; color: var(--accent-color); border-color: var(--accent-color); gap: 6px;" onclick="event.stopPropagation(); openEditTx('${escapeJsSingleQuote(String(tx.id))}')">
@@ -1838,7 +1838,7 @@ export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
         const merged = mergeTransactionsForDate(rawList, offlineTxs, {
             targetDateStr,
             uid: AppState.currentUser?.uid,
-            role: AppState.currentUserRole
+            role: normalizeRole(AppState.currentUserRole)
         });
         AppState.transactions = merged.transactions;
         AppState.trashTransactions = merged.trashTransactions;

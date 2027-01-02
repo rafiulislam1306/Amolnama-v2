@@ -14,6 +14,7 @@ import {
     canonicalAgentName, canonicalItemForTransaction, canonicalizeTransaction,
     isAppOnlyItem, isExcludedItem, isReportOnlyItem
 } from './matching.js';
+import { isManagerRole, normalizeRole } from '../../utils/roles.js';
 
 // Keep in sync with transactions.js MAX_TX_AMOUNT / MAX_TX_QTY (not
 // imported here: that module pulls in Firebase and the whole desk UI).
@@ -328,7 +329,7 @@ export function canModifyTx(tx, { role, uid } = {}) {
     }
     if (tx.isDeleted) return { ok: false, error: 'Entry already in Trash.' };
     if (tx.isOffline || tx.isPending) return { ok: false, error: 'Entry syncing. Try again shortly.' };
-    const privileged = ['admin', 'owner', 'manager', 'center_manager'].includes(clean(role).toLowerCase());
+    const privileged = isManagerRole(role);
     if (!privileged && tx.agentId && uid && tx.agentId !== uid) {
         return { ok: false, error: 'Own entries only.' };
     }
@@ -387,6 +388,8 @@ export function dateKeyOf(dateStr) {
 }
 export const reconciliationPath = (dateStr) => `reconciliations/${dateKeyOf(dateStr)}`;
 export const snapshotPath = (dateStr) => `${reconciliationPath(dateStr)}/snapshots/pre`;
+export const SNAPSHOT_AGG_MAX = 500;
+export const SNAPSHOT_TOUCHED_MAX = 1000;
 export const auditCollectionPath = (dateStr) => `${reconciliationPath(dateStr)}/audit`;
 export const auditPath = (dateStr, key) => `${auditCollectionPath(dateStr)}/${key}`;
 
@@ -402,7 +405,7 @@ export function buildAuditRecord({ dateStr, plan, reason, actor, txDocId, key, a
         before: plan.before,
         after: plan.after,
         reason,
-        by: { uid: actor.uid, name: actor.name, role: actor.role },
+        by: { uid: actor.uid, name: actor.name, role: normalizeRole(actor.role) },
         at,
         key,
         ...(undoOf ? { undoOf } : {})
@@ -416,12 +419,15 @@ export function buildSnapshot({ dateStr, match, actor, at } = {}) {
         v: 1,
         date: dateStr,
         at,
-        by: { uid: actor.uid, name: actor.name, role: actor.role },
-        agg: (match && match.rows || []).map(r => ({
+        by: { uid: actor.uid, name: actor.name, role: normalizeRole(actor.role) },
+        // Rules cap agg at 500; slice here so a huge day still
+        // snapshots (aggTotal keeps the truncation honest).
+        agg: (match && match.rows || []).slice(0, SNAPSHOT_AGG_MAX).map(r => ({
             agent: r.agent, item: r.item, st: r.status,
             rq: num(r.reportQty), ra: round2(num(r.reportAmount)),
             aq: num(r.appQty), aa: round2(num(r.appAmount))
         })),
+        aggTotal: (match && match.rows || []).length,
         touched: {}
     };
 }

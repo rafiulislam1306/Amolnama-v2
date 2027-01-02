@@ -24,12 +24,13 @@ import { dateKeyOf, isLockedState, round2, unresolvedDifferences } from './lock.
 import { endpointConfig, hashString } from '../../utils/sheet-endpoint.js';
 import { DEVICE_MODELS } from '../../core/constants.js';
 import { isCashDropTx } from '../cash-actions.js';
+import { isManagerRole } from '../../utils/roles.js';
 
 export { endpointConfig, hashString };
 
-export const EOD_SUBMIT_ROLES = ['admin', 'manager', 'owner', 'center_manager'];
+export const EOD_SUBMIT_ROLES = ['admin', 'super_admin', 'manager', 'owner', 'center_manager'];
 export function canSubmitDay(role) {
-    return EOD_SUBMIT_ROLES.includes(String(role || '').toLowerCase());
+    return isManagerRole(role);
 }
 
 function num(value, fallback = 0) {

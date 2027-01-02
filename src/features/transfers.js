@@ -21,6 +21,7 @@ import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 import { ReadCache, CACHE_TTL, invalidateDeskCaches } from '../utils/read-cache.js';
 import { writeGuardedTransactions, isStockGuardError } from './stock-guard-write.js';
 import { offlineBlock } from '../utils/online-guard.js';
+import { isAdminRole, normalizeRole, roleIn } from '../utils/roles.js';
 
 // Eric decision 2026-12-31: offline cash/stock is blocked, never queued.
 function blockIfOffline(action) {
@@ -32,12 +33,12 @@ function blockIfOffline(action) {
 
 let isSaving = false;
 
-export const PRIVILEGED_ROLES = ['manager', 'center_manager', 'admin', 'owner'];
+export const PRIVILEGED_ROLES = ['manager', 'center_manager', 'admin', 'super_admin', 'owner'];
 export const MAX_CASH_AMOUNT = MAX_CASH_ACTION_AMOUNT;
 export const MAX_TRANSFER_QTY = 10000;
 
 export function isPrivilegedRole(role = AppState.currentUserRole) {
-    return PRIVILEGED_ROLES.includes(role);
+    return roleIn(role, PRIVILEGED_ROLES);
 }
 
 /**
@@ -48,8 +49,8 @@ export function isPrivilegedRole(role = AppState.currentUserRole) {
  */
 export function canUserPerformCashActions() {
     if (AppState.currentSessionId) return true;
-    if (AppState.currentUserRole === 'admin') return true;
-    if (AppState.currentUserRole === 'manager' && AppState.canPerformCashActions) return true;
+    if (isAdminRole(AppState.currentUserRole)) return true;
+    if (normalizeRole(AppState.currentUserRole) === 'manager' && AppState.canPerformCashActions) return true;
     return false;
 }
 
@@ -287,7 +288,7 @@ export function openCashHandoverFromCashActions() {
 }
 
 export function openManagerCashModal() {
-    if (AppState.currentUserRole === 'manager' && !AppState.canPerformCashActions) {
+    if (normalizeRole(AppState.currentUserRole) === 'manager' && !AppState.canPerformCashActions) {
         showAppAlert("Access Denied", "No cash-action permission. Contact a Center Admin.");
         return;
     }
@@ -341,7 +342,7 @@ const CASH_FIELD_IDS = {
 
 export async function saveManagerCash() {
     if (blockIfOffline('Cash actions')) return;
-    if (AppState.currentUserRole === 'manager' && !AppState.canPerformCashActions) {
+    if (normalizeRole(AppState.currentUserRole) === 'manager' && !AppState.canPerformCashActions) {
         showAppAlert("Access Denied", "No cash-action permission. Contact a Center Admin.");
         return;
     }

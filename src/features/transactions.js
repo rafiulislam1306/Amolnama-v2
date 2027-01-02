@@ -12,6 +12,7 @@ import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 import { isErsSaveDisabled, computeErsTodayTotal } from '../utils/redesign-helpers.js';
 import { writeGuardedTransactions, runGuardedMutation, guardGroupForTx, guardEntryForTx, isStockGuardError, createGuardCheck } from './stock-guard-write.js';
 import { GP_SHIELD_PRICE, isGpShieldName } from '../utils/gp-shield.js';
+import { isAdminOrOwnerRole, isManagerRole, normalizeRole } from '../utils/roles.js';
 
 const fmt = (value) => num(value).toLocaleString('en-IN');
 let isSaving = false;
@@ -229,7 +230,7 @@ export function canSelectMultiQty(itemName) {
 export function selectItem(itemName, price) {
     if (isGpShieldName(itemName)) price = GP_SHIELD_PRICE;
     let catItem = Object.values(AppState.globalCatalog).find(c => c.name === itemName);
-    if (catItem?.managerOnly && AppState.currentUserRole !== 'center_manager') {
+    if (catItem?.managerOnly && normalizeRole(AppState.currentUserRole) !== 'center_manager') {
         showAppAlert("Access Denied", "Center Manager only for this service.");
         return;
     }
@@ -343,7 +344,7 @@ export async function instantSaveItem(itemName, price) {
   isSaving = true;
   try {
     let catItem = Object.values(AppState.globalCatalog).find(c => c.name === itemName);
-    if (catItem?.managerOnly && AppState.currentUserRole !== 'center_manager') {
+    if (catItem?.managerOnly && normalizeRole(AppState.currentUserRole) !== 'center_manager') {
         showAppAlert("Access Denied", "Center Manager only for this service.");
         return { ok: false, reason: 'access' };
     }
@@ -1017,10 +1018,16 @@ function trashAuditTombstone(tx, docId, historicalReason) {
         recycleSimId: tx?.recycleSimId || null,
         deletedBy: tx?.deletedBy || null,
         deletedAt: tx?.deletedAt || null,
-        permanentlyDeletedBy: AppState.userNickname || AppState.userDisplayName || null,
-        permanentlyDeletedByUid: AppState.currentUser?.uid || null,
+        // Real actor, never the impersonated account: rules bind
+        // permanentlyDeletedByUid to the auth uid.
+        permanentlyDeletedBy: AppState.realUserNickname
+            || AppState.realUserDisplayName
+            || AppState.userNickname || AppState.userDisplayName || null,
+        permanentlyDeletedByUid: AppState.realUser?.uid
+            || AppState.currentUser?.uid || null,
         permanentlyDeletedAt: serverTimestamp(),
-        historicalPermanentDeleteReason: historicalReason || null
+        historicalPermanentDeleteReason: historicalReason || null,
+        ...(getImpersonationAuditMeta(AppState) || {})
     };
 }
 
@@ -1081,7 +1088,7 @@ export function isTransactionModifiable(tx, action) {
     if (!checkHistoricalMutation(tx, action, { promptForReason: false }).ok) {
         return false;
     }
-    if (['admin', 'owner'].includes(AppState.currentUserRole) && action === 'delete') {
+    if (isAdminOrOwnerRole(AppState.currentUserRole) && action === 'delete') {
         return true;
     }
 
@@ -1101,7 +1108,7 @@ export function isTransactionModifiable(tx, action) {
         return false;
     }
 
-    const isPrivileged = ['admin', 'owner', 'manager', 'center_manager'].includes(AppState.currentUserRole);
+    const isPrivileged = isManagerRole(AppState.currentUserRole);
     if (!isPrivileged && tx.agentId && AppState.currentUser && tx.agentId !== AppState.currentUser.uid) {
         showAppAlert("Action Blocked", `Only your own transactions can be ${action === 'delete' ? 'deleted' : 'edited'}.`);
         return false;
@@ -1699,7 +1706,7 @@ export function deleteTransaction(docId, localId) {
 export function openTrash() { renderTrash(); openModal('modal-trash'); }
 
 export function renderTrash() {
-    const canPermanentlyDelete = ['admin', 'owner'].includes(AppState.currentUserRole);
+    const canPermanentlyDelete = isAdminOrOwnerRole(AppState.currentUserRole);
     const visibleTrash = AppState.trashTransactions || [];
     const emptyTrashBtn = document.getElementById('btn-empty-trash');
     if (emptyTrashBtn) {
@@ -1859,7 +1866,7 @@ export async function restoreTx(docId, localId) {
 }
 
 export function permanentlyDeleteTx(docId, localId) {
-    if (!['admin', 'owner'].includes(AppState.currentUserRole)) {
+    if (!isAdminOrOwnerRole(AppState.currentUserRole)) {
         showAppAlert("Access Denied", "Admin or Owner only.");
         return;
     }
@@ -1921,7 +1928,7 @@ export function permanentlyDeleteTx(docId, localId) {
 }
 
 export async function emptyTrash() {
-    if (!['admin', 'owner'].includes(AppState.currentUserRole)) {
+    if (!isAdminOrOwnerRole(AppState.currentUserRole)) {
         showAppAlert("Access Denied", "Admin or Owner only.");
         return;
     }

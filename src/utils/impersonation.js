@@ -8,6 +8,7 @@
 // as starting now exactly once and rewritten in the new format, so an
 // in-progress shift is not kicked out by the upgrade itself.
 import { safeImageUrl } from './helpers.js';
+import { isAdminRole, normalizeRole, roleIn } from './roles.js';
 
 export const IMPERSONATION_STORAGE_KEY = 'amolnama_impersonate_uid';
 export const IMPERSONATION_TTL_MS = 30 * 60 * 1000;
@@ -21,7 +22,7 @@ export const DEFAULT_AVATAR_SVG =
  * impersonate another registered user. Owner and all other roles cannot.
  */
 export function canStartImpersonation({ realUserRole, realUid, targetUid }) {
-    if (realUserRole !== 'admin') return false;
+    if (!isAdminRole(realUserRole)) return false;
     const cleanReal = String(realUid || '').trim();
     const cleanTarget = String(targetUid || '').trim();
     if (!cleanReal || !cleanTarget) return false;
@@ -32,8 +33,8 @@ export function canStartImpersonation({ realUserRole, realUid, targetUid }) {
 /** The role of the real signed-in user, ignoring any impersonated role. */
 export function getRealRole(appState) {
     if (!appState) return 'user';
-    if (appState.realUser) return appState.realUserRole || 'user';
-    return appState.currentUserRole || 'user';
+    if (appState.realUser) return normalizeRole(appState.realUserRole);
+    return normalizeRole(appState.currentUserRole);
 }
 
 /**
@@ -45,7 +46,7 @@ export function requireRealRole(appState, roles = ['admin', 'owner']) {
     if (!appState) return false;
     if (appState.realUserApproved === false) return false;
     const allowed = Array.isArray(roles) ? roles : [roles];
-    return allowed.includes(getRealRole(appState));
+    return roleIn(getRealRole(appState), allowed);
 }
 
 export function isImpersonationExpired(startedAt, now = Date.now(), ttlMs = IMPERSONATION_TTL_MS) {
@@ -84,10 +85,12 @@ export function parseStoredImpersonation(raw, now = Date.now()) {
  * Formats an internal role slug into a clear human-readable badge label.
  */
 export function formatRoleDisplayName(role) {
-    if (role === 'admin') return 'Center Admin';
-    if (role === 'owner') return 'System Owner';
-    if (role === 'center_manager') return 'Center Manager';
-    if (role === 'manager') return 'Floor Manager';
+    const slug = normalizeRole(role);
+    if (slug === 'super_admin') return 'Super Admin';
+    if (slug === 'admin') return 'Center Admin';
+    if (slug === 'owner') return 'System Owner';
+    if (slug === 'center_manager') return 'Center Manager';
+    if (slug === 'manager') return 'Floor Manager';
     return 'Floor Agent';
 }
 
@@ -105,7 +108,7 @@ export function buildImpersonatedUserProfile(targetUid, targetData = {}) {
         nickname ||
         (email ? String(email).split('@')[0] : 'User');
     const photoURL = safeImageUrl(typeof data.photoURL === 'string' ? data.photoURL.trim() : '', '') || null;
-    const role = data.role || 'user';
+    const role = normalizeRole(data.role);
     const canPerformCashActions = Boolean(data.canPerformCashActions);
 
     return {

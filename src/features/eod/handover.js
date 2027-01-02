@@ -70,8 +70,9 @@ export function expectedByAgent(transactions, dateStr) {
 // they are already in expected). Expected rows win (app cash);
 // roster-only rows start at 0. Duplicate accounts merge by identity.
 const normRole = normalizeRole;
-const APPROVER_ONLY_ROLES = ['manager', 'owner', 'center_manager',
-    'floor_manager', 'system_owner'];
+// Normalized slugs only (normRole maps label variants first).
+// admin/super_admin are NOT approver-only: Rafi holds cash too.
+const APPROVER_ONLY_ROLES = ['manager', 'owner', 'center_manager'];
 const isApprovedUser = (u) =>
     u?.approved !== false && u?.approved !== 'false'
     && u?.disabled !== true && u?.disabled !== 'true';

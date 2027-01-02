@@ -310,7 +310,7 @@ test('Suite: Overnight Session Guard & Center-to-Drawer Reconciliation', async (
         assert.ok(mainSrc.includes("topModal.id === 'modal-edit-tx'") && mainSrc.includes('cancelTxEdit()'));
 
         // Search shortcut respects hidden Store tab for manager/owner
-        assert.ok(mainSrc.includes("!['manager', 'owner'].includes(AppState.currentUserRole)"));
+        assert.ok(mainSrc.includes("!roleIn(AppState.currentUserRole, ['manager', 'owner'])"));
 
         // Overnight visibility/focus guard wired
         assert.ok(mainSrc.includes("document.addEventListener('visibilitychange', handleSessionFreshnessCheck)"));

@@ -18,7 +18,7 @@
 
 // Local copies of tiny helpers (not imported from modify.js: that would
 // pull modify+matching into the main bundle; they stay lazy chunks).
-import { MANAGER_ROLES, isAdminRole, isManagerRole } from '../../utils/roles.js';
+import { MANAGER_ROLES, isAdminRole, isManagerRole, normalizeRole } from '../../utils/roles.js';
 export function dateKeyOf(dateStr) {
     const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(dateStr || '').trim());
     return m ? `${m[3]}-${m[2]}-${m[1]}` : String(dateStr || '').replace(/\//g, '-');
@@ -67,7 +67,7 @@ export function buildVariance({ row, reason, actor, at } = {}) {
         agent: row.agent, item: row.item, status: row.status,
         rq: num(row.reportQty), ra: round2(num(row.reportAmount)),
         aq: num(row.appQty), aa: round2(num(row.appAmount)),
-        reason, by: { uid: actor.uid, name: actor.name, role: actor.role }, at
+        reason, by: { uid: actor.uid, name: actor.name, role: normalizeRole(actor.role) }, at
     };
 }
 
@@ -180,7 +180,7 @@ export function buildDayDoc({ dateStr, state, version, actor, at, summary = null
         date: dateStr,
         state,
         version: num(version),
-        by: { uid: actor.uid, name: actor.name, role: actor.role },
+        by: { uid: actor.uid, name: actor.name, role: normalizeRole(actor.role) },
         at,
         ...(summary || {})
     };
@@ -192,7 +192,7 @@ export function buildLockAudit({ dateStr, act, reason, actor, at, key, before, a
     return {
         v: 1, date: dateStr, act, agent, item, tx: null,
         before: before || {}, after: after || {},
-        reason, by: { uid: actor.uid, name: actor.name, role: actor.role },
+        reason, by: { uid: actor.uid, name: actor.name, role: normalizeRole(actor.role) },
         at, key
     };
 }

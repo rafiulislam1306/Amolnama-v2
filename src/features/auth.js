@@ -19,6 +19,7 @@ import {
     renderImpersonationBanner
 } from '../utils/impersonation.js';
 import { ReadCache } from '../utils/read-cache.js';
+import { isAdminRole, isManagerRole, normalizeRole, roleIn } from '../utils/roles.js';
 
 let isSwitchingAccount = false;
 
@@ -655,7 +656,7 @@ async function writeImpersonationAudit(action, targetUid) {
             action,
             byUid: realUid,
             byName: AppState.realUserDisplayName || AppState.userDisplayName || 'Admin',
-            byRole: AppState.realUserRole || AppState.currentUserRole || 'admin',
+            byRole: normalizeRole(AppState.realUserRole || AppState.currentUserRole || 'admin'),
             targetUid: String(targetUid || ''),
             at: serverTimestamp(),
             dateStr: getStrictDate(),
@@ -675,7 +676,7 @@ export async function impersonateUser(targetUid) {
 
     if (!canStartImpersonation({ realUserRole: effectiveAdminRole, realUid, targetUid: cleanTarget })
         || !requireRealRole(AppState, ['admin'])) {
-        if (effectiveAdminRole !== 'admin') {
+        if (!isAdminRole(effectiveAdminRole)) {
             showAppAlert("Access Denied", "Only Center Admins can act as another user.");
         }
         return false;
@@ -714,7 +715,7 @@ export async function impersonateUser(targetUid) {
         syncImpersonationBanner();
 
         if (AppState.isImpersonating) {
-            if (!['manager', 'owner'].includes(AppState.currentUserRole) && typeof window !== 'undefined' && typeof window.switchTab === 'function') {
+            if (!roleIn(AppState.currentUserRole, ['manager', 'owner']) && typeof window !== 'undefined' && typeof window.switchTab === 'function') {
                 window.switchTab('ers', AppState.currentDeskName || AppState.userNickname || AppState.userDisplayName);
             }
             const activeName = AppState.userNickname || AppState.userDisplayName || 'User';
@@ -751,7 +752,7 @@ export async function exitImpersonation() {
         await initUserData();
         syncImpersonationBanner();
 
-        if (!['manager', 'owner'].includes(AppState.currentUserRole) && typeof window !== 'undefined' && typeof window.switchTab === 'function') {
+        if (!roleIn(AppState.currentUserRole, ['manager', 'owner']) && typeof window !== 'undefined' && typeof window.switchTab === 'function') {
             window.switchTab('ers', AppState.currentDeskName || AppState.userNickname || AppState.userDisplayName);
         }
         showFlashMessage("Back on Admin account.");
@@ -917,7 +918,7 @@ export function openProfileHub() {
     let userRole = AppState.currentUserRole;
     
     let displayRole = formatRoleDisplayName(userRole);
-    let isHighLevel = ['manager', 'center_manager', 'admin', 'owner'].includes(userRole);
+    let isHighLevel = isManagerRole(userRole);
     
     if (roleBadge) {
         roleBadge.innerText = displayRole;
@@ -936,7 +937,7 @@ export function openProfileHub() {
     // systems (effective role, hidden while acting as a floor agent).
     const adminSection = document.getElementById('hub-admin-section');
     if (adminSection) {
-        adminSection.style.display = userRole === 'admin' ? 'flex' : 'none';
+        adminSection.style.display = isAdminRole(userRole) ? 'flex' : 'none';
     }
 
     // Show attention count badge on Recycle SIM Tracker if arrived/overdue items await action

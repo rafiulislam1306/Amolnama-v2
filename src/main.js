@@ -21,6 +21,7 @@ import { initMonthSetupCard } from './features/month-setup-ui.js';
 import { initCenterMenu } from './features/center-menu.js';
 import { openStockInModal, saveStockIn, syncStockInBar } from './features/stock-in.js';
 import { showUpdateNotices } from './utils/update-notices.js';
+import { roleIn } from './utils/roles.js';
 import { openCallRates, closeCallRates, filterRatesList, filterRatesByType, resetRatesFilters, clearRatesSearch, openManageRates, closeManageRates, renderManageRatesDashboard, clearManageRatesSearch, openPackageForm, closePackageForm, addRateRow, savePackageData, deletePackage, autoCalcRateTax } from './features/rates.js';
 
 // ==========================================
@@ -427,7 +428,7 @@ document.addEventListener('keydown', (event) => {
     // 2. '/' key: Focus global product search (Ctrl+F stays the browser's find)
     if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey &&
         !isInputFocused &&
-        !['manager', 'owner'].includes(AppState.currentUserRole)) {
+        !roleIn(AppState.currentUserRole, ['manager', 'owner'])) {
         const searchInput = document.getElementById('store-search');
         if (searchInput) {
             // Switch to storefront tab if not active

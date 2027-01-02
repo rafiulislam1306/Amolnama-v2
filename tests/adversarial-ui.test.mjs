@@ -147,7 +147,7 @@ test('Suite: Adversarial UI/UX & Layout Stress Testing', async (t) => {
         const appInitCode = readSrc('src', 'core', 'app-init.js');
 
         // Verify the code logic for manager/owner vs agent
-        assert.match(appInitCode, /\['manager',\s*'owner'\]\.includes\(AppState\.currentUserRole\)/, 'Role check must check manager and owner');
+        assert.match(appInitCode, /roleIn\(AppState\.currentUserRole, \['manager', 'owner'\]\)/, 'Role check must check manager and owner (normalized)');
         assert.match(appInitCode, /bottomNav\.style\.gridTemplateColumns\s*=\s*'repeat\(3,\s*1fr\)'/, 'Manager/owner must set 3 columns');
         assert.match(appInitCode, /bottomNav\.style\.gridTemplateColumns\s*=\s*'repeat\(5,\s*1fr\)'/, 'Other roles must set 5 columns');
         

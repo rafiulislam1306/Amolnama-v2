@@ -5,6 +5,14 @@
 // No Firestore reads/writes (Spark free tier).
 export const UPDATE_NOTICES = [
     {
+        id: '2027-01-02-roles-handover',
+        date: '2027-01-02',
+        lines: [
+            'Approved Cash Handover cannot be changed by the agent.',
+            'Manager can correct it with a reason.'
+        ]
+    },
+    {
         id: '2027-01-02-center-v15',
         date: '2027-01-02',
         lines: [

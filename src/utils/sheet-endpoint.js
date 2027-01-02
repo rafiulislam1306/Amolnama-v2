@@ -1,6 +1,66 @@
 // Shared Sheet endpoint config + hash (EOD Final Submit and Stock In).
-// URL + secret live in global/settings, are read into AppState in
-// app-init, and are never hardcoded, logged or displayed.
+// URL + secret live in global_private/eod (manager+ read, Admin write
+// in rules), are read into AppState in app-init for manager+ only,
+// and are never hardcoded, logged or displayed. Legacy copies in
+// global/settings (readable by all approved staff) are fallback-only
+// for manager+ until an Admin save migrates + deletes them.
+import { isManagerRole } from './roles.js';
+
+export const SHEET_PRIVATE_PATH = ['global_private', 'eod'];
+
+const strField = (data, key) =>
+    (data && typeof data[key] === 'string' ? data[key] : '');
+
+/**
+ * Pick the endpoint values to load. Agents get nothing, ever.
+ * privateData: object when global_private/eod exists (even if
+ * cleared/empty — that wins), null when absent/unreadable (rules
+ * not published yet) -> legacy global/settings fallback.
+ */
+export function resolveSheetEndpoint({ role, privateData = null, legacyData = null } = {}) {
+    if (!isManagerRole(role)) return { url: '', secret: '' };
+    const source = privateData && typeof privateData === 'object'
+        ? privateData : legacyData;
+    return {
+        url: strField(source, 'eodSheetEndpointUrl'),
+        secret: strField(source, 'eodSheetSecret')
+    };
+}
+
+/**
+ * Admin Settings save plan. Blank input keeps the loaded value.
+ * Writes the private doc; legacy fields are deleted only when the
+ * full pair is known (never lose a secret this session could not
+ * load, e.g. while impersonating an agent).
+ */
+export function sheetEndpointSavePlan({
+    clear = false, urlValue = '', secretValue = '',
+    currentUrl = '', currentSecret = ''
+} = {}) {
+    if (clear) {
+        return {
+            privateWrite: { eodSheetEndpointUrl: '', eodSheetSecret: '' },
+            deleteLegacy: true, nextUrl: '', nextSecret: ''
+        };
+    }
+    const nextUrl = urlValue || currentUrl || '';
+    const nextSecret = secretValue || currentSecret || '';
+    if (nextUrl && nextSecret) {
+        return {
+            privateWrite: {
+                eodSheetEndpointUrl: nextUrl, eodSheetSecret: nextSecret
+            },
+            deleteLegacy: true, nextUrl, nextSecret
+        };
+    }
+    if (urlValue || secretValue) {
+        const privateWrite = {};
+        if (urlValue) privateWrite.eodSheetEndpointUrl = urlValue;
+        if (secretValue) privateWrite.eodSheetSecret = secretValue;
+        return { privateWrite, deleteLegacy: false, nextUrl, nextSecret };
+    }
+    return { privateWrite: null, deleteLegacy: false, nextUrl, nextSecret };
+}
 
 function clean(value) {
     return String(value === null || value === undefined ? '' : value)

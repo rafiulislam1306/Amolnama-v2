@@ -5,6 +5,7 @@ import { AppState } from '../core/state.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, refreshCustomDropdowns, setButtonLoading, markInputError, clearInputError, scrollPillIntoView } from '../utils/ui-helpers.js';
 import { escapeHtml, safeStorageGetJson, safeStorageSet, num, roundMoney, debounce, generateUuid } from '../utils/helpers.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
+import { isAdminOrOwnerRole, normalizeRole, roleIn } from '../utils/roles.js';
 
 // Default static fallback packages (64 rows grouped under 15 packages)
 const DEFAULT_RATES_DATABASE = [
@@ -719,7 +720,7 @@ let activeRatesTypeFilter = 'all';
 let hasInitialized = false;
 let isSavingPackage = false;
 
-const RATES_MANAGER_ROLES = ['center_manager', 'admin', 'owner'];
+const RATES_MANAGER_ROLES = ['center_manager', 'admin', 'super_admin', 'owner'];
 const MAX_RATE_VALUE = 999999;
 const MAX_PACKAGE_NAME_LENGTH = 80;
 const MAX_CALL_TYPE_LENGTH = 120;
@@ -731,11 +732,11 @@ const MAX_FNF_COUNT = 1000;
 // impersonating an agent is still the admin; a non-impersonating
 // center_manager uses their own role.
 function getRealRole() {
-    return (AppState.realUser ? AppState.realUserRole : null) || AppState.currentUserRole || 'user';
+    return normalizeRole((AppState.realUser ? AppState.realUserRole : null) || AppState.currentUserRole);
 }
 
 function canManageRates() {
-    return Boolean(AppState.currentUser?.uid) && RATES_MANAGER_ROLES.includes(getRealRole());
+    return Boolean(AppState.currentUser?.uid) && roleIn(getRealRole(), RATES_MANAGER_ROLES);
 }
 
 function requireRatesManager() {
@@ -770,7 +771,7 @@ async function loadRatesFromCloud() {
             hasInitialized = true;
         } else {
             activeRatesList = JSON.parse(JSON.stringify(DEFAULT_RATES_DATABASE)); // deep clone
-            if (['admin', 'owner'].includes(getRealRole()) && AppState.currentUser?.uid) {
+            if (isAdminOrOwnerRole(getRealRole()) && AppState.currentUser?.uid) {
                 // Create-if-absent inside a transaction so seeding can never
                 // clobber packages another manager just saved (P2-9).
                 const ratesRef = doc(db, 'global', 'rates');

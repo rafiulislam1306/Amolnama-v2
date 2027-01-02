@@ -37,7 +37,7 @@ test('Suite: Bugfix & Security Regression Verification', async (t) => {
         assert.equal(defaultCatalog.foc_govt?.managerOnly, true);
 
         const catalogCode = readSrc('src', 'features', 'catalog.js');
-        assert.match(catalogCode, /if\s*\(item\.managerOnly\s*&&\s*AppState\.currentUserRole\s*!==\s*'center_manager'\)\s*return;/);
+        assert.match(catalogCode, /if\s*\(item\.managerOnly\s*&&\s*normalizeRole\(AppState\.currentUserRole\)\s*!==\s*'center_manager'\)\s*return;/);
     });
 
     await t.test('3. rates.js uses showAppAlert instead of broken executeAlertConfirm call', () => {

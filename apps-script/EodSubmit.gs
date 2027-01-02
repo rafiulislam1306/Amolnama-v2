@@ -493,7 +493,7 @@ function eodValidateReversal_(p) {
   return errors;
 }
 
-var EOD_STOCK_ROLES = { admin: 1, manager: 1, owner: 1, center_manager: 1 };
+var EOD_STOCK_ROLES = { admin: 1, super_admin: 1, manager: 1, owner: 1, center_manager: 1 };
 // Stock In aliases: script {mode:'stockIn', role, items:[{code,name,
 // qty,unitPrice,invoice,supplier}], stock_... id, optional hash} and
 // app {type:'stock-in', actor:{uid,name,role}, item, qty,
@@ -537,9 +537,20 @@ function eodStockItems_(p) {
   }
   return [];
 }
+function eodNormalizeRole_(role) {
+  var slug = eodClean_(role).toLowerCase().replace(/[\s-]+/g, '_');
+  var aliases = {
+    superadmin: 'super_admin', center_admin: 'admin',
+    centre_admin: 'admin', floor_manager: 'manager',
+    shop_manager: 'manager', centre_manager: 'center_manager',
+    system_owner: 'owner', center_owner: 'owner',
+    centre_owner: 'owner', shop_owner: 'owner',
+    floor_agent: 'user', agent: 'user', staff: 'user'
+  };
+  return aliases[slug] || slug;
+}
 function eodStockRole_(p) {
-  return eodClean_((p && p.role) || (p && p.actor && p.actor.role))
-    .toLowerCase();
+  return eodNormalizeRole_((p && p.role) || (p && p.actor && p.actor.role));
 }
 function eodStockBy_(p) {
   return eodClean_((p && p.by) || (p && p.actor && p.actor.name));
@@ -1261,16 +1272,8 @@ function eodMonthAction_(payload) {
   return (action === 'monthRollover' || action === 'monthStatus') ? action : '';
 }
 function eodMonthRoleOk_(role) {
-  var slug = eodClean_(role).toLowerCase().replace(/[\s-]+/g, '_');
-  var aliases = {
-    superadmin: 'super_admin', center_admin: 'admin',
-    centre_admin: 'admin', floor_manager: 'manager',
-    shop_manager: 'manager', system_owner: 'owner',
-    center_owner: 'owner', centre_owner: 'owner'
-  };
-  slug = aliases[slug] || slug;
   return ['admin', 'super_admin', 'manager', 'center_manager', 'owner']
-    .indexOf(slug) !== -1;
+    .indexOf(eodNormalizeRole_(role)) !== -1;
 }
 function eodValidateMonth_(payload) {
   var errors = [];
