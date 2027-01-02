@@ -71,6 +71,10 @@ var EOD_LOG_HEADER = ['At', 'Mode', 'SubmitId', 'Date', 'Tab', 'Hash', 'By',
   'PriorCells', 'Result', 'Note'];
 var EOD_ERS_COMMISSION_RATE = 0.0275;
 var EOD_HANDOVER_ROWS = { cash: 64, mfs: 65 };
+var EOD_MONTH_SHARE_RECIPIENTS = {
+  owner: { email: 'Grambanglarsp477@gmail.com', permission: 'editor' },
+  manager: { email: 'rajumdnurunnobi@gmail.com', permission: 'viewer' }
+};
 
 // ---- Small helpers (mirrored in src/features/eod/submit.js) -------------------
 
@@ -1269,7 +1273,11 @@ function eodFindLog_(rows, mode, submitId, result) {
 // (Admin/Manager/Owner, normalized aliases incl. super_admin).
 function eodMonthAction_(payload) {
   var action = eodClean_(payload && (payload.action || payload.mode));
-  return (action === 'monthRollover' || action === 'monthStatus') ? action : '';
+  return (action === 'monthRollover' || action === 'monthStatus'
+    || action === 'monthShare') ? action : '';
+}
+function eodMonthShareRoleOk_(role) {
+  return ['admin', 'super_admin'].indexOf(eodNormalizeRole_(role)) !== -1;
 }
 function eodMonthRoleOk_(role) {
   return ['admin', 'super_admin', 'manager', 'center_manager', 'owner']
@@ -1298,15 +1306,65 @@ function eodValidateMonth_(payload) {
   if (eodClean_(payload.fromMonthKey) !== prevKey) {
     errors.push('Source month must be the previous month.');
   }
-  if (!eodMonthRoleOk_(payload.actor && payload.actor.role)) {
+  if (eodMonthAction_(payload) === 'monthShare') {
+    if (!eodMonthShareRoleOk_(payload.actor && payload.actor.role)) {
+      errors.push('Admin only.');
+    }
+    if (!EOD_MONTH_SHARE_RECIPIENTS[eodClean_(payload.recipient)]) {
+      errors.push('Invalid share recipient.');
+    }
+  } else if (!eodMonthRoleOk_(payload.actor && payload.actor.role)) {
     errors.push('Admin, Manager or Owner only.');
   }
   return errors;
 }
+function eodMonthShare_(payload, env) {
+  var recipientKey = eodClean_(payload.recipient);
+  var recipient = EOD_MONTH_SHARE_RECIPIENTS[recipientKey];
+  if (typeof env.monthShare !== 'function') {
+    return {
+      ok: false,
+      error: 'Sheet sharing is not available in this script version. '
+        + 'Update both script files, then deploy a new version.'
+    };
+  }
+  var result = env.monthShare(payload.monthKey, recipientKey, recipient);
+  if (!result || typeof result !== 'object') {
+    return { ok: false, error: 'Share failed. Nothing confirmed.' };
+  }
+  var emailKey = recipient.email.toLowerCase();
+  var editors = (result.editors || []).map(function (e) {
+    return eodClean_(e).toLowerCase();
+  });
+  var viewers = (result.viewers || []).map(function (e) {
+    return eodClean_(e).toLowerCase();
+  });
+  var shared = recipient.permission === 'editor'
+    ? editors.indexOf(emailKey) !== -1
+    : viewers.indexOf(emailKey) !== -1 && editors.indexOf(emailKey) === -1;
+  if (!shared) {
+    return { ok: false, error: 'Share could not be verified. Nothing confirmed.' };
+  }
+  return {
+    ok: true,
+    shared: true,
+    recipient: recipientKey,
+    permission: recipient.permission,
+    email: recipient.email,
+    targetName: eodClean_(result.targetName).slice(0, 60),
+    url: typeof result.url === 'string' && result.url.indexOf('https://') === 0
+      ? result.url.slice(0, 300) : '',
+    monthKey: payload.monthKey,
+    idempotencyKey: payload.idempotencyKey,
+    action: 'monthShare'
+  };
+}
+
 function eodMonth_(payload, env) {
   var errors = eodValidateMonth_(payload);
   if (errors.length) return { ok: false, error: errors[0] };
   var action = eodMonthAction_(payload);
+  if (action === 'monthShare') return eodMonthShare_(payload, env);
   // Source guard: create only from the previous month workbook
   // (Jan 2027 from Dec 2026). Endpoint already on the target month
   // = existing sheet, never a second copy. Unknown source (old
@@ -2583,6 +2641,7 @@ function eodRegisterMonth_(props, monthKey, fileId) {
 function eodPayloadMonthKey_(payload) {
   if (!payload) return '';
   var action = eodClean_(payload.action || payload.mode);
+  if (action === 'monthShare') return eodClean_(payload.monthKey);
   if (action === 'monthRollover' || action === 'monthStatus') {
     return eodClean_(payload.fromMonthKey);
   }
@@ -2687,6 +2746,45 @@ function eodGasEnv_(payload) {
     monthStatusProbe: function (year, month) {
       if (typeof mtMonthProbe_ !== 'function') return null;
       return mtMonthProbe_(year, month, ss);
+    },
+    monthShare: function (monthKey, recipientKey, recipient) {
+      var registryNow = eodMonthRegistry_(props);
+      var file = null;
+      if (registryNow[monthKey]) {
+        file = DriveApp.getFileById(registryNow[monthKey]);
+      } else if (activeKey === monthKey) {
+        file = DriveApp.getFileById(active.getId());
+      } else {
+        var names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+          'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        var parts = String(monthKey).split('-');
+        var targetName = names[Number(parts[1]) - 1] + ' ' + parts[0];
+        var files = DriveApp.getFilesByName(targetName);
+        while (files.hasNext()) {
+          var candidate = files.next();
+          if (!candidate.isTrashed()) { file = candidate; break; }
+        }
+        if (file) eodRegisterMonth_(props, monthKey, file.getId());
+      }
+      if (!file) throw new Error('Month sheet not found.');
+      if (recipient.permission === 'editor') {
+        file.addEditor(recipient.email);
+      } else {
+        // Exact Viewer: remove Editor first if present.
+        var wasEditor = file.getEditors().some(function (user) {
+          return eodClean_(user.getEmail()).toLowerCase()
+            === recipient.email.toLowerCase();
+        });
+        if (wasEditor) file.removeEditor(recipient.email);
+        file.addViewer(recipient.email);
+      }
+      SpreadsheetApp.flush();
+      return {
+        targetName: file.getName(),
+        url: file.getUrl(),
+        editors: file.getEditors().map(function (u) { return u.getEmail(); }),
+        viewers: file.getViewers().map(function (u) { return u.getEmail(); })
+      };
     },
     backupOnce: function (payload) {
       var backupKey = 'EOD_BACKUP_' + ss.getId();

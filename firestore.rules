@@ -644,17 +644,20 @@ service cloud.firestore {
         && isStr(d.get('updatedAt', ''), 40)
         && optStr(d, 'createdAt', 40)
         && optStr(d, 'activatedAt', 40)
-        && optStr(d, 'rolledBackAt', 40);
+        && optStr(d, 'rolledBackAt', 40)
+        && (!('sharing' in d) || d.sharing is map);
     }
     match /month_setups/{monthKey} {
       allow read: if isManagerOrHigher() && monthKeyOk(monthKey);
       allow create: if isApproved()
         && monthSetupOk(monthKey, request.resource.data)
-        && monthActorOk(request.resource.data, 'createdBy');
+        && monthActorOk(request.resource.data, 'createdBy')
+        && (!('sharing' in request.resource.data) || isAdmin());
       allow update: if isApproved()
         && monthSetupOk(monthKey, request.resource.data)
         && unchanged(['v', 'monthKey', 'fromMonthKey', 'idempotencyKey',
-                      'createdBy', 'createdAt']);
+                      'createdBy', 'createdAt'])
+        && (unchanged(['sharing']) || isAdmin());
       allow delete: if false;
     }
     match /month_setups/{monthKey}/audit/{auditId} {
@@ -663,7 +666,10 @@ service cloud.firestore {
         && request.resource.data.get('v', 0) == 1
         && request.resource.data.get('monthKey', '') == monthKey
         && request.resource.data.get('act', '') in ['create', 'created',
-             'verified', 'create-failed', 'activate', 'rollback']
+             'verified', 'create-failed', 'activate', 'rollback',
+             'share-owner', 'share-manager']
+        && (!(request.resource.data.get('act', '') in
+              ['share-owner', 'share-manager']) || isAdmin())
         && request.resource.data.get('status', '') in ['creating', 'created',
              'verified', 'active', 'rolled-back', 'failed']
         && optStr(request.resource.data, 'result', 300)

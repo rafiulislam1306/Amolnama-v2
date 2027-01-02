@@ -18,7 +18,7 @@
 // Rollback returns activation to the previous month; it never
 // deletes a workbook (the script already trashes a partial copy when
 // verification fails during creation).
-import { isManagerRole, normalizeRole } from '../utils/roles.js';
+import { isAdminRole, isManagerRole, normalizeRole } from '../utils/roles.js';
 
 export const MONTH_STATUS_LABELS = {
     'not-ready': 'Not ready',
@@ -37,6 +37,42 @@ export const monthStatusLabel = (status) =>
 // Admin / Manager / Owner, normalized (incl. super_admin,
 // center_manager and label variants like 'Super Admin').
 export const canManageMonthSetup = isManagerRole;
+
+// Optional sheet sharing is Admin-only (Eric decision, 2027-01-02).
+// Create/activate never share automatically. After a sheet exists,
+// Admin may share it from the app: shop Owner = Editor, Manager =
+// Viewer. Recipients are fixed here and again in the central script;
+// the app sends only the recipient key, never an arbitrary email.
+export const canShareMonthSetup = isAdminRole;
+export const MONTH_SHARE_RECIPIENTS = [
+    {
+        key: 'owner', label: 'Owner', permission: 'editor',
+        permissionLabel: 'Editor', email: 'Grambanglarsp477@gmail.com'
+    },
+    {
+        key: 'manager', label: 'Manager', permission: 'viewer',
+        permissionLabel: 'Viewer', email: 'rajumdnurunnobi@gmail.com'
+    }
+];
+export const monthShareRecipient = (key) =>
+    MONTH_SHARE_RECIPIENTS.find(r => r.key === key) || null;
+
+function normalizeSharing(sharing) {
+    const out = {};
+    if (!sharing || typeof sharing !== 'object') return out;
+    for (const recipient of MONTH_SHARE_RECIPIENTS) {
+        const row = sharing[recipient.key];
+        if (!row || typeof row !== 'object') continue;
+        out[recipient.key] = {
+            status: row.status === 'shared' ? 'shared' : 'not-shared',
+            permission: recipient.permission,
+            email: recipient.email,
+            at: String(row.at || '').slice(0, 40),
+            by: row.by && typeof row.by === 'object' ? row.by : null
+        };
+    }
+    return out;
+}
 
 // Setting: same Day Close setting (default ON; explicit Settings OFF
 // hides it), or preview override (?month=1 / ?eod=1). Agents never
@@ -196,9 +232,7 @@ export function verifyReportOk(verify) {
         && !(verify.mismatches || []).length
         && (Number(verify.formulaMismatches) || 0) === 0
         && (Number(verify.hiddenDailyTabs) || 0) === 0
-        && verify.protectionOk !== false
-        && !(verify.missingEditors || []).length
-        && !(verify.missingViewers || []).length;
+        && verify.protectionOk !== false;
 }
 
 export function normalizeSetupDoc(data, nextKey) {
@@ -225,7 +259,8 @@ export function normalizeSetupDoc(data, nextKey) {
         activatedBy: data.activatedBy || null,
         activatedAt: data.activatedAt || '',
         rolledBackBy: data.rolledBackBy || null,
-        rolledBackAt: data.rolledBackAt || ''
+        rolledBackAt: data.rolledBackAt || '',
+        sharing: normalizeSharing(data.sharing)
     };
 }
 
@@ -236,7 +271,7 @@ export function deriveMonthSetup({
     todayISO, currentKey, setup = null, currentSetup = undefined,
     nextSetup = undefined, currentSheetExists = null,
     lastDayState = null, previousLastDayState = null,
-    endpointConfigured = false, newEndpointConfirmed = false
+    endpointConfigured = false, newEndpointConfirmed = false, actorRole = ''
 } = {}) {
     const ctx = monthContext(currentKey || todayISO);
     if (!ctx) return null;
@@ -318,6 +353,37 @@ export function deriveMonthSetup({
         previousLabel: rollbackSourceLabel
     };
 
+    // Optional Admin-only sharing targets: the active current sheet
+    // (Jan Active while the card target is Feb) and/or a created
+    // target sheet. Nothing is shared by create/activate itself.
+    const shareDocs = [];
+    const addShareDoc = (key, label, setupDoc) => {
+        if (!setupDoc || shareDocs.some(row => row.monthKey === key)) return;
+        if (!['created', 'verified', 'active', 'rolled-back'].includes(setupDoc.status)) return;
+        shareDocs.push({ monthKey: key, label, setup: setupDoc });
+    };
+    if (!recovery) addShareDoc(ctx.currentKey, ctx.currentLabel, currentDoc);
+    addShareDoc(targetKey, targetLabel, doc);
+    const canShare = canShareMonthSetup(actorRole) && endpointConfigured;
+    const shareTargets = shareDocs.map(row => ({
+        monthKey: row.monthKey,
+        label: row.label,
+        status: row.setup.status,
+        url: row.setup.url || '',
+        canShare,
+        recipients: MONTH_SHARE_RECIPIENTS.map(recipient => {
+            const shared = row.setup.sharing
+                && row.setup.sharing[recipient.key]
+                && row.setup.sharing[recipient.key].status === 'shared';
+            return {
+                ...recipient,
+                shared: Boolean(shared),
+                statusLabel: shared ? 'Shared' : 'Not shared',
+                sharedAt: shared ? row.setup.sharing[recipient.key].at : ''
+            };
+        })
+    }));
+
     const steps = [
         {
             id: 'last-day', label: `Last day Final Submitted · ${gateDayKey}`,
@@ -379,6 +445,8 @@ export function deriveMonthSetup({
         rollbackSourceKey,
         rollbackSourceLabel,
         rollbackState,
+        canShare,
+        shareTargets,
         idempotencyKey: monthIdempotencyKey(targetKey),
         steps
     };
@@ -428,6 +496,58 @@ export function buildMonthPayload(action, { nextKey, currentKey, actor = {}, pro
 }
 export const buildMonthRolloverPayload = (input) => buildMonthPayload('monthRollover', input);
 export const buildMonthStatusPayload = (input) => buildMonthPayload('monthStatus', input);
+export function buildMonthSharePayload({ monthKey, recipient, actor = {} } = {}) {
+    const parsed = parseMonthKey(monthKey);
+    const target = monthShareRecipient(recipient);
+    if (!parsed || !target) return null;
+    return {
+        v: 1,
+        action: 'monthShare',
+        monthKey: parsed.key,
+        year: parsed.year,
+        month: parsed.month,
+        fromMonthKey: previousMonthKey(parsed.key),
+        recipient: target.key,
+        idempotencyKey: monthIdempotencyKey(parsed.key),
+        by: String(actor.name || '').slice(0, 80),
+        actor: {
+            uid: String(actor.uid || '').slice(0, 128),
+            name: String(actor.name || '').slice(0, 80),
+            role: normalizeRole(actor.role).slice(0, 40)
+        }
+    };
+}
+
+export function parseMonthShareResult(data, monthKey, recipient) {
+    const parsed = parseMonthKey(monthKey);
+    const target = monthShareRecipient(recipient);
+    if (!parsed || !target || !data || typeof data !== 'object') {
+        return { ok: false, error: 'Share reply unreadable. Nothing confirmed.' };
+    }
+    if (data.monthKey && data.monthKey !== parsed.key) {
+        return { ok: false, error: 'Share reply is for another month. Nothing changed.' };
+    }
+    if (data.recipient && data.recipient !== target.key) {
+        return { ok: false, error: 'Share reply is for another recipient. Nothing changed.' };
+    }
+    if (data.ok !== true || data.shared !== true
+        || data.permission !== target.permission) {
+        return {
+            ok: false,
+            error: String(data.error || 'Share failed. Nothing confirmed.').slice(0, 300)
+        };
+    }
+    return {
+        ok: true,
+        shared: true,
+        recipient: target.key,
+        permission: target.permission,
+        email: target.email,
+        targetName: String(data.targetName || parsed.label).slice(0, 60),
+        url: typeof data.url === 'string' && data.url.startsWith('https://')
+            ? data.url.slice(0, 300) : ''
+    };
+}
 
 // Whitelist-parse the script reply. Anything else (incl. any secret
 // echo) is dropped. Status: verified only on a passing verify report.
@@ -490,7 +610,8 @@ function sanitizeVerify(verify) {
 
 // Stored doc + audit builders (store writes these in transactions).
 export function buildMonthSetupDoc({
-    nextKey, currentKey, status, actor, at, previous = null, result = null, error = ''
+    nextKey, currentKey, status, actor, at, previous = null, result = null,
+    error = '', shareResult = null
 }) {
     const prev = normalizeSetupDoc(previous, nextKey);
     const doc = {
@@ -518,13 +639,29 @@ export function buildMonthSetupDoc({
         rolledBackBy: status === 'rolled-back' ? actor : (prev ? prev.rolledBackBy : null),
         rolledBackAt: status === 'rolled-back' ? at : (prev ? prev.rolledBackAt : '')
     };
+    const sharing = { ...(prev ? prev.sharing : {}) };
+    if (shareResult && monthShareRecipient(shareResult.recipient)) {
+        const recipient = monthShareRecipient(shareResult.recipient);
+        sharing[recipient.key] = {
+            status: 'shared',
+            permission: recipient.permission,
+            email: recipient.email,
+            at,
+            by: actor
+        };
+        if (shareResult.url) doc.url = shareResult.url;
+        if (shareResult.targetName) doc.targetName = shareResult.targetName;
+    }
+    // Omit when empty: Manager create/activate docs stay unchanged;
+    // rules allow a sharing change only by Admin.
+    if (Object.keys(sharing).length) doc.sharing = sharing;
     return doc;
 }
 
 export function buildMonthAudit({ act, nextKey, status, actor, at, result = '', error = '' }) {
     // Create/verify audits are deterministic (idempotent retry does not
     // duplicate them); activate/rollback can repeat, so they carry time.
-    const repeatable = ['activate', 'rollback', 'create-failed'].includes(act);
+    const repeatable = ['activate', 'rollback', 'create-failed', 'share-owner', 'share-manager'].includes(act);
     const key = repeatable
         ? `${act}_${nextKey}_${String(at).replace(/[^0-9]/g, '').slice(0, 14)}`
         : `${act}_${nextKey}`;

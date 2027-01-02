@@ -4,10 +4,11 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {
     buildMonthAudit, buildMonthRolloverPayload, buildMonthSetupDoc,
-    buildMonthStatusPayload, canManageMonthSetup, compareOpening,
-    deriveMonthSetup, isMonthSetupEnabled, lastDayGate, monthContext,
-    monthIdempotencyKey, parseMonthResult, planActivate, planCreate,
-    planRollback, verifyReportOk
+    buildMonthSharePayload, buildMonthStatusPayload, canManageMonthSetup,
+    canShareMonthSetup, compareOpening, deriveMonthSetup,
+    isMonthSetupEnabled, lastDayGate, monthContext, monthIdempotencyKey,
+    MONTH_SHARE_RECIPIENTS, parseMonthResult, parseMonthShareResult,
+    planActivate, planCreate, planRollback, verifyReportOk
 } from '../src/features/month-setup.js';
 
 const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
@@ -208,7 +209,7 @@ test('opening compare + verify report rules', () => {
     assert.equal(verifyReportOk({ ...VERIFY_OK, status: 'Warnings', warnings: ['Negative opening stock: X'] }), true);
     assert.equal(verifyReportOk({ ...VERIFY_OK, status: 'Failed' }), false);
     assert.equal(verifyReportOk({ ...VERIFY_OK, openingTotal: 0, openingMatched: 0 }), false);
-    assert.equal(verifyReportOk({ ...VERIFY_OK, missingViewers: ['manager@example.com'] }), false);
+    assert.equal(verifyReportOk({ ...VERIFY_OK, missingViewers: ['manager@example.com'] }), true); // sharing optional, not verify gate
     assert.equal(verifyReportOk({ ...VERIFY_OK, hiddenDailyTabs: 31 }), false);
     assert.equal(verifyReportOk(null), false);
 });
@@ -264,6 +265,70 @@ test('doc + audit builders: audit who/when/result, idempotent keys', () => {
     assert.equal(a1.doc.at, at);
     const a2 = buildMonthAudit({ act: 'rollback', nextKey: '2027-01', status: 'rolled-back', actor, at });
     assert.match(a2.key, /^rollback_2027-01_\d{14}$/);
+});
+
+test('optional sharing: Admin only, fixed recipients, active Jan target', () => {
+    assert.equal(canShareMonthSetup('admin'), true);
+    assert.equal(canShareMonthSetup('super_admin'), true);
+    for (const role of ['manager', 'center_manager', 'owner', 'user']) {
+        assert.equal(canShareMonthSetup(role), false, role);
+    }
+    assert.deepEqual(MONTH_SHARE_RECIPIENTS.map(r => [r.key, r.email, r.permission]), [
+        ['owner', 'Grambanglarsp477@gmail.com', 'editor'],
+        ['manager', 'rajumdnurunnobi@gmail.com', 'viewer']
+    ]);
+    const janDoc = {
+        monthKey: '2027-01', fromMonthKey: '2026-12', status: 'active',
+        idempotencyKey: 'month_2027-01', verify: VERIFY_OK,
+        sharing: { owner: { status: 'shared', at: '2027-01-02T11:00:00Z' } }
+    };
+    const d = deriveMonthSetup({
+        todayISO: '2027-01-02', currentSetup: janDoc, nextSetup: null,
+        currentSheetExists: true, endpointConfigured: true,
+        actorRole: 'super_admin'
+    });
+    assert.equal(d.targetKey, '2027-02');
+    assert.equal(d.shareTargets.length, 1);
+    assert.equal(d.shareTargets[0].monthKey, '2027-01');
+    assert.equal(d.shareTargets[0].canShare, true);
+    assert.equal(d.shareTargets[0].recipients[0].statusLabel, 'Shared');
+    assert.equal(d.shareTargets[0].recipients[1].statusLabel, 'Not shared');
+    const manager = deriveMonthSetup({
+        todayISO: '2027-01-02', currentSetup: janDoc, nextSetup: null,
+        currentSheetExists: true, endpointConfigured: true,
+        actorRole: 'manager'
+    });
+    assert.equal(manager.shareTargets[0].canShare, false);
+
+    const payload = buildMonthSharePayload({
+        monthKey: '2027-01', recipient: 'manager', actor
+    });
+    assert.equal(payload.action, 'monthShare');
+    assert.equal(payload.recipient, 'manager');
+    assert.ok(!('email' in payload));
+    assert.equal(buildMonthSharePayload({
+        monthKey: '2027-01', recipient: 'anyone@example.com', actor
+    }), null);
+    assert.equal(parseMonthShareResult({
+        ok: true, shared: true, monthKey: '2027-01',
+        recipient: 'manager', permission: 'viewer'
+    }, '2027-01', 'manager').email, 'rajumdnurunnobi@gmail.com');
+    assert.equal(parseMonthShareResult({
+        ok: true, shared: true, recipient: 'manager', permission: 'editor'
+    }, '2027-01', 'manager').ok, false);
+
+    const sharedDoc = buildMonthSetupDoc({
+        nextKey: '2027-01', currentKey: '2026-12', status: 'active',
+        actor, at: '2027-01-02T12:00:00.000Z', previous: janDoc,
+        shareResult: { recipient: 'manager' }
+    });
+    assert.equal(sharedDoc.sharing.owner.status, 'shared');
+    assert.equal(sharedDoc.sharing.manager.permission, 'viewer');
+    const audit = buildMonthAudit({
+        act: 'share-manager', nextKey: '2027-01', status: 'active',
+        actor, at: '2027-01-02T12:00:00.000Z'
+    });
+    assert.match(audit.key, /^share-manager_2027-01_\d{14}$/);
 });
 
 // ---- Script contract: both .gs files in one project scope, as deployed ----
@@ -356,6 +421,52 @@ test('script: dispatch reaches mtExecuteRollover_ path, duplicate returns existi
     assert.match(src, /skipLock: true/); // doPost already holds the lock
 });
 
+test('script: monthShare Admin only, fixed permission, verified', () => {
+    const ctx = loadScripts();
+    const calls = [];
+    const env = {
+        secret: SECRET,
+        monthShare: (monthKey, recipientKey, recipient) => {
+            calls.push([monthKey, recipientKey, recipient.email, recipient.permission]);
+            return {
+                targetName: 'Jan 2027',
+                url: 'https://docs.google.com/spreadsheets/d/jan',
+                editors: recipientKey === 'owner' ? [recipient.email] : [],
+                viewers: recipientKey === 'manager' ? [recipient.email] : []
+            };
+        }
+    };
+    const sharePayload = (extra = {}) => monthPayload({
+        action: 'monthShare', recipient: 'owner', ...extra
+    });
+    assert.match(ctx.eodExecute_(sharePayload({
+        actor: { uid: 'u2', name: 'Manager', role: 'manager' }
+    }), env).error, /Admin only/);
+    assert.match(ctx.eodExecute_(sharePayload({
+        actor: { uid: 'u3', name: 'Owner', role: 'owner' }
+    }), env).error, /Admin only/);
+    assert.match(ctx.eodExecute_(sharePayload({
+        recipient: 'anyone@example.com'
+    }), env).error, /Invalid share recipient/);
+    assert.equal(calls.length, 0);
+    const owner = ctx.eodExecute_(sharePayload(), env);
+    assert.equal(owner.shared, true);
+    assert.equal(owner.permission, 'editor');
+    const manager = ctx.eodExecute_(sharePayload({ recipient: 'manager' }), env);
+    assert.equal(manager.permission, 'viewer');
+    assert.deepEqual(calls, [
+        ['2027-01', 'owner', 'Grambanglarsp477@gmail.com', 'editor'],
+        ['2027-01', 'manager', 'rajumdnurunnobi@gmail.com', 'viewer']
+    ]);
+    const monthly = read('apps-script/MonthlyTemplateAndCalc.gs');
+    assert.doesNotMatch(monthly, /preserveSharing|preserveEditors/);
+    const eod = read('apps-script/EodSubmit.gs');
+    assert.match(eod, /action === 'monthShare'/);
+    assert.match(eod, /file\.addEditor\(recipient\.email\)/);
+    assert.match(eod, /file\.removeEditor\(recipient\.email\)/);
+    assert.match(eod, /file\.addViewer\(recipient\.email\)/);
+});
+
 test('script: source guard + lightweight probe', () => {
     const ctx = loadScripts();
     let calls = 0;
@@ -424,6 +535,11 @@ test('store + UI + wiring contract', () => {
     assert.match(ui, /d\.canRollback \? `<div class="ms-guide">/);
     assert.match(ui, /rollbackSourceLabel/);
     assert.match(store, /targetKey: plan\.monthKey/); // rollback saves Jan doc, not Feb
+    assert.match(store, /shareMonthSheet/);
+    assert.match(store, /assertShareActor/);
+    assert.match(ui, /Share .* sheet · Optional/);
+    assert.match(ui, /Admin only\. Nothing is shared automatically\./);
+    assert.match(ui, /data-ms-share/);
     assert.ok(!ui.includes('prompt('), 'no prompt dialogs');
     for (const banned of ['setDoc', 'updateDoc', 'runTransaction']) {
         assert.ok(!ui.includes(banned), `ui must not use ${banned}`);
@@ -437,4 +553,6 @@ test('store + UI + wiring contract', () => {
     assert.match(rules, /match \/month_setups\/\{monthKey\}/);
     assert.match(rules, /match \/month_setups\/\{monthKey\}\/audit\/\{auditId\}/);
     assert.match(rules, /'month_' \+ monthKey/);
+    assert.match(rules, /share-owner/);
+    assert.match(rules, /unchanged\(\['sharing'\]\) \|\| isAdmin\(\)/);
 });

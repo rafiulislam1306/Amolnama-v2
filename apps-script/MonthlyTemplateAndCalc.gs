@@ -119,9 +119,6 @@ function mtPreChecks_(year, month, state) {
       }
     });
   }
-  if (!state.editors || !state.editors.length) {
-    warnings.push('No editors found to preserve.');
-  }
   return { errors: errors, warnings: warnings };
 }
 
@@ -144,37 +141,17 @@ function mtVerify_(input) {
       matched++;
     }
   });
-  var editorsBefore = input.editorsBefore || [];
-  var editorsAfter = {};
-  (input.editorsAfter || []).forEach(function (e) {
-    editorsAfter[mtClean_(e).toLowerCase()] = true;
-  });
-  var missingEditors = editorsBefore.filter(function (e) {
-    return !editorsAfter[mtClean_(e).toLowerCase()];
-  });
-  var viewersAfter = {};
-  (input.viewersAfter || []).forEach(function (e) {
-    viewersAfter[mtClean_(e).toLowerCase()] = true;
-  });
-  // A source viewer preserved as editor also counts as preserved.
-  var missingViewers = (input.viewersBefore || []).filter(function (e) {
-    var key = mtClean_(e).toLowerCase();
-    return !viewersAfter[key] && !editorsAfter[key];
-  });
+  // Sharing is optional and Admin-only from the app after create /
+  // activate. Create never auto-shares, so source editors/viewers
+  // are not a verification requirement.
+  var missingEditors = [];
+  var missingViewers = [];
   var hiddenDailyTabs = mtNum_(input.hiddenDailyTabs);
   var failed = mismatches.length > 0
     || mtNum_(input.formulaMismatches) > 0
     || hiddenDailyTabs > 0
-    || input.protectionOk === false
-    || missingEditors.length > 0
-    || missingViewers.length > 0;
+    || input.protectionOk === false;
   var warnings = (input.warnings || []).slice();
-  if (missingEditors.length) {
-    warnings.push('Editors not preserved: ' + missingEditors.join(', ') + '.');
-  }
-  if (missingViewers.length) {
-    warnings.push('Viewers not preserved: ' + missingViewers.join(', ') + '.');
-  }
   return {
     status: failed ? 'Failed' : (warnings.length ? 'Warnings' : 'Done'),
     openingMatched: matched,
@@ -256,7 +233,7 @@ function mtOnEditPlan_(input) {
 // copy: {
 //   name, url,
 //   rebuildDailyTabs(year, month), writeOpeningBalances(opening, year, month),
-//   preserveEditors(editors), protectDailyTabs(editors),
+//   protectDailyTabs(owner),
 //   readOpeningBalances() -> [{item,qty}],
 //   countFormulaMismatches() -> number, checkProtection() -> bool,
 //   getEditors() -> [emails], log(rowArray),
@@ -284,13 +261,7 @@ function mtExecuteRollover_(year, month, env) {
     // Copy only from here. Source is never modified.
     copy.rebuildDailyTabs(year, month);
     copy.writeOpeningBalances(state.opening, year, month);
-    if (copy.preserveSharing) {
-      copy.preserveSharing({
-        editors: state.editors || [], viewers: state.viewers || []
-      });
-    } else {
-      copy.preserveEditors(state.editors || []);
-    }
+    // No auto-share: Admin may share optionally from the app later.
     copy.protectDailyTabs(state.owner || '');
 
     var verify = mtVerify_({
@@ -514,24 +485,6 @@ function mtGasCopy_(file, ss) {
       }
       SpreadsheetApp.flush();
     },
-    preserveEditors: function (editors) {
-      if (editors && editors.length) file.addEditors(editors);
-    },
-    preserveSharing: function (sharing) {
-      var editors = (sharing && sharing.editors) || [];
-      var viewers = (sharing && sharing.viewers) || [];
-      // Exact roles: source editors stay editors, source viewers
-      // (manager/owner view) stay viewers. Owner already owns copy.
-      if (editors.length) file.addEditors(editors);
-      var editorKeys = {};
-      editors.forEach(function (e) {
-        editorKeys[mtClean_(e).toLowerCase()] = true;
-      });
-      var onlyViewers = viewers.filter(function (e) {
-        return !editorKeys[mtClean_(e).toLowerCase()];
-      });
-      if (onlyViewers.length) file.addViewers(onlyViewers);
-    },
     protectDailyTabs: function (ownerEmail) {
       var owner = mtClean_(ownerEmail)
         || (file.getOwner() ? file.getOwner().getEmail() : '');
@@ -735,13 +688,9 @@ function mtExistingMonthResult_(year, month, sourceSsIn) {
   var copyFile = files[0];
   var copySs = SpreadsheetApp.openById(copyFile.getId());
   var copy = mtGasCopy_(copyFile, copySs);
-  // Repair workbooks created before daily tabs were unhidden,
-  // sharing was preserved, or I70 was editable.
+  // Repair workbooks created before daily tabs were unhidden or
+  // I70 was editable. Never auto-share an existing workbook.
   copy.showDailyTabs();
-  copy.preserveSharing({
-    editors: sourceFile.getEditors().map(function (u) { return u.getEmail(); }),
-    viewers: sourceFile.getViewers().map(function (u) { return u.getEmail(); })
-  });
   copy.protectDailyTabs(
     sourceFile.getOwner() ? sourceFile.getOwner().getEmail() : '');
   var warnings = [];

@@ -5,6 +5,14 @@
 // No Firestore reads/writes (Spark free tier).
 export const UPDATE_NOTICES = [
     {
+        id: '2027-01-02-month-optional-share',
+        date: '2027-01-02',
+        lines: [
+            'Month sheet sharing is optional and Admin only.',
+            'Nothing is shared automatically when a sheet is created or activated.'
+        ]
+    },
+    {
         id: '2027-01-02-month-rollback-protection',
         date: '2027-01-02',
         lines: [

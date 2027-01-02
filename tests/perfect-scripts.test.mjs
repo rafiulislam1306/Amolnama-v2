@@ -538,9 +538,6 @@ function rolloverEnv({ duplicate = false, verifyFail = false, lock = true, hidde
     name: 'Jan 2027', url: 'https://example.invalid/jan',
     rebuildDailyTabs: () => calls.push('rebuild'),
     writeOpeningBalances: () => calls.push('opening'),
-    preserveEditors: (editors) => calls.push(`editors:${editors.length}`),
-    preserveSharing: ({ editors, viewers }) =>
-      calls.push(`share:${editors.length}:${viewers.length}`),
     protectDailyTabs: (owner) => calls.push(`protect:${owner}`),
     readOpeningBalances: () => (verifyFail
       ? [{ item: 'No. 1 Plan', qty: 1 }]
@@ -591,7 +588,7 @@ test('Monthly: pre-checks, duplicate block, lock, copy-only, verify report, log'
   assert.match(ok.report, /Daily tabs: visible/);
   assert.equal(ok.verify.hiddenDailyTabs, 0);
   assert.deepEqual(r.calls, [
-    'copy:Jan 2027', 'rebuild', 'opening', 'share:1:2', 'protect:eric@example.com',
+    'copy:Jan 2027', 'rebuild', 'opening', 'protect:eric@example.com',
     'log:rollover:done', 'unlock'
   ]);
 
@@ -653,7 +650,7 @@ test('Monthly daily tabs: hidden template copies are shown and existing books re
   assert.match(eod, /function eodShowDailyTabs_\(ss\)/);
   assert.match(eod, /showDailyTabs: function \(\) \{ return eodShowDailyTabs_\(ss\); \}/);
   assert.match(monthly, /'A39:C53', 'A57:D66', 'I70'/);
-  assert.match(monthly, /file\.addViewers\(onlyViewers\)/);
+  assert.doesNotMatch(monthly, /preserveSharing|file\.addViewers/); // no auto-share
   assert.match(monthly, /protection\.removeEditors\(others\)/);
   assert.match(monthly, /if \(!isDaily\) \{[\s\S]{0,500}setWarningOnly\(true\)/);
   assert.match(monthly, /function mtRepairWorkbookProtection_\(ss\)/);

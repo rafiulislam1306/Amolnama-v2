@@ -34,9 +34,11 @@ import { endpointConfig } from '../utils/sheet-endpoint.js';
 import { getBusinessISODate } from '../utils/helpers.js';
 import {
     buildMonthAudit, buildMonthRolloverPayload, buildMonthSetupDoc,
-    buildMonthStatusPayload, canManageMonthSetup, deriveMonthSetup,
-    monthContext, monthSetupPath, normalizeSetupDoc, parseMonthResult,
-    planActivate, planCreate, planRollback
+    buildMonthSharePayload, buildMonthStatusPayload, canManageMonthSetup,
+    canShareMonthSetup, deriveMonthSetup, monthContext, monthLabel,
+    monthSetupPath, monthShareRecipient, normalizeSetupDoc, parseMonthKey,
+    parseMonthResult, parseMonthShareResult, planActivate, planCreate,
+    planRollback, previousMonthKey
 } from './month-setup.js';
 
 export class MonthSetupError extends Error {
@@ -55,6 +57,13 @@ export function currentActor() {
         name: AppState.userNickname || AppState.userDisplayName || 'Unknown',
         role: normalizeRole(AppState.currentUserRole)
     };
+}
+
+function assertShareActor(actor) {
+    assertActor(actor);
+    if (!canShareMonthSetup(actor.role)) {
+        throw new MonthSetupError('Admin only.');
+    }
 }
 
 function assertActor(actor) {
@@ -187,7 +196,8 @@ export async function loadMonthSetup(ctx = {}) {
             currentKey: monthCtx.currentKey, currentSetup, nextSetup,
             currentSheetExists, lastDayState, previousLastDayState,
             endpointConfigured: config.configured,
-            newEndpointConfirmed: ctx.newEndpointConfirmed === true
+            newEndpointConfirmed: ctx.newEndpointConfirmed === true,
+            actorRole: actor.role
         });
         return {
             ...monthCtx,
@@ -377,6 +387,76 @@ async function transition(ctx, act) {
             return { setup, plan };
         } catch (error) {
             throw wrap(error, 'Could not save Month Setup. Nothing changed.');
+        }
+    });
+}
+
+// Optional Admin-only sharing after create/activate. Create and
+// Activate never call this. The script owns the fixed recipient
+// emails/permissions; the app sends only owner|manager.
+export async function shareMonthSheet(ctx = {}) {
+    const actor = ctx.actor || currentActor();
+    assertShareActor(actor);
+    const parsed = parseMonthKey(ctx.monthKey);
+    const recipient = monthShareRecipient(ctx.recipient);
+    if (!parsed || !recipient) throw new MonthSetupError('Share target not found.');
+    const config = ctx.config || endpointConfig(AppState);
+    if (!config.configured) throw new MonthSetupError(config.error);
+    return guard(`month-share_${parsed.key}_${recipient.key}`, async () => {
+        const loaded = await loadMonthSetup({ ...ctx, actor, config });
+        const target = loaded.derived.shareTargets
+            .find(row => row.monthKey === parsed.key);
+        if (!target) {
+            throw new MonthSetupError('Create the month sheet first.');
+        }
+        const payload = buildMonthSharePayload({
+            monthKey: parsed.key, recipient: recipient.key, actor
+        });
+        const data = await postMonthEndpoint(config, payload,
+            { fetchImpl: ctx.fetchImpl, timeoutMs: 60000 });
+        const result = parseMonthShareResult(data, parsed.key, recipient.key);
+        if (!result.ok) {
+            throw new MonthSetupError(scrub(result.error, config.secret));
+        }
+        const at = new Date().toISOString();
+        const setupRef = doc(db, monthSetupPath(parsed.key));
+        const audit = buildMonthAudit({
+            act: `share-${recipient.key}`,
+            nextKey: parsed.key,
+            status: target.status,
+            actor,
+            at,
+            result: `${recipient.label} · ${recipient.permissionLabel}`
+        });
+        const auditRef = doc(db,
+            `${monthSetupPath(parsed.key)}/audit/${audit.key}`);
+        try {
+            const setup = await runTransaction(db, async (txn) => {
+                const [setupSnap, auditSnap] = await Promise.all([
+                    txn.get(setupRef), txn.get(auditRef)
+                ]);
+                if (!setupSnap.exists()) {
+                    throw new MonthSetupError('Month sheet state not found.');
+                }
+                const previous = setupSnap.data();
+                const docData = buildMonthSetupDoc({
+                    nextKey: parsed.key,
+                    currentKey: previous.fromMonthKey
+                        || previousMonthKey(parsed.key),
+                    status: previous.status,
+                    actor,
+                    at,
+                    previous,
+                    shareResult: result
+                });
+                txn.set(setupRef, docData);
+                if (!auditSnap.exists()) txn.set(auditRef, audit.doc);
+                return normalizeSetupDoc(docData, parsed.key);
+            });
+            return { setup, result, monthLabel: monthLabel(parsed.key) };
+        } catch (error) {
+            throw wrap(error,
+                'Sheet shared, status not saved. Tap Share again — safe to repeat.');
         }
     });
 }

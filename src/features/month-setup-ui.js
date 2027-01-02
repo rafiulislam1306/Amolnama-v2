@@ -12,7 +12,8 @@ import { AppState } from '../core/state.js';
 import { escapeHtml, getBusinessISODate } from '../utils/helpers.js';
 import { endpointConfig } from '../utils/sheet-endpoint.js';
 import {
-    canManageMonthSetup, deriveMonthSetup, isMonthSetupEnabled, monthContext
+    canManageMonthSetup, canShareMonthSetup, deriveMonthSetup,
+    isMonthSetupEnabled, monthContext
 } from './month-setup.js';
 
 export { isMonthSetupEnabled };
@@ -47,6 +48,16 @@ const STYLE = `<style>
 .ms-notice{margin-top:12px;border:1px solid #15803d;border-radius:12px;padding:12px;color:#15803d;font-weight:700}
 .ms-meta{color:var(--text-secondary);font-size:.84rem;font-weight:600;margin-top:10px}
 .ms-meta a{color:#0369a1;font-weight:800}
+.ms-share{border:1px solid var(--border-color);border-radius:12px;padding:10px 14px;margin-top:12px}
+.ms-share h4{margin:0 0 4px;font-size:.92rem}
+.ms-share-row{display:flex;align-items:center;gap:10px;min-height:52px}
+.ms-share-row+.ms-share-row{border-top:1px solid var(--border-color)}
+.ms-share-main{min-width:0;flex:1}
+.ms-share-name{font-weight:800;font-size:.92rem}
+.ms-share-detail{color:var(--text-secondary);font-size:.8rem;font-weight:600;overflow-wrap:anywhere}
+.ms-share-status{font-size:.8rem;font-weight:800;white-space:nowrap}
+.ms-share button{min-height:44px;border-radius:10px;padding:0 14px;font-weight:800;cursor:pointer;border:1px solid var(--border-color);background:var(--surface-color);color:var(--text-primary)}
+.ms-share button:disabled{opacity:.45;cursor:default}
 .ms-card button:focus-visible,.ms-card input:focus-visible{outline:3px solid #15803d;outline-offset:2px}
 .ms-embedded{color:var(--text-primary)}
 .ms-embedded button:focus-visible,.ms-embedded input:focus-visible{outline:3px solid #15803d;outline-offset:2px}
@@ -93,7 +104,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
     let busy = false;
     let error = '';
     let notice = '';
-    let confirmAction = ''; // 'create' | 'activate' | 'rollback'
+    let confirmAction = ''; // create|activate|rollback|share:month:recipient
     let newEndpointConfirmed = false;
 
     const derived = () => deriveMonthSetup({
@@ -104,7 +115,8 @@ export function initMonthSetupCard({ embedded = false } = {}) {
         lastDayState: loaded ? loaded.lastDayState : null,
         previousLastDayState: loaded ? loaded.previousLastDayState : null,
         endpointConfigured: endpointConfig(AppState).configured,
-        newEndpointConfirmed
+        newEndpointConfirmed,
+        actorRole: AppState.currentUserRole
     });
 
     function headerSummary(d) {
@@ -124,11 +136,19 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             ${step.detail ? `<span class="detail">${escapeHtml(step.detail)}</span>` : ''}
         </li>`).join('');
         const verify = setup && setup.verify;
-        const confirmLabel = {
-            create: `Confirm create ${d.targetLabel}`,
-            activate: `Confirm activate ${d.targetLabel}`,
-            rollback: `Confirm rollback to ${d.rollbackSourceLabel}`
-        }[confirmAction];
+        const shareConfirm = /^share:(\d{4}-\d{2}):(owner|manager)$/
+            .exec(confirmAction || '');
+        const shareConfirmTarget = shareConfirm
+            ? d.shareTargets.find(row => row.monthKey === shareConfirm[1]) : null;
+        const shareConfirmRecipient = shareConfirmTarget
+            ? shareConfirmTarget.recipients.find(r => r.key === shareConfirm[2]) : null;
+        const confirmLabel = shareConfirmRecipient
+            ? `Confirm share ${shareConfirmTarget.label} to ${shareConfirmRecipient.label}`
+            : {
+                create: `Confirm create ${d.targetLabel}`,
+                activate: `Confirm activate ${d.targetLabel}`,
+                rollback: `Confirm rollback to ${d.rollbackSourceLabel}`
+            }[confirmAction];
 
         // Row status in Manager Tools (no extra reads).
         try {
@@ -136,6 +156,20 @@ export function initMonthSetupCard({ embedded = false } = {}) {
                 detail: { label: loaded ? d.statusLabel : 'Check' }
             }));
         } catch (_) { /* status stays Check */ }
+        const shareSection = canShareMonthSetup(AppState.currentUserRole)
+            && d.shareTargets.length ? d.shareTargets.map(target => `
+            <div class="ms-share" aria-label="Optional sharing ${escapeHtml(target.label)}">
+                <h4>Share ${escapeHtml(target.label)} sheet · Optional</h4>
+                <div class="ms-share-detail">Admin only. Nothing is shared automatically.</div>
+                ${target.recipients.map(recipient => `<div class="ms-share-row">
+                    <div class="ms-share-main">
+                        <div class="ms-share-name">${escapeHtml(recipient.label)} · ${escapeHtml(recipient.permissionLabel)}</div>
+                        <div class="ms-share-detail">${escapeHtml(recipient.email)}</div>
+                    </div>
+                    <span class="ms-share-status ${recipient.shared ? 'ms-ok' : 'ms-warn'}">${escapeHtml(recipient.statusLabel)}</span>
+                    <button type="button" data-ms-share="${escapeHtml(target.monthKey)}:${escapeHtml(recipient.key)}" ${target.canShare && !busy ? '' : 'disabled'}>${recipient.shared ? 'Share again' : `Share ${escapeHtml(recipient.label)}`}</button>
+                </div>`).join('')}
+            </div>`).join('') : '';
         root.innerHTML = `${STYLE}
         <div class="${embedded ? 'ms-embedded' : 'ms-card'}" data-ms-card data-ms-open="${cardOpen}">
             ${embedded ? '' : `<button type="button" class="ms-head" data-ms-toggle aria-expanded="${cardOpen}">
@@ -157,6 +191,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             ${verify ? `<div class="ms-meta">Opening ${verify.openingMatched}/${verify.openingTotal} matched · Formula mismatches ${verify.formulaMismatches} · Protection ${verify.protectionOk ? 'OK' : 'check needed'}${setup.duplicate ? ' · Existing sheet' : ''}</div>` : ''}
             ${setup && setup.url ? `<div class="ms-meta"><a href="${escapeHtml(setup.url)}" target="_blank" rel="noopener noreferrer">Open ${escapeHtml(setup.targetName)} sheet</a></div>` : ''}
             ${setup && setup.updatedBy ? `<div class="ms-meta">Last: ${escapeHtml(d.statusLabel)} · ${escapeHtml(setup.updatedBy.name || '')} · ${escapeHtml(String(setup.updatedAt || '').slice(0, 16).replace('T', ' '))}</div>` : ''}
+            ${shareSection}
             ${d.canRollback ? `<div class="ms-guide">
                 <h4>Rollback</h4>
                 <ol>
@@ -248,6 +283,12 @@ export function initMonthSetupCard({ embedded = false } = {}) {
         root.querySelector('[data-ms-rollback]')?.addEventListener('click', () => {
             if (d.canRollback) { confirmAction = 'rollback'; render(); }
         });
+        root.querySelectorAll('[data-ms-share]')?.forEach(button => {
+            button.addEventListener('click', () => {
+                confirmAction = `share:${button.dataset.msShare}`;
+                render();
+            });
+        });
         root.querySelector('[data-ms-cancel]')?.addEventListener('click', () => {
             confirmAction = '';
             render();
@@ -263,6 +304,10 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             } else if (confirmAction === 'activate') {
                 act(store => store.activateMonthSetup({ todayISO, newEndpointConfirmed }),
                     `${now.targetLabel} Active`);
+            } else if (confirmAction.startsWith('share:')) {
+                const [, monthKey, recipient] = confirmAction.split(':');
+                act(store => store.shareMonthSheet({ todayISO, monthKey, recipient }),
+                    'Sheet shared');
             } else if (confirmAction === 'rollback') {
                 act(store => store.rollbackMonthSetup({ todayISO }),
                     `Rolled back to ${now.rollbackSourceLabel}.`);
