@@ -4597,3 +4597,105 @@ header { box-shadow: var(--shadow-sm); }
   border-radius: 12px; padding: 13px 14px; margin-top: 14px;
   font-weight: 800; color: var(--text-primary);
 }
+
+/* Center V1 (approved preview): one phone-width column.
+   Header, Handover, Manager Tools, Today, Items, Floor Stock,
+   Month Setup, then search + transactions last. */
+#tab-report { box-sizing: border-box; }
+.center-head {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 10px; margin: 6px 2px 12px;
+}
+.center-head h2 { margin: 0; font-size: 1.5rem; font-weight: 900; color: var(--text-primary); }
+.center-date-wrap { display: flex; align-items: center; gap: 8px; flex: none; }
+.center-date-pill { position: relative; }
+#financial-date-label {
+  min-height: 44px; box-sizing: border-box;
+  display: flex; align-items: center; gap: 6px;
+  background: var(--surface-color); border: 1px solid var(--border-color);
+  border-radius: 999px; padding: 9px 13px;
+  font-size: 0.82rem; font-weight: 800; color: var(--text-primary);
+  white-space: nowrap; cursor: pointer;
+}
+.center-date-pill input[type="date"] {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  opacity: 0; cursor: pointer; margin: 0;
+}
+.center-card, .center-today-card {
+  background: var(--surface-color); border: 1px solid var(--border-color);
+  border-radius: 18px; margin-bottom: 10px; overflow: hidden;
+  box-shadow: 0 2px 8px rgba(15, 40, 70, 0.04); box-sizing: border-box;
+}
+.center-card-head {
+  width: 100%; min-height: 60px; border: 0; background: none;
+  font: inherit; display: flex; align-items: center; gap: 10px;
+  padding: 14px 16px; text-align: left; cursor: pointer;
+  color: var(--text-primary); box-sizing: border-box;
+}
+.center-card-title { font-size: 1rem; font-weight: 800; }
+.center-card-sum {
+  margin-left: auto; font-weight: 800; color: var(--text-secondary);
+  white-space: nowrap; font-size: 0.92rem;
+}
+.center-chev {
+  width: 18px; height: 18px; flex: none; color: #94a3b8;
+  transition: transform 0.2s ease;
+}
+.center-card-head[aria-expanded="true"] .center-chev { transform: rotate(180deg); }
+.center-card-head:focus-visible, .center-expected:focus-visible {
+  outline: 3px solid #15803d; outline-offset: -3px;
+}
+.center-card-body { border-top: 1px solid var(--border-color); padding: 6px 16px 12px; }
+.center-card-body[hidden] { display: none; }
+.center-today-card { padding: 16px; }
+.center-today-head {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 10px; margin-bottom: 12px;
+}
+.center-today-head h3 { margin: 0; font-size: 1rem; font-weight: 800; color: var(--text-primary); }
+.center-pdf-btn {
+  background: rgba(var(--accent-rgb, 51, 144, 236), 0.08);
+  border: 1px solid rgba(var(--accent-rgb, 51, 144, 236), 0.25);
+  border-radius: 12px; width: 38px; height: 38px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--accent-color); cursor: pointer;
+}
+.center-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.center-num {
+  background: var(--bg-color); border-radius: 13px;
+  padding: 11px 6px; text-align: center; min-width: 0;
+}
+.center-num small {
+  display: block; color: var(--text-secondary); font-weight: 800;
+  font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em;
+}
+.center-num strong {
+  display: block; margin-top: 5px; font-size: 1rem; font-weight: 800;
+  color: var(--text-primary); overflow-wrap: anywhere;
+}
+.center-expected {
+  width: 100%; display: flex; justify-content: space-between; align-items: center;
+  gap: 10px; margin-top: 12px; padding: 13px;
+  background: var(--warning-bg, #fffbeb);
+  border: 1px solid var(--warning-border, #fde68a); border-radius: 13px;
+  font: inherit; cursor: pointer; color: var(--text-primary); box-sizing: border-box;
+}
+.center-expected .center-expected-label { font-weight: 800; }
+.center-expected .center-expected-value {
+  font-size: 1.25rem; font-weight: 900; color: var(--warning-text, #b45309);
+  white-space: nowrap; margin-left: auto;
+}
+.center-expected[aria-expanded="true"] .center-chev { transform: rotate(180deg); }
+.center-cash-actions { margin-top: 10px; }
+.center-cash-actions-row {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 10px; padding: 4px 2px 10px; font-weight: 800; color: var(--text-primary);
+}
+#report-last-synced { margin: 0 2px 10px !important; }
+@media (min-width: 760px) {
+  /* Center stays one column (V1), centred at phone-plus width. */
+  #tab-report.active {
+    display: block !important; max-width: 600px;
+    margin: 0 auto; width: 100%; box-sizing: border-box;
+  }
+}

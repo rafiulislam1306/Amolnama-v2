@@ -2,7 +2,8 @@ import { collection, query, where, getDocs, onSnapshot, doc, getDoc } from "fire
 import { renderLiveFloorTab, autoHealDeskOrphanedTransactions, ensureFreshTodaySession } from './desk.js';
 import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
-import { getStrictDate, getBusinessISODate, formatToGBDate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, num, roundMoney, debounce } from '../utils/helpers.js';
+import { getStrictDate, getBusinessISODate, formatToGBDate, isViewingHistoricalDate, escapeHtml, escapeJsSingleQuote, safeStorageGetJson, num, roundMoney, debounce, centerDateLabel } from '../utils/helpers.js';
+export { centerDateLabel };
 import { isSessionForDate, txBelongsToDeskOnDate, isDesklessTransaction } from '../utils/session-guard.js';
 import { showAppAlert, showFlashMessage, openModal } from '../utils/ui-helpers.js';
 import { getPhysicalItems, getNormalizedTrackAs, getOpeningStockFor } from './inventory.js';
@@ -26,6 +27,7 @@ import {
 import {
     classifyCashAction, isDeviceSaleTx
 } from './cash-actions.js';
+import { isManagerRole } from '../utils/roles.js';
 
 const userCurrency = '৳';
 // Coerce type-confused stored values (audit P0-3) and cap at paisa precision.
@@ -159,13 +161,14 @@ export function updateLastSyncedDisplay({ offline = false } = {}) {
     }
     let el = document.getElementById('report-last-synced');
     if (!el) {
-        const anchor = document.getElementById('report-profile-card-container');
+        const anchor = document.getElementById('cash-handover-root')
+            || document.getElementById('report-profile-card-container');
         if (!anchor || !anchor.parentNode || typeof anchor.parentNode.insertBefore !== 'function') return;
         el = document.createElement('div');
         el.id = 'report-last-synced';
         el.setAttribute('role', 'status');
         el.setAttribute('aria-live', 'polite');
-        el.style.cssText = 'font-size: 0.72rem; font-weight: 600; color: var(--text-secondary); margin: 0 0 8px 0;';
+        el.style.cssText = 'font-size: 0.72rem; font-weight: 600; color: var(--text-secondary); margin: 0 2px 10px;';
         anchor.parentNode.insertBefore(el, anchor);
     }
     const timeText = lastSyncedAt
@@ -769,75 +772,53 @@ export async function renderPersonalReport() {
         `;
     }).join('');
     
+    // Today card (V1): Cash / MFS / ERS + Expected Cash, one card.
+    // Cash Actions detail stays one tap away on Expected Cash —
+    // Expected = Cash + Cash Actions, and PDF reads the same ids.
     const cardContainer = document.getElementById('report-profile-card-container');
     if (cardContainer) {
+        const isTodayView = targetDateStr === getStrictDate();
+        const signed = (v) => v < 0 ? `-৳${fmt(Math.abs(v))}` : `৳${fmt(v)}`;
         cardContainer.innerHTML = `
-            <div style="background: linear-gradient(135deg, var(--surface-strong), var(--surface-soft)); border: 1px solid var(--border-color); border-radius: 20px; padding: 22px 24px; box-shadow: var(--shadow-soft); display: flex; flex-direction: column; gap: 16px;">
-                <!-- 1. Header Section -->
-                <div style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
-                    <div style="display: flex; align-items: center; gap: 12px;">
-                        <div style="width: 42px; height: 42px; border-radius: 12px; background: rgba(99, 102, 241, 0.08); color: #6366f1; display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-shadow: 0 4px 12px rgba(99, 102, 241, 0.08);">
-                            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
-                        </div>
-                        <div><h3 style="margin: 0; font-size: 1.25rem; font-weight: 900; color: var(--text-primary); letter-spacing: -0.2px;">Center Report</h3><div style="font-size: 0.72rem; font-weight: 600; color: var(--text-secondary);">All agents · All desks</div></div>
-                    </div>
-                    <button type="button" onclick="downloadReportAsPDF('tab-report', 'Center_Report')" style="background: rgba(var(--accent-rgb, 51, 144, 236), 0.08); border: 1px solid rgba(var(--accent-rgb, 51, 144, 236), 0.25); border-radius: 12px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; color: var(--accent-color); cursor: pointer; transition: all 0.2s ease;" title="Download PDF" aria-label="Download PDF">
+            <section class="center-today-card" aria-label="Today">
+                <div class="center-today-head">
+                    <h3>${isTodayView ? 'Today' : escapeHtml(targetDateStr)}</h3>
+                    <button type="button" class="center-pdf-btn" onclick="downloadReportAsPDF('tab-report', 'Center_Report')" title="Download PDF" aria-label="Download PDF">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
                     </button>
                 </div>
-
-                <!-- 2. Ledger Statement List -->
-                <div style="display: flex; flex-direction: column; gap: 14px; border-top: 1px dashed var(--border-color); padding-top: 18px;">
-                    
-                    <!-- Cash Sales -->
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <span style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.3px;">Cash Sales</span>
-                        <span class="tabular-nums" style="font-size: 1.4rem; font-weight: 800; color: var(--success-text, #15803d);">${myCash >= 0 ? '+' : '-'}৳${fmt(Math.abs(myCash))}</span>
-                    </div>
-                    
-                    <!-- Cash Actions (Interactive Accordion) -->
-                    <div role="button" tabindex="0" aria-expanded="${centerCashActionsExpanded ? 'true' : 'false'}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none; padding: 4px 0;" onclick="toggleCenterCashActions()">
-                        <div style="display: flex; align-items: center; gap: 8px;">
-                            <span style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.3px;">Cash Actions</span>
-                            <svg id="center-cash-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-secondary); transition: transform 0.2s ease; transform: ${centerCashActionsExpanded ? 'rotate(180deg)' : 'rotate(0deg)'};"><polyline points="6 9 12 15 18 9"/></svg>
-                        </div>
-                        <span id="center-tot-drops" class="tabular-nums" style="font-size: 1.4rem; font-weight: 800; color: ${floorManagerDrops >= 0 ? 'var(--success-text, #15803d)' : 'var(--danger-text, #b91c1c)'};">
-                            ${floorManagerDrops >= 0 ? '+' : '-'}৳${fmt(Math.abs(floorManagerDrops))}
-                        </span>
-                    </div>
-
-                    <!-- Level 1: Inline Expandable Category Accordion -->
-                    <div id="center-cash-accordion" style="display: ${centerCashActionsExpanded ? 'flex' : 'none'}; flex-direction: column; gap: 8px; background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 14px; padding: 10px; margin-top: -4px;">
-                        ${categoriesHTML}
-                    </div>
-
-                    <div style="border-top: 1px solid var(--border-color); margin: 6px 0;"></div>
-
-                    <!-- Expected Cash Highlight Box -->
-                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: var(--warning-bg, rgba(245, 158, 11, 0.05)); border: 1.5px solid var(--warning-border); border-radius: 12px;">
-                        <span style="font-weight: 900; color: var(--warning-text, #b45309); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.8px; white-space: nowrap; flex-shrink: 0;">Expected Cash</span>
-                        <span id="center-tot-expected" class="tabular-nums" style="font-weight: 900; color: var(--warning-text, #b45309); font-size: 1.4rem; white-space: nowrap; display: inline-flex; align-items: baseline; gap: 4px;">৳${fmt(expectedCenterCash)}</span>
-                    </div>
+                <div class="center-nums">
+                    <div class="center-num"><small>Cash</small><strong id="tot-cash-sales" class="tabular-nums">${signed(myCash)}</strong></div>
+                    <div class="center-num"><small>MFS</small><strong id="tot-mfs" class="tabular-nums">${signed(myMfs)}</strong></div>
+                    <div class="center-num"><small>ERS</small><strong id="tot-ers" class="tabular-nums">${signed(myErsTotal)}</strong></div>
                 </div>
-            </div>
+                <button type="button" class="center-expected" aria-expanded="${centerCashActionsExpanded ? 'true' : 'false'}" aria-controls="center-cash-accordion" onclick="toggleCenterCashActions()">
+                    <span class="center-expected-label">Expected Cash</span>
+                    <span id="center-tot-expected" class="center-expected-value tabular-nums">${signed(expectedCenterCash)}</span>
+                    <svg id="center-cash-chevron" class="center-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: ${centerCashActionsExpanded ? 'rotate(180deg)' : 'rotate(0deg)'};"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div id="center-cash-accordion" class="center-cash-actions" style="display: ${centerCashActionsExpanded ? 'flex' : 'none'}; flex-direction: column; gap: 8px;">
+                    <div class="center-cash-actions-row">
+                        <span>Cash Actions</span>
+                        <span id="center-tot-drops" class="tabular-nums" style="color: ${floorManagerDrops >= 0 ? 'var(--success-text, #15803d)' : 'var(--danger-text, #b91c1c)'};">${floorManagerDrops >= 0 ? '+' : '-'}৳${fmt(Math.abs(floorManagerDrops))}</span>
+                    </div>
+                    ${categoriesHTML}
+                </div>
+            </section>
         `;
     }
 
-    // This screen aggregates every agent/desk — label the index heading honestly.
-    document.querySelectorAll('#tab-report h3').forEach(h => {
-        if (h.textContent.trim() === 'Sales Dashboard') h.textContent = 'Center Dashboard · All Agents';
-    });
     const setLiveTotal = (id, value, color) => {
         const el = document.getElementById(id);
         if (!el) return;
         el.setAttribute('aria-live', 'polite');
-        el.innerText = userCurrency + fmt(value);
+        el.innerText = value < 0 ? `-${userCurrency}${fmt(Math.abs(value))}` : userCurrency + fmt(value);
         if (color) el.style.color = color;
     };
     setLiveTotal('report-total-all', roundMoney(myCash + myMfs));
-    setLiveTotal('tot-cash-sales', myCash, 'var(--info-text)');
-    setLiveTotal('tot-mfs', myMfs, 'var(--success-text)');
-    setLiveTotal('tot-ers', myErsTotal, 'var(--warning-text)');
+    setLiveTotal('tot-cash-sales', myCash);
+    setLiveTotal('tot-mfs', myMfs);
+    setLiveTotal('tot-ers', myErsTotal);
 
 
 
@@ -860,10 +841,20 @@ export async function renderPersonalReport() {
         `;
     }
 
-    document.getElementById('inventory-list').innerHTML = invHTML || '<div class="report-row" style="color: var(--text-secondary); font-style: italic; padding: 12px 4px;">No Items Sold</div>';
+    const inventoryListEl = document.getElementById('inventory-list');
+    if (inventoryListEl) inventoryListEl.innerHTML = invHTML || '<div class="report-row" style="color: var(--text-secondary); font-style: italic; padding: 12px 4px;">No Items Sold</div>';
+    const itemsSummaryEl = document.getElementById('items-sold-summary');
+    if (itemsSummaryEl) {
+        const soldTotal = Object.values(myItemsSold).reduce((sum, qty) => sum + num(qty), 0);
+        itemsSummaryEl.textContent = `${fmt(soldTotal)} sold`;
+    }
 
     let floorStockSection = document.getElementById('floor-stock-section');
-    if (floorStockSection) floorStockSection.style.display = 'block';
+    if (floorStockSection) {
+        // V1: Floor Stock is manager-only; agents see no dead card.
+        floorStockSection.style.display = isManagerRole(AppState.currentUserRole)
+            && AppState.isApproved !== false ? '' : 'none';
+    }
 
     let liveStockHTML = `
             <div style="display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.2fr); gap: 4px; padding: 4px 4px 8px 4px; border-bottom: 2px solid var(--border-color); font-size: 0.7rem; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px;">
@@ -1047,7 +1038,8 @@ async function executeDownloadReportAsPDF(mode, prefix) {
     await new Promise(resolve => setTimeout(resolve, 250));
 
     try {
-        // 1. Gather Context Data
+        // 1. Gather Context Data (textContent: closed Center cards
+        // are hidden, and innerText reads empty for hidden nodes)
         let dateStr = formatToGBDate(document.getElementById('report-date-picker')?.value || getBusinessISODate());
         let rawTime = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
         let fileTimeStr = rawTime.replace(/ /g, '').replace(/:/g, '-'); 
@@ -1059,26 +1051,26 @@ async function executeDownloadReportAsPDF(mode, prefix) {
         let mfsTotal = "0", ersTotal = "0";
 
         if (mode === 'tab-desk') {
-            let rawDeskName = document.getElementById('desk-dashboard-title')?.innerText || 'My Desk';
+            let rawDeskName = document.getElementById('desk-dashboard-title')?.textContent?.trim() || 'My Desk';
             deskName = rawDeskName.replace(/\(My Drawer\)/i, '').trim();
-            agents = document.getElementById('desk-logged-agents')?.innerText || 'None';        
-            cashSales = document.getElementById('desk-tot-cash-sales')?.innerText?.replace('+ ', '')?.replace('৳', '') || "0";
-            mgrDrops = document.getElementById('desk-tot-manager')?.innerText?.replace('৳', '') || "0";
-            expected = document.getElementById('desk-tot-expected-cash')?.innerText?.replace('৳', '') || "0";
+            agents = document.getElementById('desk-logged-agents')?.textContent?.trim() || 'None';
+            cashSales = document.getElementById('desk-tot-cash-sales')?.textContent?.replace('+ ', '')?.replace('৳', '') || "0";
+            mgrDrops = document.getElementById('desk-tot-manager')?.textContent?.replace('৳', '') || "0";
+            expected = document.getElementById('desk-tot-expected-cash')?.textContent?.replace('৳', '') || "0";
             
             const mfsCard = document.getElementById('desk-tot-mfs');
             const ersCard = document.getElementById('desk-tot-ers');
-            mfsTotal = mfsCard ? mfsCard.innerText.replace('৳', '') : "0";
-            ersTotal = ersCard ? ersCard.innerText.replace('৳', '') : "0";
+            mfsTotal = mfsCard ? mfsCard.textContent.replace('৳', '') : "0";
+            ersTotal = ersCard ? ersCard.textContent.replace('৳', '') : "0";
         } else {
             deskName = "Center Ledger";
             
-            mgrDrops = document.getElementById('center-tot-drops')?.innerText?.replace('৳', '') || "0";
-            expected = document.getElementById('center-tot-expected')?.innerText?.replace('৳', '') || "0";
+            mgrDrops = document.getElementById('center-tot-drops')?.textContent?.replace('৳', '') || "0";
+            expected = document.getElementById('center-tot-expected')?.textContent?.replace('৳', '') || "0";
             
-            cashSales = document.getElementById('tot-cash-sales')?.innerText?.replace('৳', '') || "0";
-            mfsTotal = document.getElementById('tot-mfs')?.innerText?.replace('৳', '') || "0";
-            ersTotal = document.getElementById('tot-ers')?.innerText?.replace('৳', '') || "0";
+            cashSales = document.getElementById('tot-cash-sales')?.textContent?.replace('৳', '') || "0";
+            mfsTotal = document.getElementById('tot-mfs')?.textContent?.replace('৳', '') || "0";
+            ersTotal = document.getElementById('tot-ers')?.textContent?.replace('৳', '') || "0";
         }
 
         let safeDeskName = deskName.replace(/[^a-zA-Z0-9_-]+/g, '_');
@@ -1096,11 +1088,11 @@ async function executeDownloadReportAsPDF(mode, prefix) {
                     let bg = index % 2 === 0 ? '#ffffff' : '#f8fafc';
                     inventoryRowsText += `
                         <tr style="background-color: ${bg}; border-bottom: 1px solid #e2e8f0;">
-                            <td style="padding: 10px; font-weight: 600; color: #334155;">${escapeHtml(cols[0].innerText)}</td>
-                            <td style="padding: 10px; text-align: center; color: #64748b;">${escapeHtml(cols[1].innerText)}</td>
-                            <td style="padding: 10px; text-align: center; font-weight: bold; color: ${cols[2].innerText.includes('+') ? '#10b981' : (cols[2].innerText.includes('-') ? '#ef4444' : '#64748b')};">${escapeHtml(cols[2].innerText)}</td>
-                            <td style="padding: 10px; text-align: center; color: #f59e0b;">${escapeHtml(cols[3].innerText)}</td>
-                            <td style="padding: 10px; text-align: center; font-weight: bold; color: #0ea5e9;">${escapeHtml(cols[4].innerText)}</td>
+                            <td style="padding: 10px; font-weight: 600; color: #334155;">${escapeHtml(cols[0].textContent)}</td>
+                            <td style="padding: 10px; text-align: center; color: #64748b;">${escapeHtml(cols[1].textContent)}</td>
+                            <td style="padding: 10px; text-align: center; font-weight: bold; color: ${cols[2].textContent.includes('+') ? '#10b981' : (cols[2].textContent.includes('-') ? '#ef4444' : '#64748b')};">${escapeHtml(cols[2].textContent)}</td>
+                            <td style="padding: 10px; text-align: center; color: #f59e0b;">${escapeHtml(cols[3].textContent)}</td>
+                            <td style="padding: 10px; text-align: center; font-weight: bold; color: #0ea5e9;">${escapeHtml(cols[4].textContent)}</td>
                         </tr>`;
                 }
             });
@@ -1115,8 +1107,8 @@ async function executeDownloadReportAsPDF(mode, prefix) {
         
         if (soldRows && soldRows.length > 0) {
             soldRows.forEach((row, index) => {
-                let name = row.children[0]?.innerText;
-                let qty = row.children[1]?.innerText;
+                let name = row.children[0]?.textContent;
+                let qty = row.children[1]?.textContent;
                 if (name && qty && name !== 'No Items Sold' && name !== 'No items sold yet') {
                     hasItems = true;
                     let bg = index % 2 === 0 ? '#ffffff' : '#f8fafc';
@@ -1698,6 +1690,11 @@ export function syncHistoricalDateBanner() {
     if (todayBtn) {
         todayBtn.style.display = isHistorical ? 'inline-flex' : 'none';
     }
+    const financialLabel = document.getElementById('financial-date-label');
+    if (financialLabel && picker) {
+        const dateLabel = centerDateLabel(picker.value || getBusinessISODate());
+        financialLabel.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg> ${escapeHtml(dateLabel)}`;
+    }
 }
 
 export function returnToToday() {
@@ -1723,7 +1720,7 @@ export async function fetchTransactionsForDate({ forceRefresh = false } = {}) {
     }
     const targetDateStr = formatToGBDate(datePicker.value);
     const isToday = targetDateStr === getStrictDate();
-    const dateLabel = isToday ? 'Today' : targetDateStr;
+    const dateLabel = centerDateLabel(datePicker.value);
 
     const handleRender = () => {
         AppState.transactions.sort((a, b) => num(a.id) - num(b.id));

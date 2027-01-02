@@ -15,11 +15,11 @@ const loadStore = () => storePromise || (storePromise = import('./handover-store
 
 const STYLE = `<style>
 .ho-card{background:var(--surface-color);border:1px solid var(--border-color);border-radius:18px;padding:14px 16px;margin-bottom:104px;box-shadow:0 2px 10px rgba(15,23,42,.05);box-sizing:border-box}
-.ho-card.embedded{margin-bottom:16px}
+.ho-card.embedded{margin-bottom:10px}
 .ho-prog-row{display:flex;justify-content:flex-end;padding-bottom:4px}
 .ho-head{width:100%;min-height:44px;display:flex;align-items:center;gap:8px;background:none;border:0;padding:0;cursor:pointer;color:var(--text-primary);text-align:left;font:inherit}
-.ho-head h3{margin:0 auto 0 0;font-size:1.05rem}
-.ho-prog{font-weight:800;white-space:nowrap;font-size:.92rem}
+.ho-head h3{margin:0 auto 0 0;font-size:1rem;font-weight:800}
+.ho-prog{font-weight:800;white-space:nowrap;font-size:.92rem;color:var(--text-secondary)}
 .ho-chev{color:#94a3b8;display:inline-flex;width:24px;height:24px;flex:none;transition:transform .2s ease}
 .ho-head[aria-expanded="true"] .ho-chev{transform:rotate(180deg)}
 .ho-row{display:flex;align-items:center;gap:10px;min-height:44px;padding:2px 0;border-top:1px solid var(--border-color)}
@@ -96,6 +96,11 @@ export function initHandoverCard({ embedded = false, startClosed = false } = {})
         const mine = rowFor(me.uid);
         const done = s.rows.filter(r => ['approved', 'corrected'].includes(r.status)).length;
         const waiting = s.rows.length - done;
+        // Closed summary (V1): manager sees progress, agent own status.
+        const summaryText = manager
+            ? `${done}/${s.rows.length} approved`
+            : ['approved', 'corrected'].includes(mine?.status) ? '✓ Approved'
+            : mine?.status === 'declared' ? 'Declared' : 'Pending';
         const rows = manager ? s.rows.map((r, ri) => {
             const amount = r.receivedCash ?? r.declaredCash;
             const action = ['approved', 'corrected'].includes(r.status)
@@ -111,10 +116,10 @@ export function initHandoverCard({ embedded = false, startClosed = false } = {})
         root.innerHTML = `${STYLE}
         <div class="ho-card${embedded ? ' embedded' : ''}" data-ho-card data-ho-open="${cardOpen}">
             ${embedded && !startClosed
-                ? (manager ? `<div class="ho-prog-row"><span class="ho-prog">${done}/${s.rows.length} approved</span></div>` : '')
+                ? `<div class="ho-prog-row"><span class="ho-prog">${summaryText}</span></div>`
                 : `<button type="button" class="ho-head" data-ho-card-toggle aria-expanded="${cardOpen}">
                 <h3>Cash Handover</h3>
-                ${manager ? `<span class="ho-prog">${done}/${s.rows.length} approved</span>` : ''}
+                <span class="ho-prog">${summaryText}</span>
                 ${chevron}
             </button>`}
             ${error ? `<div class="ho-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}

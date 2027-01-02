@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { managerToolTabs, nextCenterMenuTab } from '../src/features/center-menu.js';
+import { managerToolTabs, nextCenterMenuTab, canSeeFloorStock } from '../src/features/center-menu.js';
 
 test('manager tools: Day Close first (daily), Stock In second (occasional)', () => {
     assert.deepEqual(managerToolTabs({ role: 'admin', eodEnabled: true }).map(t => t.label),
@@ -21,21 +21,81 @@ test('manager tools: agents see nothing, flag and approval preserved', () => {
     assert.deepEqual(managerToolTabs({ role: 'admin', eodEnabled: true, approved: false }), []);
 });
 
-test('center layout: handover prominent top, manager tools below, panels closed', () => {
+test('center V1 layout: exact approved order, closed cards, search last', () => {
     const html = fs.readFileSync('index.html', 'utf8');
-    const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="admin-report-toggle-wrapper"'));
-    assert.ok(center.indexOf('id="cash-handover-root"') < center.indexOf('id="center-menu-root"'));
-    assert.ok(center.indexOf('id="center-menu-root"') < center.indexOf('id="report-profile-card-container"'));
-    assert.ok(!center.includes('data-center-panel="cash-handover"'));
-    for (const id of ['day-close', 'stock-in']) {
-        assert.match(center, new RegExp(`data-center-panel="${id}" hidden`));
+    const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
+    const order = [
+        'class="center-head"', '<h2>Center</h2>', 'id="financial-date-label"',
+        'id="report-date-picker"', 'id="cash-handover-root"',
+        'id="center-menu-root"', 'data-center-panel="day-close" hidden',
+        'data-center-panel="stock-in" hidden',
+        'id="report-profile-card-container"',
+        'id="items-services-section"', 'id="items-sold-summary"',
+        'id="floor-stock-section"', 'id="month-setup-root"',
+        'id="personal-ledger-search"', 'id="history-log"', 'View Trash'
+    ];
+    let last = -1;
+    for (const marker of order) {
+        const at = center.indexOf(marker);
+        assert.ok(at > last, `${marker} out of V1 order`);
+        last = at;
     }
-    assert.ok(center.includes('id="month-setup-root"'));
+    // No duplicate dashboard; Today card is rendered once by reports.js.
+    assert.ok(!center.includes('Sales Dashboard'));
+    assert.ok(!center.includes('id="tot-cash-sales"'));
+    assert.match(center, /placeholder="Search transactions"/);
+    // Items / Floor Stock closed by default with summaries.
+    assert.match(center, /data-center-card-toggle="items-services-body" aria-expanded="false"/);
+    assert.match(center, /id="items-services-body" class="center-card-body" hidden/);
+    assert.match(center, /data-center-card-toggle="floor-stock-body" aria-expanded="false"/);
+    assert.match(center, /id="floor-stock-body" class="center-card-body" hidden/);
+    assert.match(center, /<span class="center-card-sum">Expected<\/span>/);
+    assert.ok(!center.includes('data-center-panel="cash-handover"'));
     const ui = fs.readFileSync('src/features/center-menu.js', 'utf8');
     assert.match(ui, /let openTab = null; \/\/ closed by default/);
     assert.match(ui, /Manager Tools/);
+    assert.match(ui, /Closed · Tap to open/);
     assert.match(ui, /aria-expanded/);
     const main = fs.readFileSync('src/main.js', 'utf8');
     assert.match(main, /initHandoverCard\(\{ embedded: true, startClosed: true \}\)/);
     assert.match(main, /initCenterMenu\(\)/);
+});
+
+test('center V1: Floor Stock manager only, Today card + PDF ids preserved', () => {
+    for (const role of ['admin', 'super_admin', 'manager', 'owner']) {
+        assert.equal(canSeeFloorStock({ role }), true, role);
+    }
+    for (const role of ['agent', 'floor_agent', '']) {
+        assert.equal(canSeeFloorStock({ role }), false, role);
+    }
+    assert.equal(canSeeFloorStock({ role: 'manager', approved: false }), false);
+    const reports = fs.readFileSync('src/features/reports.js', 'utf8');
+    // One Today card: Cash/MFS/ERS + Expected, Cash Actions on tap.
+    for (const id of ['tot-cash-sales', 'tot-mfs', 'tot-ers',
+        'center-tot-expected', 'center-tot-drops', 'center-cash-accordion']) {
+        assert.ok(reports.includes(`id="${id}"`), id);
+    }
+    assert.match(reports, /Expected Cash/);
+    assert.match(reports, /downloadReportAsPDF\('tab-report', 'Center_Report'\)/);
+    assert.ok(!reports.includes('Center Report</h3>'));
+    assert.ok(!reports.includes('Sales Dashboard'));
+    assert.match(reports, /items-sold-summary/);
+    assert.match(reports, /sold`/);
+    assert.match(reports, /isManagerRole\(AppState\.currentUserRole\)/);
+    // PDF reads closed (hidden) cards via textContent, not innerText.
+    assert.match(reports, /center-tot-drops'\)\?\.textContent/);
+    assert.match(reports, /cols\[0\]\.textContent/);
+    const handover = fs.readFileSync('src/features/eod/handover-ui.js', 'utf8');
+    assert.match(handover, /approved`/);
+    assert.match(handover, /'Pending'/);
+    const month = fs.readFileSync('src/features/month-setup-ui.js', 'utf8');
+    assert.match(month, /Month Setup/);
+    assert.ok(!month.includes('⌄') && !month.includes('⌃'));
+});
+
+test('center V1: date pill label', async () => {
+    const { centerDateLabel } = await import('../src/utils/helpers.js');
+    assert.equal(centerDateLabel('2027-01-02', '2027-01-02'), 'Today · 2 Jan');
+    assert.equal(centerDateLabel('2027-01-01', '2027-01-02'), '1 Jan');
+    assert.equal(centerDateLabel('2026-12-31', '2027-01-02'), '31 Dec 2026');
 });

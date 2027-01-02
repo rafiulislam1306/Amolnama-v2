@@ -113,6 +113,18 @@ export function formatToGBDate(iso) {
     return `${d}/${m}/${y}`;
 }
 
+// Center header date pill (V1): "Today · 2 Jan", past: "1 Jan".
+export function centerDateLabel(isoDate, todayIso = getBusinessISODate()) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const parts = String(isoDate || todayIso).split('-');
+    if (parts.length !== 3) return 'Today';
+    const [year, month, day] = parts;
+    const short = `${Number(day)} ${months[Number(month) - 1] || ''}`.trim();
+    if (isoDate === todayIso) return `Today · ${short}`;
+    return year === String(todayIso).slice(0, 4) ? short : `${short} ${year}`;
+}
+
 // Device-local YYYY-MM-DD for formatting an explicit Date object.
 // For "today" use getBusinessISODate() so pickers agree with getStrictDate().
 export function formatLocalISODate(date = new Date()) {

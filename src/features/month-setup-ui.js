@@ -16,13 +16,13 @@ import {
 export { isMonthSetupEnabled };
 
 const STYLE = `<style>
-.ms-card{background:var(--surface-color);border:1px solid var(--border-color);border-radius:16px;padding:14px;margin-bottom:16px;box-shadow:0 2px 8px rgba(0,0,0,.02);color:var(--text-primary)}
-.ms-head{width:100%;min-height:52px;display:flex;align-items:center;gap:8px;background:none;border:0;padding:2px;cursor:pointer;color:var(--text-primary);text-align:left;font:inherit}
-.ms-head h3{margin:0;font-size:1.05rem;font-weight:800}
+.ms-card{background:var(--surface-color);border:1px solid var(--border-color);border-radius:18px;padding:14px 16px;margin-bottom:10px;box-shadow:0 2px 8px rgba(0,0,0,.02);color:var(--text-primary)}
+.ms-head{width:100%;min-height:44px;display:flex;align-items:center;gap:8px;background:none;border:0;padding:2px;cursor:pointer;color:var(--text-primary);text-align:left;font:inherit}
+.ms-head h3{margin:0;font-size:1rem;font-weight:800}
 .ms-tag{font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-secondary);border:1px solid var(--border-color);border-radius:99px;padding:4px 10px;white-space:nowrap}
 .ms-pill{margin-left:auto;font-size:.78rem;font-weight:800;padding:4px 10px;border-radius:99px;white-space:nowrap;background:var(--bg-color,#f8fafc);border:1px solid var(--border-color)}
 .ms-pill.ok{color:#15803d;border-color:#15803d}.ms-pill.warn{color:#b45309;border-color:#b45309}.ms-pill.bad{color:#b91c1c;border-color:#b91c1c}
-.ms-chev{color:var(--text-secondary);font-weight:800}
+.ms-chev{color:#94a3b8;display:inline-flex;width:18px;height:18px;flex:none;transition:transform .2s ease}.ms-head[aria-expanded="true"] .ms-chev{transform:rotate(180deg)}
 .ms-sub{color:var(--text-secondary);font-size:.86rem;font-weight:600;margin-top:2px}
 .ms-steps{list-style:none;margin:12px 0;padding:0;border:1px solid var(--border-color);border-radius:12px}
 .ms-steps li{display:flex;gap:8px;align-items:center;min-height:44px;padding:6px 12px;font-weight:700;font-size:.92rem}
@@ -117,11 +117,11 @@ export function initMonthSetupCard() {
         root.innerHTML = `${STYLE}
         <div class="ms-card" data-ms-card data-ms-open="${cardOpen}">
             <button type="button" class="ms-head" data-ms-toggle aria-expanded="${cardOpen}">
-                <h3>Month Setup</h3><span class="ms-tag">${escapeHtml(monthCtx.nextLabel)}</span>
+                <h3>Month Setup</h3>
                 <span class="ms-pill ${PILL_CLASS[d.status] || ''}">${escapeHtml(loaded ? d.statusLabel : 'Check')}</span>
-                <span class="ms-chev">${cardOpen ? '⌃' : '⌄'}</span>
+                <span class="ms-chev" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
             </button>
-            <div class="ms-sub">${escapeHtml(headerSummary(d))}</div>
+            ${cardOpen ? `<div class="ms-sub">${escapeHtml(headerSummary(d))}</div>` : ''}
             ${error ? `<div class="ms-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
             ${notice ? `<div class="ms-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
             ${cardOpen ? `

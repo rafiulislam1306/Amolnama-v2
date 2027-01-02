@@ -383,167 +383,153 @@
     </section>
 
     <section id="tab-report" class="tab-content">
-        
-        <div class="report-col-left">
-            <!-- Cash Handover: daily, all staff — prominent, closed header -->
-            <div id="cash-handover-root"></div>
-
-            <!-- Manager Tools: Day Close (daily) | Stock In (occasional),
-                 Admin/Manager/Owner only, closed by default -->
-            <div id="center-menu-root"></div>
-
-            <div class="cm-panel" id="center-panel-day-close" data-center-panel="day-close" hidden>
-                <!-- Day Close / EOD (feature-flagged; empty+hidden when OFF) -->
-                <div id="eod-reconciliation-root" style="display: none;"></div>
-            </div>
-
-            <div class="cm-panel" id="center-panel-stock-in" data-center-panel="stock-in" hidden>
-                <!-- Stock In (Admin/Manager/Owner) -->
-                <div id="stock-in-bar" style="display: none;">
-                    <button type="button" class="btn-primary-full" style="background: linear-gradient(135deg, #0369a1, #075985); color: white; border-radius: 14px; padding: 14px 18px; font-weight: 700; font-size: 0.95rem; display: flex; align-items: center; justify-content: center; gap: 10px; box-shadow: 0 4px 14px rgba(3, 105, 161, 0.25);" onclick="openStockInModal()">
-                        Stock In
-                    </button>
+        <!-- Center V1 (approved preview): header, Cash Handover,
+             Manager Tools, Today, Items, Floor Stock, Month Setup,
+             then search + transactions last. -->
+        <div class="center-head">
+            <h2>Center</h2>
+            <div class="center-date-wrap">
+                <button type="button" id="report-today-btn" class="report-today-btn" style="display: none;" onclick="returnToToday()">Today</button>
+                <div class="center-date-pill">
+                    <div id="financial-date-label" aria-hidden="true">Today</div>
+                    <input type="date" id="report-date-picker" aria-label="Select report date" title="Select report date" onchange="fetchTransactionsForDate()" autocomplete="off">
                 </div>
             </div>
+        </div>
 
-            <!-- Month Setup (separate; Admin/Manager/Owner, flag-gated) -->
-            <div id="month-setup-root" style="display: none;"></div>
+        <!-- Cash Handover: daily, all staff, closed summary -->
+        <div id="cash-handover-root"></div>
 
-            <!-- Redesigned Adaptive Profile/Center Report Card Container -->
-            <div id="report-profile-card-container" style="margin-bottom: 24px;"></div>
+        <!-- Manager Tools: Day Close | Stock In, manager only, closed -->
+        <div id="center-menu-root"></div>
 
-            <!-- ADMIN ONLY: Manager Control Panel -->
-            
-            <div id="admin-report-toggle-wrapper" style="display: none;"></div>
+        <div class="cm-panel" id="center-panel-day-close" data-center-panel="day-close" hidden>
+            <!-- Day Close / EOD (feature-flagged; empty+hidden when OFF) -->
+            <div id="eod-reconciliation-root" style="display: none;"></div>
+        </div>
 
-            <!-- Upgraded Sales Dashboard Grid -->
-            <div style="margin-bottom: 24px;">
-                <div style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
-                    <h3 style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); margin: 0;">Sales Dashboard</h3>
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <button type="button" id="report-today-btn" class="report-today-btn" onclick="returnToToday()">Today</button>
-                        <div style="position: relative; display: inline-block;">
-                            <div id="financial-date-label" aria-hidden="true" style="font-size: 0.8rem; color: var(--purple-text); font-weight: 700; background: var(--purple-bg); padding: 6px 12px; border-radius: 8px; border: 1px solid var(--purple-border); display: flex; align-items: center; gap: 6px; cursor: pointer;">
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
-                                Today
-                            </div>
-                            <input type="date" id="report-date-picker" aria-label="Select report date" title="Select report date" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;" onchange="fetchTransactionsForDate()" autocomplete="off">
-                        </div>
-                    </div>
-                </div>
-                
-                <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;">
-                    <div style="min-width: 0; background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 16px; padding: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.02);">
-                        <div style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 8px;">Cash Sales</div>
-                        <div id="tot-cash-sales" style="font-size: 1.4rem; font-weight: 800; color: var(--text-primary); min-width: 0; overflow-wrap: anywhere;">৳0</div>
-                    </div>
-                    <div style="min-width: 0; background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 16px; padding: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.02);">
-                        <div style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 8px;">MFS Sales</div>
-                        <div id="tot-mfs" style="font-size: 1.4rem; font-weight: 800; color: var(--text-primary); min-width: 0; overflow-wrap: anywhere;">৳0</div>
-                    </div>
-                    <div style="grid-column: span 2; min-width: 0; background: linear-gradient(to right, var(--info-bg), var(--surface-color)); border: 1px solid var(--info-border); border-radius: 16px; padding: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.02);">
-                        <div style="font-size: 0.85rem; font-weight: 800; color: var(--info-text); text-transform: uppercase;">ERS / Flexiload</div>
-                        <div id="tot-ers" style="font-size: 1.4rem; font-weight: 800; color: var(--info-text); min-width: 0; overflow-wrap: anywhere;">৳0</div>
-                    </div>
-                </div>
+        <div class="cm-panel" id="center-panel-stock-in" data-center-panel="stock-in" hidden>
+            <!-- Stock In (Admin/Manager/Owner) -->
+            <div id="stock-in-bar" style="display: none;">
+                <button type="button" class="btn-primary-full" style="background: linear-gradient(135deg, #0369a1, #075985); color: white; border-radius: 14px; padding: 14px 18px; font-weight: 700; font-size: 0.95rem; display: flex; align-items: center; justify-content: center; gap: 10px; box-shadow: 0 4px 14px rgba(3, 105, 161, 0.25);" onclick="openStockInModal()">
+                    Stock In
+                </button>
             </div>
+        </div>
 
-            <div style="margin-bottom: 24px;">
-                <h3 style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); margin: 0 0 12px 0;">Items & Services</h3>
-                <div id="inventory-list" style="background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 16px; padding: 8px 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.02);">
+        <!-- Today: Cash / MFS / ERS + Expected Cash (one card) -->
+        <div id="report-profile-card-container"></div>
+        <div id="admin-report-toggle-wrapper" style="display: none;"></div>
+
+        <!-- Items & Services: closed, sold summary -->
+        <section class="center-card" id="items-services-section">
+            <button type="button" class="center-card-head" data-center-card-toggle="items-services-body" aria-expanded="false" aria-controls="items-services-body">
+                <span class="center-card-title">Items &amp; Services</span>
+                <span class="center-card-sum" id="items-sold-summary">0 sold</span>
+                <svg class="center-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="items-services-body" class="center-card-body" hidden>
+                <div id="inventory-list">
                     <div class="report-row" style="color: var(--text-secondary); font-style: italic; border: none; padding: 8px 0;">No items yet</div>
                 </div>
             </div>
+        </section>
 
-            <div id="floor-stock-section" style="display: none; margin-bottom: 24px;">
-                <h3 style="font-size: 1.15rem; font-weight: 800; color: var(--text-primary); margin: 0 0 12px 0;">Floor Stock</h3>
-                <div id="floor-stock-list" style="background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 16px; padding: 8px 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.02);">
-                </div>
-            </div>
-        </div>
-
-        <div class="report-col-right">
-            <!-- Sticky Unified Filter Bar -->
-            <div class="ledger-filter-bar">
-                <div class="ledger-search-row">
-                    <div class="search-input-wrap has-icon" style="flex: 1; min-width: 0;">
-                        <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        <input type="text" id="personal-ledger-search" class="search-bar" placeholder="Search item, receipt, agent, note…" aria-label="Search report transactions" oninput="setLedgerSearch('personal', this.value)" onkeydown="if(event.key==='Escape'){clearLedgerSearch('personal');}" autocomplete="off">
-                        <button type="button" id="personal-ledger-search-clear" class="search-clear-btn" aria-label="Clear report search" onclick="clearLedgerSearch('personal')">✕</button>
-                    </div>
-                    <button type="button" id="personal-filter-toggle" class="ledger-filter-toggle-btn" aria-expanded="false" aria-controls="personal-advanced-filters" onclick="toggleLedgerFilters('personal')">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
-                        <span>Options</span>
-                        <span id="personal-filter-badge" class="ledger-filter-badge" style="display: none;">0</span>
-                    </button>
-                </div>
-                <div id="personal-advanced-filters" class="ledger-advanced-panel" style="display: none;">
-                    <div class="ledger-filter-grid">
-                        <div class="ledger-filter-field">
-                            <span class="ledger-filter-label">Payment Method</span>
-                            <div class="ledger-seg-group" role="group" aria-label="Report payment filter">
-                                <button type="button" class="ledger-seg-btn active" data-pay-filter="all" aria-pressed="true" onclick="setLedgerPaymentFilter('personal', 'all', this)">All</button>
-                                <button type="button" class="ledger-seg-btn" data-pay-filter="Cash" aria-pressed="false" onclick="setLedgerPaymentFilter('personal', 'Cash', this)">Cash</button>
-                                <button type="button" class="ledger-seg-btn" data-pay-filter="MFS" aria-pressed="false" onclick="setLedgerPaymentFilter('personal', 'MFS', this)">MFS</button>
-                                <button type="button" class="ledger-seg-btn" data-pay-filter="Split" aria-pressed="false" onclick="setLedgerPaymentFilter('personal', 'Split', this)">Split</button>
-                            </div>
-                        </div>
-                        <div class="ledger-filter-field">
-                            <span class="ledger-filter-label">Status & Flags</span>
-                            <div class="ledger-seg-group" role="group" aria-label="Report status filter">
-                                <button type="button" class="ledger-seg-btn active" data-status-filter="all" aria-pressed="true" onclick="setLedgerStatusFilter('personal', 'all', this)">All</button>
-                                <button type="button" class="ledger-seg-btn" data-status-filter="incomplete_onboarding" aria-pressed="false" onclick="setLedgerStatusFilter('personal', 'incomplete_onboarding', this)">Needs Onboarding</button>
-                                <button type="button" class="ledger-seg-btn" data-status-filter="edited" aria-pressed="false" onclick="setLedgerStatusFilter('personal', 'edited', this)">Edited</button>
-                                <button type="button" class="ledger-seg-btn" data-status-filter="pending" aria-pressed="false" onclick="setLedgerStatusFilter('personal', 'pending', this)">Pending</button>
-                            </div>
-                        </div>
-                        <div class="ledger-filter-row-2col">
-                            <div class="ledger-filter-field">
-                                <label class="ledger-filter-label" for="personal-agent-filter">Agent</label>
-                                <select id="personal-agent-filter" class="ledger-filter-select" onchange="setLedgerAgentFilter('personal', this.value)">
-                                    <option value="all">All Agents</option>
-                                </select>
-                            </div>
-                            <div class="ledger-filter-field">
-                                <label class="ledger-filter-label" for="personal-sort-filter">Sort Order</label>
-                                <select id="personal-sort-filter" class="ledger-filter-select" onchange="setLedgerSortFilter('personal', this.value)">
-                                    <option value="newest">Newest First</option>
-                                    <option value="oldest">Oldest First</option>
-                                    <option value="amount_desc">Highest Amount</option>
-                                    <option value="amount_asc">Lowest Amount</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="ledger-advanced-footer">
-                            <button type="button" class="ledger-reset-link" onclick="resetPersonalFilter()">Reset All</button>
-                            <button type="button" class="ledger-done-btn" onclick="toggleLedgerFilters('personal')">Done</button>
-                        </div>
-                    </div>
-                </div>
-                <div class="ledger-filter-pills-scroll" role="group" aria-label="Report category filters">
-                    <button type="button" class="desk-filter-pill active" data-filter="all" aria-pressed="true" onclick="applyPersonalFilter(this, 'all')">All</button>
-                    <button type="button" class="desk-filter-pill" data-filter="ers" aria-pressed="false" onclick="applyPersonalFilter(this, 'ers')">ERS</button>
-                    <button type="button" class="desk-filter-pill" data-filter="cash_actions" aria-pressed="false" onclick="applyPersonalFilter(this, 'cash_actions')">Cash Actions</button>
-                    <button type="button" class="desk-filter-pill" data-filter="transfers" aria-pressed="false" onclick="applyPersonalFilter(this, 'transfers')">Transfers</button>
-                    <button type="button" class="desk-filter-pill" data-filter="new-sim" aria-pressed="false" onclick="applyPersonalFilter(this, 'new-sim')">New SIMs</button>
-                    <button type="button" class="desk-filter-pill" data-filter="paid-rep" aria-pressed="false" onclick="applyPersonalFilter(this, 'paid-rep')">Replacements</button>
-                    <button type="button" class="desk-filter-pill" data-filter="cards" aria-pressed="false" onclick="applyPersonalFilter(this, 'cards')">Cards</button>
-                    <button type="button" class="desk-filter-pill" data-filter="foc" aria-pressed="false" onclick="applyPersonalFilter(this, 'foc')">FOC</button>
-                    <button type="button" class="desk-filter-pill" data-filter="service" aria-pressed="false" onclick="applyPersonalFilter(this, 'service')">Services</button>
-                    <button type="button" class="desk-filter-pill" data-filter="free-action" aria-pressed="false" onclick="applyPersonalFilter(this, 'free-action')">Free Actions</button>
-                </div>
-                <div id="personal-active-filters" class="ledger-active-chips" role="region" aria-label="Active report filters"></div>
-                <input type="hidden" id="personal-history-filter" value="all">
-            </div>
-            
-            <div id="history-log" style="display: flex; flex-direction: column; margin-bottom: 16px; padding: 0;">
-                <div class="empty-state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg><p>No transactions today</p></div>
-            </div>
-            
-            <button type="button" class="action-btn" style="width: 100%; margin-top: 16px; margin-bottom: 8px; background-color: transparent; color: var(--text-secondary); border: 1px dashed var(--border-color); border-radius: 12px; display: flex; justify-content: center; align-items: center; gap: 8px; padding: 12px; font-weight: 600; transition: background-color 0.1s;" onclick="openTrash()">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg> View Trash
+        <!-- Floor Stock: closed, manager only -->
+        <section class="center-card" id="floor-stock-section" style="display: none;">
+            <button type="button" class="center-card-head" data-center-card-toggle="floor-stock-body" aria-expanded="false" aria-controls="floor-stock-body">
+                <span class="center-card-title">Floor Stock</span>
+                <span class="center-card-sum">Expected</span>
+                <svg class="center-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
+            <div id="floor-stock-body" class="center-card-body" hidden>
+                <div id="floor-stock-list"></div>
+            </div>
+        </section>
+
+        <!-- Month Setup: closed, manager only, flag-gated -->
+        <div id="month-setup-root" style="display: none;"></div>
+
+        <!-- Sticky Unified Filter Bar -->
+        <div class="ledger-filter-bar">
+            <div class="ledger-search-row">
+                <div class="search-input-wrap has-icon" style="flex: 1; min-width: 0;">
+                    <svg class="search-leading-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    <input type="text" id="personal-ledger-search" class="search-bar" placeholder="Search transactions" aria-label="Search report transactions" oninput="setLedgerSearch('personal', this.value)" onkeydown="if(event.key==='Escape'){clearLedgerSearch('personal');}" autocomplete="off">
+                    <button type="button" id="personal-ledger-search-clear" class="search-clear-btn" aria-label="Clear report search" onclick="clearLedgerSearch('personal')">✕</button>
+                </div>
+                <button type="button" id="personal-filter-toggle" class="ledger-filter-toggle-btn" aria-expanded="false" aria-controls="personal-advanced-filters" onclick="toggleLedgerFilters('personal')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                    <span>Options</span>
+                    <span id="personal-filter-badge" class="ledger-filter-badge" style="display: none;">0</span>
+                </button>
+            </div>
+            <div id="personal-advanced-filters" class="ledger-advanced-panel" style="display: none;">
+                <div class="ledger-filter-grid">
+                    <div class="ledger-filter-field">
+                        <span class="ledger-filter-label">Payment Method</span>
+                        <div class="ledger-seg-group" role="group" aria-label="Report payment filter">
+                            <button type="button" class="ledger-seg-btn active" data-pay-filter="all" aria-pressed="true" onclick="setLedgerPaymentFilter('personal', 'all', this)">All</button>
+                            <button type="button" class="ledger-seg-btn" data-pay-filter="Cash" aria-pressed="false" onclick="setLedgerPaymentFilter('personal', 'Cash', this)">Cash</button>
+                            <button type="button" class="ledger-seg-btn" data-pay-filter="MFS" aria-pressed="false" onclick="setLedgerPaymentFilter('personal', 'MFS', this)">MFS</button>
+                            <button type="button" class="ledger-seg-btn" data-pay-filter="Split" aria-pressed="false" onclick="setLedgerPaymentFilter('personal', 'Split', this)">Split</button>
+                        </div>
+                    </div>
+                    <div class="ledger-filter-field">
+                        <span class="ledger-filter-label">Status & Flags</span>
+                        <div class="ledger-seg-group" role="group" aria-label="Report status filter">
+                            <button type="button" class="ledger-seg-btn active" data-status-filter="all" aria-pressed="true" onclick="setLedgerStatusFilter('personal', 'all', this)">All</button>
+                            <button type="button" class="ledger-seg-btn" data-status-filter="incomplete_onboarding" aria-pressed="false" onclick="setLedgerStatusFilter('personal', 'incomplete_onboarding', this)">Needs Onboarding</button>
+                            <button type="button" class="ledger-seg-btn" data-status-filter="edited" aria-pressed="false" onclick="setLedgerStatusFilter('personal', 'edited', this)">Edited</button>
+                            <button type="button" class="ledger-seg-btn" data-status-filter="pending" aria-pressed="false" onclick="setLedgerStatusFilter('personal', 'pending', this)">Pending</button>
+                        </div>
+                    </div>
+                    <div class="ledger-filter-row-2col">
+                        <div class="ledger-filter-field">
+                            <label class="ledger-filter-label" for="personal-agent-filter">Agent</label>
+                            <select id="personal-agent-filter" class="ledger-filter-select" onchange="setLedgerAgentFilter('personal', this.value)">
+                                <option value="all">All Agents</option>
+                            </select>
+                        </div>
+                        <div class="ledger-filter-field">
+                            <label class="ledger-filter-label" for="personal-sort-filter">Sort Order</label>
+                            <select id="personal-sort-filter" class="ledger-filter-select" onchange="setLedgerSortFilter('personal', this.value)">
+                                <option value="newest">Newest First</option>
+                                <option value="oldest">Oldest First</option>
+                                <option value="amount_desc">Highest Amount</option>
+                                <option value="amount_asc">Lowest Amount</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="ledger-advanced-footer">
+                        <button type="button" class="ledger-reset-link" onclick="resetPersonalFilter()">Reset All</button>
+                        <button type="button" class="ledger-done-btn" onclick="toggleLedgerFilters('personal')">Done</button>
+                    </div>
+                </div>
+            </div>
+            <div class="ledger-filter-pills-scroll" role="group" aria-label="Report category filters">
+                <button type="button" class="desk-filter-pill active" data-filter="all" aria-pressed="true" onclick="applyPersonalFilter(this, 'all')">All</button>
+                <button type="button" class="desk-filter-pill" data-filter="ers" aria-pressed="false" onclick="applyPersonalFilter(this, 'ers')">ERS</button>
+                <button type="button" class="desk-filter-pill" data-filter="cash_actions" aria-pressed="false" onclick="applyPersonalFilter(this, 'cash_actions')">Cash Actions</button>
+                <button type="button" class="desk-filter-pill" data-filter="transfers" aria-pressed="false" onclick="applyPersonalFilter(this, 'transfers')">Transfers</button>
+                <button type="button" class="desk-filter-pill" data-filter="new-sim" aria-pressed="false" onclick="applyPersonalFilter(this, 'new-sim')">New SIMs</button>
+                <button type="button" class="desk-filter-pill" data-filter="paid-rep" aria-pressed="false" onclick="applyPersonalFilter(this, 'paid-rep')">Replacements</button>
+                <button type="button" class="desk-filter-pill" data-filter="cards" aria-pressed="false" onclick="applyPersonalFilter(this, 'cards')">Cards</button>
+                <button type="button" class="desk-filter-pill" data-filter="foc" aria-pressed="false" onclick="applyPersonalFilter(this, 'foc')">FOC</button>
+                <button type="button" class="desk-filter-pill" data-filter="service" aria-pressed="false" onclick="applyPersonalFilter(this, 'service')">Services</button>
+                <button type="button" class="desk-filter-pill" data-filter="free-action" aria-pressed="false" onclick="applyPersonalFilter(this, 'free-action')">Free Actions</button>
+            </div>
+            <div id="personal-active-filters" class="ledger-active-chips" role="region" aria-label="Active report filters"></div>
+            <input type="hidden" id="personal-history-filter" value="all">
         </div>
+
+        <div id="history-log" style="display: flex; flex-direction: column; margin-bottom: 16px; padding: 0;">
+            <div class="empty-state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg><p>No transactions today</p></div>
+        </div>
+
+        <button type="button" class="action-btn" style="width: 100%; margin-top: 16px; margin-bottom: 8px; background-color: transparent; color: var(--text-secondary); border: 1px dashed var(--border-color); border-radius: 12px; display: flex; justify-content: center; align-items: center; gap: 8px; padding: 12px; font-weight: 600; transition: background-color 0.1s;" onclick="openTrash()">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg> View Trash
+        </button>
     </section>
 
     <section id="tab-floor" class="tab-content" style="background-color: var(--bg-color);">
