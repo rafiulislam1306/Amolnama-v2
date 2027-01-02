@@ -5,6 +5,14 @@
 // No Firestore reads/writes (Spark free tier).
 export const UPDATE_NOTICES = [
     {
+        id: '2027-01-02-central-endpoint',
+        date: '2027-01-02',
+        lines: [
+            'One central Sheet connection now works for every month.',
+            'Create and activate the month sheet from the app. No new setup each month.'
+        ]
+    },
+    {
         id: '2027-01-02-month-recovery',
         date: '2027-01-02',
         lines: [

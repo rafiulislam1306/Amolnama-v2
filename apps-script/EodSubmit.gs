@@ -2558,9 +2558,52 @@ function eodGasSheet_(sheet) {
   };
 }
 
-function eodGasEnv_() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+// Central endpoint: ONE deployment routes every month workbook.
+// Registry lives in Script Properties MONTH_WORKBOOKS (JSON
+// {"2026-12":"<fileId>",...}); the bound workbook registers itself
+// on first use. Month create adds the new workbook, so no new
+// deployment or secret is ever needed for a new month.
+function eodMonthRegistry_(props) {
+  try {
+    var parsed = JSON.parse(props.getProperty('MONTH_WORKBOOKS') || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (err) { return {}; }
+}
+function eodRegisterMonth_(props, monthKey, fileId) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey || '') || !fileId) return;
+  var registry = eodMonthRegistry_(props);
+  if (registry[monthKey] === fileId) return;
+  registry[monthKey] = fileId;
+  props.setProperty('MONTH_WORKBOOKS', JSON.stringify(registry));
+}
+function eodPayloadMonthKey_(payload) {
+  if (!payload) return '';
+  var action = eodClean_(payload.action || payload.mode);
+  if (action === 'monthRollover' || action === 'monthStatus') {
+    return eodClean_(payload.fromMonthKey);
+  }
+  var dateKey = eodClean_(payload.dateKey || payload.date);
+  var m = /^(\d{4}-\d{2})-\d{2}/.exec(dateKey);
+  return m ? m[1] : '';
+}
+function eodGasEnv_(payload) {
   var props = PropertiesService.getScriptProperties();
+  var active = SpreadsheetApp.getActiveSpreadsheet();
+  var registry = eodMonthRegistry_(props);
+  var wantKey = eodPayloadMonthKey_(payload);
+  var ss = active;
+  if (wantKey && registry[wantKey] && registry[wantKey] !== active.getId()) {
+    ss = SpreadsheetApp.openById(registry[wantKey]);
+  }
+  // Self-register the bound workbook under its own month.
+  var activeKey = '';
+  var dayOne = active.getSheetByName('1');
+  if (dayOne) {
+    var f = dayOne.getRange('G70').getFormula() || '';
+    var fm = /DATE\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,/i.exec(f);
+    if (fm) activeKey = fm[1] + '-' + ('0' + fm[2]).slice(-2);
+  }
+  if (activeKey) eodRegisterMonth_(props, activeKey, active.getId());
   return {
     secret: props.getProperty('EOD_SHARED_SECRET') || '',
     nowIso: function () { return new Date().toISOString(); },
@@ -2603,23 +2646,36 @@ function eodGasEnv_() {
     },
     monthRollover: function (year, month, payload) {
       if (typeof mtMonthRolloverFromApp_ !== 'function') return null;
-      return mtMonthRolloverFromApp_(year, month,
+      var result = mtMonthRolloverFromApp_(year, month,
         eodClean_(payload && (payload.by
-          || (payload.actor && payload.actor.name))).slice(0, 80));
+          || (payload.actor && payload.actor.name))).slice(0, 80), ss);
+      if (result && result.ok && result.url) {
+        var idm = /\/d\/([A-Za-z0-9_-]+)/.exec(result.url);
+        if (idm) eodRegisterMonth_(props,
+          year + '-' + ('0' + month).slice(-2), idm[1]);
+      }
+      return result;
     },
     monthStatus: function (year, month) {
       if (typeof mtMonthStatus_ !== 'function') return null;
-      return mtMonthStatus_(year, month);
+      var result = mtMonthStatus_(year, month, ss);
+      if (result && result.ok && result.url) {
+        var idm = /\/d\/([A-Za-z0-9_-]+)/.exec(result.url);
+        if (idm) eodRegisterMonth_(props,
+          year + '-' + ('0' + month).slice(-2), idm[1]);
+      }
+      return result;
     },
     monthStatusProbe: function (year, month) {
       if (typeof mtMonthProbe_ !== 'function') return null;
-      return mtMonthProbe_(year, month);
+      return mtMonthProbe_(year, month, ss);
     },
     backupOnce: function (payload) {
-      if (props.getProperty('EOD_BACKUP_FILE_ID')) return '';
+      var backupKey = 'EOD_BACKUP_' + ss.getId();
+      if (props.getProperty(backupKey)) return '';
       var name = ss.getName() + ' — backup before EOD ' + payload.dateKey;
       var copy = DriveApp.getFileById(ss.getId()).makeCopy(name);
-      props.setProperty('EOD_BACKUP_FILE_ID', copy.getId());
+      props.setProperty(backupKey, copy.getId());
       return name;
     }
   };
@@ -2641,7 +2697,7 @@ function doPost(e) {
   try {
     lock.waitLock(30000);
     var payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-    result = eodExecute_(payload, eodGasEnv_());
+    result = eodExecute_(payload, eodGasEnv_(payload));
   } catch (err) {
     result = { ok: false, error: eodEndpointError_(err) };
   } finally {

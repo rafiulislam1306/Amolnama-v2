@@ -288,10 +288,11 @@ export function deriveMonthSetup({
         ? `${sourceLabel} last day not Final Submitted. Opening uses ${sourceLabel} sheet as-is.`
         : '';
 
-    const canActivate = verified && status !== 'active' && newEndpointConfirmed === true;
+    // Central endpoint: one deployment routes every month, so no
+    // new endpoint/secret setup is needed to activate.
+    const canActivate = verified && status !== 'active';
     const activateReason = status === 'active' ? 'Already Active.'
         : !verified ? 'Activate only after Verified.'
-        : !newEndpointConfirmed ? 'Save new endpoint + secret in Settings, then confirm.'
         : '';
 
     const canRollback = status === 'active' || status === 'verified';
@@ -322,9 +323,9 @@ export function deriveMonthSetup({
                 : ''
         },
         {
-            id: 'endpoint', label: 'New endpoint + secret in Settings',
-            ok: newEndpointConfirmed === true || status === 'active',
-            detail: 'Guided below. Never share the secret.'
+            id: 'endpoint', label: 'Central endpoint connected',
+            ok: endpointConfigured === true,
+            detail: 'Same endpoint for every month.'
         },
         {
             id: 'activate', label: `Activate ${targetLabel}`,

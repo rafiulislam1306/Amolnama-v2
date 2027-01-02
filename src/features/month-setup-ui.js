@@ -124,7 +124,6 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             ${step.detail ? `<span class="detail">${escapeHtml(step.detail)}</span>` : ''}
         </li>`).join('');
         const verify = setup && setup.verify;
-        const showGuide = ['created', 'verified', 'rolled-back'].includes(d.status);
         const confirmLabel = {
             create: `Confirm create ${d.targetLabel}`,
             activate: `Confirm activate ${d.targetLabel}`,
@@ -158,24 +157,11 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             ${verify ? `<div class="ms-meta">Opening ${verify.openingMatched}/${verify.openingTotal} matched · Formula mismatches ${verify.formulaMismatches} · Protection ${verify.protectionOk ? 'OK' : 'check needed'}${setup.duplicate ? ' · Existing sheet' : ''}</div>` : ''}
             ${setup && setup.url ? `<div class="ms-meta"><a href="${escapeHtml(setup.url)}" target="_blank" rel="noopener noreferrer">Open ${escapeHtml(setup.targetName)} sheet</a></div>` : ''}
             ${setup && setup.updatedBy ? `<div class="ms-meta">Last: ${escapeHtml(d.statusLabel)} · ${escapeHtml(setup.updatedBy.name || '')} · ${escapeHtml(String(setup.updatedAt || '').slice(0, 16).replace('T', ' '))}</div>` : ''}
-            ${showGuide ? `<div class="ms-guide">
-                <h4>New sheet endpoint setup</h4>
-                <ol>
-                    <li>Open the ${escapeHtml(d.targetLabel)} sheet.</li>
-                    <li>Extensions → Apps Script. Confirm both script files are present.</li>
-                    <li>Project Settings → Script Properties: set the shared secret.</li>
-                    <li>Deploy → Web App (Execute as Me, access Anyone). Copy the URL.</li>
-                    <li>App Settings: save the new URL + secret. Do not share the secret.</li>
-                </ol>
-                <label class="ms-confirm"><input type="checkbox" data-ms-endpoint-confirm ${newEndpointConfirmed ? 'checked' : ''} ${busy ? 'disabled' : ''}>
-                    New endpoint + secret saved in Settings</label>
-            </div>` : ''}
             ${d.status === 'active' ? `<div class="ms-guide">
                 <h4>Rollback</h4>
                 <ol>
                     <li>Tap Rollback below.</li>
-                    <li>App Settings: restore the ${escapeHtml(d.sourceLabel)} URL + secret.</li>
-                    <li>The ${escapeHtml(d.targetLabel)} sheet is kept, not deleted.</li>
+                                        <li>The ${escapeHtml(d.targetLabel)} sheet is kept, not deleted.</li>
                 </ol>
             </div>` : ''}
             ${confirmAction ? `<div class="ms-actions">
@@ -279,7 +265,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
                     `${now.targetLabel} Active`);
             } else if (confirmAction === 'rollback') {
                 act(store => store.rollbackMonthSetup({ todayISO }),
-                    `Rolled back to ${now.sourceLabel}. Restore its endpoint in Settings.`);
+                    `Rolled back to ${now.sourceLabel}.`);
             }
         });
     }

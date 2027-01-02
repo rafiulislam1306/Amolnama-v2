@@ -618,6 +618,18 @@ test('Monthly: pre-checks, duplicate block, lock, copy-only, verify report, log'
   assert.ok(pre.errors.some(e => /duplicated/.test(e)));
 });
 
+test('Monthly: TEST Master header Item Name & Model is recognized', () => {
+  const context = loadGs('apps-script/MonthlyTemplateAndCalc.gs');
+  const cols = context.mtMasterColumnsFromValues_([[
+    'Item Name & Model', 'Live Current Stock', 'Total Received Qty',
+    'Total Sold Qty', 'Avg. Lifting Price'
+  ]]);
+  assert.deepEqual(
+    { item: cols.item, live: cols.live, lifting: cols.lifting, headerRow: cols.headerRow },
+    { item: 1, live: 2, lifting: 5, headerRow: 1 }
+  );
+});
+
 test('Monthly onEdit: exact code match, fill price only if blank, never overwrite', () => {
   const context = loadGs('apps-script/MonthlyTemplateAndCalc.gs');
   const base = {

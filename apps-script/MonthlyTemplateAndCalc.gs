@@ -342,15 +342,16 @@ function mtFindSheet_(ss, options) {
   return null;
 }
 // Find columns by header text. Returns {item, live, lifting} 1-based or null.
-function mtMasterColumns_(sheet) {
-  var values = sheet.getRange(1, 1, Math.min(5, sheet.getMaxRows()),
-    Math.min(20, sheet.getMaxColumns())).getValues();
+function mtMasterColumnsFromValues_(values) {
   for (var r = 0; r < values.length; r++) {
     var cols = { item: 0, live: 0, lifting: 0, headerRow: r + 1 };
     for (var c = 0; c < values[r].length; c++) {
       var h = mtClean_(values[r][c]).toLowerCase();
-      if (!cols.item && (h === 'item' || h === 'name' || h === 'item name'
-          || h === 'product')) cols.item = c + 1;
+      if (!cols.item && (h === 'item' || h === 'name'
+          || h.indexOf('item name') === 0 || h.indexOf('item &') === 0
+          || h === 'product' || h.indexOf('product name') === 0)) {
+        cols.item = c + 1;
+      }
       if (!cols.live && (h.indexOf('live') !== -1
           || h === 'stock' || h === 'balance')) cols.live = c + 1;
       if (!cols.lifting && h.indexOf('lifting') !== -1) cols.lifting = c + 1;
@@ -358,6 +359,11 @@ function mtMasterColumns_(sheet) {
     if (cols.item && cols.live) return cols;
   }
   return null;
+}
+function mtMasterColumns_(sheet) {
+  var values = sheet.getRange(1, 1, Math.min(5, sheet.getMaxRows()),
+    Math.min(20, sheet.getMaxColumns())).getValues();
+  return mtMasterColumnsFromValues_(values);
 }
 function mtReadOpening_(ss) {
   var master = mtFindSheet_(ss, ['Master Database', 'Master']);
@@ -372,6 +378,7 @@ function mtReadOpening_(ss) {
   values.forEach(function (row) {
     var item = mtClean_(row[cols.item - 1]);
     if (!item || item.toLowerCase() === 'total'
+        || item.toLowerCase() === 'handset'
         || item.toLowerCase().indexOf('handset total') !== -1) return;
     opening.push({
       item: item,
@@ -558,7 +565,7 @@ function mtGasCopy_(file, ss) {
 
 function mtGasEnv_(options) {
   var opts = options || {};
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = opts.sourceSs || SpreadsheetApp.getActiveSpreadsheet();
   var file = DriveApp.getFileById(ss.getId());
   var lock = LockService.getScriptLock();
   return {
@@ -619,11 +626,11 @@ function mtFindMonthFiles_(targetName) {
   return found;
 }
 
-function mtExistingMonthResult_(year, month) {
+function mtExistingMonthResult_(year, month, sourceSsIn) {
   var targetName = mtTargetName_(year, month);
   var files = mtFindMonthFiles_(targetName);
   if (!files.length) return null;
-  var sourceSs = SpreadsheetApp.getActiveSpreadsheet();
+  var sourceSs = sourceSsIn || SpreadsheetApp.getActiveSpreadsheet();
   var sourceFile = DriveApp.getFileById(sourceSs.getId());
   var copyFile = files[0];
   var copySs = SpreadsheetApp.openById(copyFile.getId());
@@ -653,8 +660,8 @@ function mtExistingMonthResult_(year, month) {
 // Lightweight probe for the app card: does the target month sheet
 // exist, and which month is this workbook? No opening verify —
 // that runs on create / Check Status, not on card open.
-function mtWorkbookMonthKey_() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+function mtWorkbookMonthKey_(ssIn) {
+  var ss = ssIn || SpreadsheetApp.getActiveSpreadsheet();
   var dayOne = ss.getSheetByName('1');
   if (dayOne) {
     var formula = dayOne.getRange('G70').getFormula() || '';
@@ -679,21 +686,21 @@ function mtWorkbookMonthKey_() {
   return '';
 }
 
-function mtMonthProbe_(year, month) {
+function mtMonthProbe_(year, month, sourceSs) {
   var targetName = mtTargetName_(year, month);
   var files = mtFindMonthFiles_(targetName);
   return {
     ok: true, exists: files.length > 0, duplicate: files.length > 0,
     status: files.length ? 'Exists' : 'Not created',
     targetName: targetName, url: '', verify: null,
-    sourceMonthKey: mtWorkbookMonthKey_(),
+    sourceMonthKey: mtWorkbookMonthKey_(sourceSs),
     report: files.length ? 'Exists: ' + targetName
       : 'Not created: ' + targetName
   };
 }
 
-function mtMonthStatus_(year, month) {
-  var existing = mtExistingMonthResult_(year, month);
+function mtMonthStatus_(year, month, sourceSs) {
+  var existing = mtExistingMonthResult_(year, month, sourceSs);
   if (existing) return existing;
   return {
     ok: true, exists: false, duplicate: false, status: 'Not created',
@@ -705,11 +712,11 @@ function mtMonthStatus_(year, month) {
 // Create from the app. Existing target = duplicate result above;
 // otherwise the existing pre-checks / lock / copy-only / verify /
 // rollback path in mtExecuteRollover_ runs unchanged.
-function mtMonthRolloverFromApp_(year, month, actorName) {
-  var existing = mtExistingMonthResult_(year, month);
+function mtMonthRolloverFromApp_(year, month, actorName, sourceSs) {
+  var existing = mtExistingMonthResult_(year, month, sourceSs);
   if (existing) return existing;
   var result = mtExecuteRollover_(year, month,
-    mtGasEnv_({ skipLock: true, actor: actorName }));
+    mtGasEnv_({ skipLock: true, actor: actorName, sourceSs: sourceSs }));
   if (result && result.ok) result.exists = true;
   return result;
 }

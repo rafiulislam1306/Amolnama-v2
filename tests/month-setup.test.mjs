@@ -166,8 +166,7 @@ test('derive: Creating/Created/Verified/Active/Rolled back + guards', () => {
 
     d = deriveMonthSetup({ ...base, setup: doc('verified') });
     assert.equal(d.status, 'verified');
-    assert.equal(d.canActivate, false); // new endpoint not confirmed yet
-    assert.match(d.activateReason, /endpoint \+ secret/);
+    assert.equal(d.canActivate, true); // central endpoint, no new setup
     d = deriveMonthSetup({ ...base, setup: doc('verified'), newEndpointConfirmed: true });
     assert.equal(d.canActivate, true);
     assert.equal(planActivate(d).nextStatus, 'active');
@@ -343,7 +342,7 @@ test('script: dispatch reaches mtExecuteRollover_ path, duplicate returns existi
     assert.match(dup.error, /already exists/);
     const src = read('apps-script/MonthlyTemplateAndCalc.gs');
     assert.match(src, /function mtMonthRolloverFromApp_/);
-    assert.match(src, /mtExistingMonthResult_\(year, month\)/);
+    assert.match(src, /mtExistingMonthResult_\(year, month, sourceSs\)/);
     assert.match(src, /duplicate: true/);
     assert.match(src, /skipLock: true/); // doPost already holds the lock
 });
@@ -411,7 +410,7 @@ test('store + UI + wiring contract', () => {
     assert.match(ui, /import\('\.\/month-setup-store\.js'\)/); // lazy store
     assert.match(ui, /Create .* Sheet/);
     assert.match(ui, /disabled/);
-    assert.match(ui, /New endpoint \+ secret saved in Settings/);
+    assert.doesNotMatch(ui, /New endpoint \+ secret saved in Settings/); // central endpoint
     assert.match(ui, /Rollback to/);
     assert.ok(!ui.includes('prompt('), 'no prompt dialogs');
     for (const banned of ['setDoc', 'updateDoc', 'runTransaction']) {
