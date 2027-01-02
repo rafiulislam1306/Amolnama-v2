@@ -57,6 +57,65 @@ export const MONTH_SHARE_RECIPIENTS = [
 export const monthShareRecipient = (key) =>
     MONTH_SHARE_RECIPIENTS.find(r => r.key === key) || null;
 
+// Script handshake: the app must prove which deployed Apps Script
+// version the saved endpoint URL actually runs before Connect.
+// Pasting code does not update a Web App deployment by itself, and
+// pasting into another workbook/project leaves the saved endpoint
+// on the old code — both used to surface only as "Unknown mode".
+export const REQUIRED_SCRIPT_VERSION = '2027-01-02.2';
+export function deploymentIdOf(url) {
+    const match = /\/macros\/s\/([A-Za-z0-9_-]+)\/exec/.exec(String(url || ''));
+    return match ? match[1] : '';
+}
+export const buildScriptVersionPayload = () => ({
+    v: 1, action: 'scriptVersion', mode: 'scriptVersion'
+});
+export function parseScriptVersionResult(data, configuredUrl = '') {
+    const savedDeploymentId = deploymentIdOf(configuredUrl);
+    const suffix = savedDeploymentId ? savedDeploymentId.slice(-6) : '';
+    const version = String((data && data.scriptVersion) || '').slice(0, 40);
+    const capabilities = Array.isArray(data && data.capabilities)
+        ? data.capabilities.map(String) : [];
+    const deploymentId = String((data && data.deploymentId) || '').slice(0, 200);
+    const workbookName = String((data && data.boundWorkbookName) || '').slice(0, 80);
+    if (!data || data.ok !== true || !version) {
+        return {
+            ok: false, old: true, version: '', requiredVersion: REQUIRED_SCRIPT_VERSION,
+            workbookName, deploymentSuffix: suffix,
+            label: `Old script at saved endpoint${suffix ? ` · deployment …${suffix}` : ''}`,
+            error: 'Saved endpoint is still running old script. '
+                + 'Paste latest EodSubmit.gs in Dec 2026 TEST > Extensions > Apps Script > EodSubmit file, '
+                + `then Deploy > Manage deployments > Edit the deployment ending …${suffix || 'saved URL'} `
+                + '> Version: New version > Deploy. Then tap Check script again.'
+        };
+    }
+    if (version !== REQUIRED_SCRIPT_VERSION || !capabilities.includes('monthConnect')) {
+        return {
+            ok: false, old: true, version, requiredVersion: REQUIRED_SCRIPT_VERSION,
+            workbookName, deploymentSuffix: suffix,
+            label: `Script ${version} · update needed`,
+            error: `Saved endpoint runs script ${version}, app needs ${REQUIRED_SCRIPT_VERSION}. `
+                + 'Deploy a New version of the saved deployment, then tap Check script again.'
+        };
+    }
+    if (savedDeploymentId && deploymentId && deploymentId !== savedDeploymentId) {
+        return {
+            ok: false, old: false, version, requiredVersion: REQUIRED_SCRIPT_VERSION,
+            workbookName, deploymentSuffix: suffix,
+            label: `Script ${version} · wrong deployment`,
+            error: 'Script replied from a different deployment than the saved endpoint URL. '
+                + 'Save the current Web App URL in Settings, then tap Check script again.'
+        };
+    }
+    return {
+        ok: true, old: false, version, requiredVersion: REQUIRED_SCRIPT_VERSION,
+        workbookName, deploymentSuffix: suffix,
+        label: `Script ${version} ✓${workbookName ? ` · ${workbookName}` : ''}`
+            + `${suffix ? ` · deployment …${suffix}` : ''}`,
+        error: ''
+    };
+}
+
 function normalizeSharing(sharing) {
     const out = {};
     if (!sharing || typeof sharing !== 'object') return out;
@@ -548,7 +607,7 @@ export function parseMonthConnectResult(data, sourceKey) {
         // Old deployed script predates monthConnect and answers
         // "Unknown mode." — name the exact fix instead of the jargon.
         const error = /unknown mode/i.test(raw)
-            ? 'Script version old. Paste latest EodSubmit.gs, deploy New version, then Connect again.'
+            ? 'Saved endpoint is still running old script. Tap Check script in Month Setup for the exact deployment to update.'
             : raw;
         return { ok: false, error: error.slice(0, 300) };
     }

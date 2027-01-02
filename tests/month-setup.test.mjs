@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {
     activeMonthGuard, activeMonthKeyOf, buildMonthAudit, buildMonthRolloverPayload, buildMonthSetupDoc,
-    buildMonthConnectPayload, buildMonthSharePayload, buildMonthStatusPayload, canManageMonthSetup,
+    buildMonthConnectPayload, buildMonthSharePayload, buildMonthStatusPayload,
+    buildScriptVersionPayload, parseScriptVersionResult, REQUIRED_SCRIPT_VERSION, canManageMonthSetup,
     canShareMonthSetup, compareOpening, deriveMonthSetup,
     isMonthSetupEnabled, lastDayGate, monthContext, monthIdempotencyKey,
     MONTH_SHARE_RECIPIENTS, parseMonthConnectResult, parseMonthResult, parseMonthShareResult,
@@ -581,7 +582,7 @@ test('monthConnect: Admin only, exact source, registry self-register guard', () 
     assert.equal(payload.mode, 'monthConnect');
     assert.match(parseMonthConnectResult(
         { ok: false, error: 'Unknown mode.' }, '2026-12').error,
-        /Script version old/);
+        /still running old script/);
     assert.equal(payload.fromMonthKey, '2026-12');
     assert.equal(parseMonthConnectResult({
         ok: true, connected: true, sourceMonthKey: '2026-12',
@@ -608,4 +609,36 @@ test('monthConnect: Admin only, exact source, registry self-register guard', () 
     assert.match(eod, /activeKey && !registry\[activeKey\]/);
     assert.match(eod, /candidate\.getName\(\) !== targetName/);
     assert.match(eod, /getSheetByName\('Items'\)/);
+});
+
+
+test('script version handshake: old endpoint named, current proves deployment', () => {
+    assert.deepEqual(buildScriptVersionPayload(),
+        { v: 1, action: 'scriptVersion', mode: 'scriptVersion' });
+    const url = 'https://script.google.com/macros/s/AKfycXYZ123456/exec';
+    const old = parseScriptVersionResult({ ok: false, error: 'Unknown mode.' }, url);
+    assert.equal(old.ok, false);
+    assert.match(old.label, /Old script at saved endpoint · deployment …123456/);
+    assert.match(old.error, /Dec 2026 TEST > Extensions > Apps Script > EodSubmit file/);
+    assert.match(old.error, /deployment ending …123456/);
+    const current = parseScriptVersionResult({
+        ok: true, scriptVersion: REQUIRED_SCRIPT_VERSION,
+        capabilities: ['monthConnect'], boundWorkbookName: 'Dec 2026 TEST',
+        deploymentId: 'AKfycXYZ123456'
+    }, url);
+    assert.equal(current.ok, true);
+    assert.match(current.label, /Dec 2026 TEST · deployment …123456/);
+    const ctx = loadScripts();
+    const reply = ctx.eodExecute_({ ...buildScriptVersionPayload(), secret: 'x' }, {
+        secret: 'x',
+        scriptInfo: { boundWorkbookName: 'Dec 2026 TEST', deploymentId: 'AKfycXYZ123456' }
+    });
+    assert.equal(reply.scriptVersion, REQUIRED_SCRIPT_VERSION);
+    assert.ok(reply.capabilities.includes('monthConnect'));
+    const ui = read('src/features/month-setup-ui.js');
+    assert.match(ui, /Check script/);
+    assert.match(ui, /scriptCheck\.ok/);
+    const store = read('src/features/month-setup-store.js');
+    assert.match(store, /buildScriptVersionPayload/);
+    assert.match(store, /loaded\.scriptCheck\.ok/);
 });

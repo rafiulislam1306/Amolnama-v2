@@ -45,7 +45,7 @@ const STYLE = `<style>
 .ms-confirm{display:flex;gap:8px;align-items:center;min-height:48px;margin-top:10px;font-weight:700;font-size:.92rem;cursor:pointer}
 .ms-confirm input{width:20px;height:20px;flex:none}
 .ms-error{margin-top:12px;border:1px solid #b91c1c;border-radius:12px;padding:12px;color:#b91c1c;font-weight:700}
-.ms-next{margin-top:10px;border-radius:12px;padding:10px 12px;background:rgba(21,128,61,.08);font-weight:800}
+.ms-script{margin-top:10px;border:1px solid var(--border-color);border-radius:12px;padding:10px 12px;font-weight:800;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.ms-script button{margin-left:auto;min-height:44px;border-radius:10px;padding:0 14px;font-weight:800;cursor:pointer;border:1px solid var(--border-color);background:var(--surface-color);color:var(--text-primary)}.ms-next{margin-top:10px;border-radius:12px;padding:10px 12px;background:rgba(21,128,61,.08);font-weight:800}
 .ms-notice{margin-top:12px;border:1px solid #15803d;border-radius:12px;padding:12px;color:#15803d;font-weight:700}
 .ms-meta{color:var(--text-secondary);font-size:.84rem;font-weight:600;margin-top:10px}
 .ms-meta a{color:#0369a1;font-weight:800}
@@ -179,7 +179,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
                 <span class="ms-pill ${PILL_CLASS[d.status] || ''}">${escapeHtml(loaded ? d.statusLabel : 'Check')}</span>
                 <span class="ms-chev" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
             </button>`}
-            ${cardOpen ? `<div class="ms-sub">${escapeHtml(headerSummary(d))}</div><div class="ms-next">${escapeHtml(d.nextStep || '')}</div>` : ''}
+            ${cardOpen ? `<div class="ms-sub">${escapeHtml(headerSummary(d))}</div><div class="ms-next">${escapeHtml(loaded && loaded.scriptCheck && !loaded.scriptCheck.ok ? 'Next: update the saved deployment below, then Check script.' : (d.nextStep || ''))}</div>${loaded && loaded.scriptCheck ? `<div class="ms-script"><span class="${loaded.scriptCheck.ok ? 'ms-ok' : 'ms-bad'}">${escapeHtml(loaded.scriptCheck.label)}</span><button type="button" data-ms-script-check ${busy ? 'disabled' : ''}>Check script</button></div>${loaded.scriptCheck.ok ? '' : `<div class="ms-error" role="alert">⚠ ${escapeHtml(loaded.scriptCheck.error)}</div>`}` : ''}` : ''}
             ${error ? `<div class="ms-error" role="alert">⚠ ${escapeHtml(error)}</div>` : ''}
             ${notice ? `<div class="ms-notice" role="status">✓ ${escapeHtml(notice)}</div>` : ''}
             ${cardOpen ? `
@@ -207,7 +207,7 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             </div>` : `<div class="ms-actions">
                 <button type="button" class="primary" data-ms-create ${d.canCreate && !busy ? '' : 'disabled'}>Create ${escapeHtml(d.targetLabel)} Sheet</button>
                 ${d.canCheckStatus ? `<button type="button" data-ms-check ${busy ? 'disabled' : ''}>Check Status</button>` : ''}
-                ${d.canConnectSource ? `<button type="button" data-ms-connect ${busy ? 'disabled' : ''}>Connect ${escapeHtml(d.connectSourceLabel)} sheet</button>` : ''}
+                ${d.canConnectSource ? `<button type="button" data-ms-connect ${busy || !(loaded && loaded.scriptCheck && loaded.scriptCheck.ok) ? 'disabled' : ''}>Connect ${escapeHtml(d.connectSourceLabel)} sheet</button>` : ''}
                 ${['created', 'verified', 'rolled-back'].includes(d.status)
                     ? `<button type="button" class="primary" data-ms-activate ${d.canActivate && !busy ? '' : 'disabled'}>Activate ${escapeHtml(d.targetLabel)}</button>` : ''}
                 ${d.canRollback ? `<button type="button" class="danger" data-ms-rollback ${busy ? 'disabled' : ''}>Rollback to ${escapeHtml(d.rollbackSourceLabel)}</button>` : ''}
@@ -273,6 +273,13 @@ export function initMonthSetupCard({ embedded = false } = {}) {
             if (cardOpen) await ensureLoaded();
         });
         root.querySelector('[data-ms-retry]')?.addEventListener('click', ensureLoaded);
+        root.querySelector('[data-ms-script-check]')?.addEventListener('click', async () => {
+            if (busy) return;
+            busy = true; error = ''; notice = ''; render();
+            try { await refresh(); notice = loaded.scriptCheck && loaded.scriptCheck.ok ? loaded.scriptCheck.label : ''; }
+            catch (err) { error = err.message || String(err); }
+            finally { busy = false; render(); }
+        });
         root.querySelector('[data-ms-endpoint-confirm]')?.addEventListener('change', (e) => {
             newEndpointConfirmed = e.target.checked === true;
             render();

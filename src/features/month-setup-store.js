@@ -34,7 +34,8 @@ import { endpointConfig } from '../utils/sheet-endpoint.js';
 import { getBusinessISODate } from '../utils/helpers.js';
 import {
     activeMonthKeyOf, buildMonthAudit, buildMonthRolloverPayload, buildMonthSetupDoc,
-    buildMonthConnectPayload, buildMonthSharePayload, buildMonthStatusPayload, canManageMonthSetup,
+    buildMonthConnectPayload, buildMonthSharePayload, buildMonthStatusPayload,
+    buildScriptVersionPayload, parseScriptVersionResult, canManageMonthSetup,
     canShareMonthSetup, deriveMonthSetup, monthContext, monthLabel,
     monthSetupPath, monthShareRecipient, normalizeSetupDoc, parseMonthKey,
     parseMonthConnectResult, parseMonthResult, parseMonthShareResult, planActivate, planCreate,
@@ -188,6 +189,18 @@ export async function loadMonthSetup(ctx = {}) {
 
         let currentSheetExists = ctx.currentSheetExists ?? null;
         let probeError = '';
+        let scriptCheck = ctx.scriptCheck || null;
+        if (!scriptCheck && config.configured) {
+            try {
+                const data = await postMonthEndpoint(config,
+                    buildScriptVersionPayload(),
+                    { fetchImpl: ctx.fetchImpl, timeoutMs: 30000 });
+                scriptCheck = parseScriptVersionResult(data, config.url);
+            } catch (error) {
+                scriptCheck = parseScriptVersionResult(
+                    { ok: false, error: error.message }, config.url);
+            }
+        }
         const inProgress = currentSetup && ['creating', 'created', 'verified',
             'rolled-back', 'failed'].includes(currentSetup.status);
         if (currentSheetExists === null && config.configured
@@ -226,6 +239,7 @@ export async function loadMonthSetup(ctx = {}) {
             nextSetup,
             currentSheetExists,
             probeError,
+            scriptCheck,
             lastDayState: derived.recovery ? previousLastDayState : lastDayState,
             previousLastDayState,
             endpointConfigured: config.configured,
@@ -418,6 +432,11 @@ export async function connectMonthSource(ctx = {}) {
     return guard(`month-connect_${monthCtx.currentKey}`, async () => {
         const loaded = await loadMonthSetup({ ...ctx, actor, config });
         if (!loaded.derived.canConnectSource) throw new MonthSetupError('Admin only.');
+        if (!loaded.scriptCheck || !loaded.scriptCheck.ok) {
+            throw new MonthSetupError(loaded.scriptCheck
+                ? loaded.scriptCheck.error
+                : 'Script check failed. Tap Check script again.');
+        }
         const payload = buildMonthConnectPayload({
             nextKey: loaded.targetKey, currentKey: loaded.sourceKey, actor
         });

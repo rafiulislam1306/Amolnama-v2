@@ -66,6 +66,8 @@
  * Only doPost and eodGasEnv_ touch Google services.
  */
 
+var EOD_SCRIPT_VERSION = '2027-01-02.2';
+var EOD_SCRIPT_CAPABILITIES = ['monthConnect', 'monthShare', 'monthRollover', 'monthStatus', 'stockIn', 'submit'];
 var EOD_LOG_SHEET = 'EOD Log';
 var EOD_LOG_HEADER = ['At', 'Mode', 'SubmitId', 'Date', 'Tab', 'Hash', 'By',
   'PriorCells', 'Result', 'Note'];
@@ -1378,7 +1380,7 @@ function eodMonthConnect_(payload, env) {
     targetName: eodClean_(result.targetName).slice(0, 60),
     url: typeof result.url === 'string' && result.url.indexOf('https://') === 0 ? result.url.slice(0, 300) : '',
     monthKey: payload.monthKey, idempotencyKey: payload.idempotencyKey,
-    action: 'monthConnect'
+    action: 'monthConnect', scriptVersion: EOD_SCRIPT_VERSION
   };
 }
 
@@ -1442,7 +1444,16 @@ function eodMonth_(payload, env) {
 function eodExecute_(payload, env) {
   if (!env || !env.secret) return { ok: false, error: 'Endpoint secret is not set.' };
   if (!payload || payload.secret !== env.secret) {
-    return { ok: false, error: 'Unauthorized.' };
+    return { ok: false, error: 'Unauthorized.', scriptVersion: EOD_SCRIPT_VERSION };
+  }
+  if (payload.action === 'scriptVersion' || payload.mode === 'scriptVersion') {
+    var info = (env && env.scriptInfo) || {};
+    return {
+      ok: true, action: 'scriptVersion', scriptVersion: EOD_SCRIPT_VERSION,
+      capabilities: EOD_SCRIPT_CAPABILITIES.slice(),
+      boundWorkbookName: eodClean_(info.boundWorkbookName).slice(0, 80),
+      deploymentId: eodClean_(info.deploymentId).slice(0, 200)
+    };
   }
   var targetMonth = eodClean_(payload.targetMonthKey);
   var payloadDateKey = eodClean_(payload.dateKey);
@@ -2824,8 +2835,15 @@ function eodGasEnv_(payload) {
   }
   if (activeKey && !registry[activeKey]) eodRegisterMonth_(props, activeKey, active.getId());
   var workbookMonthCache = null;
+  var serviceUrl = '';
+  try { serviceUrl = ScriptApp.getService().getUrl() || ''; } catch (ignored) {}
+  var deploymentMatch = /\/macros\/s\/([A-Za-z0-9_-]+)\/exec/.exec(serviceUrl);
   return {
     secret: props.getProperty('EOD_SHARED_SECRET') || '',
+    scriptInfo: {
+      boundWorkbookName: active.getName(),
+      deploymentId: deploymentMatch ? deploymentMatch[1] : ''
+    },
     nowIso: function () { return new Date().toISOString(); },
     showDailyTabs: function () { return eodShowDailyTabs_(ss); },
     repairProtection: function () {
@@ -3008,6 +3026,7 @@ function doPost(e) {
     lock.waitLock(30000);
     var payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     result = eodExecute_(payload, eodGasEnv_(payload));
+    if (result && typeof result === 'object' && !result.scriptVersion) result.scriptVersion = EOD_SCRIPT_VERSION;
   } catch (err) {
     result = { ok: false, error: eodEndpointError_(err) };
   } finally {
