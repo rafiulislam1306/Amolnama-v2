@@ -9,6 +9,10 @@
 // aggregateFiles (exact-duplicate dedupe, bundle qty suppression, FOC
 // amount zeroing, refund sign flip, zero-price reactivation skip) and the
 // recon proof — is ported verbatim apart from dedent + named exports.
+// One EOD-only addition: each bucket also tracks bundleQty/bundleAmount
+// (the suppressed bundle component, e.g. Skitto = SIM ৳4 + Bundle ৳396)
+// so matching can explain a report amount like 3 Skitto = ৳804
+// (3x4 + 2x396, one bundle missing) instead of a bare amount-diff.
 
 const powerloadAmounts = new Set([
     19, 29, 39, 49, 51, 59, 79, 99, 109, 119, 129, 149, 169, 179, 194, 198, 199,
@@ -781,9 +785,11 @@ function aggregateFiles(files, userMapping) {
             // Business Rule 4: Bundle quantity suppression (no activation double-count)
             const rawProdGroup = idx.productGroupIdx !== undefined && idx.productGroupIdx !== -1 && row[idx.productGroupIdx]
                 ? String(row[idx.productGroupIdx]).trim().toLowerCase() : '';
+            let bundleQtyRaw = 0;
             if (rawItem.toLowerCase().includes('bundle') || rawProdGroup.includes('bundle') || rawItem === "Power Prime Service") {
                 recon.bundleRows++;
                 recon.bundleQtySuppressed += qty;
+                bundleQtyRaw = qty;
                 qty = 0;
             }
 
@@ -794,11 +800,15 @@ function aggregateFiles(files, userMapping) {
 
             if (!globalSummary[agentId]) globalSummary[agentId] = {};
             if (!globalSummary[agentId][item]) {
-                globalSummary[agentId][item] = { qty: 0, amount: 0, simNumbers: [], ersBreakdown: {}, focBreakdown: {}, focNoNumber: {} };
+                globalSummary[agentId][item] = { qty: 0, amount: 0, bundleQty: 0, bundleAmount: 0, simNumbers: [], ersBreakdown: {}, focBreakdown: {}, focNoNumber: {} };
             }
             const bucket = globalSummary[agentId][item];
             bucket.qty += qty;
             bucket.amount = round2(bucket.amount + amount);
+            if (bundleQtyRaw) {
+                bucket.bundleQty += bundleQtyRaw;
+                bucket.bundleAmount = round2(bucket.bundleAmount + amount);
+            }
 
             // FOC type breakdown: quantities per FOC_REASON, recorded with
             // the same (post-suppression) qty as the bucket so the
@@ -924,7 +934,7 @@ function filterDisplayData(item, data, opts) {
             focNoNumber: {}
         };
     }
-    return { qty: data.qty, amount: round2(data.amount), simNumbers: data.simNumbers || [], ersBreakdown: data.ersBreakdown || {}, focBreakdown: data.focBreakdown || {}, focNoNumber: data.focNoNumber || {} };
+    return { qty: data.qty, amount: round2(data.amount), bundleQty: data.bundleQty || 0, bundleAmount: round2(data.bundleAmount || 0), simNumbers: data.simNumbers || [], ersBreakdown: data.ersBreakdown || {}, focBreakdown: data.focBreakdown || {}, focNoNumber: data.focNoNumber || {} };
 }
 
 // Consolidated CSV export of exactly the currently filtered view.

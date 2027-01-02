@@ -221,10 +221,13 @@ function ensureStyles() {
 
 const SEV_COLOR = { ok: '#15803d', bad: '#b91c1c', warn: '#b45309', info: '#0369a1', muted: '#64748b' };
 
-function statusBadge(status) {
+function statusBadge(status, row) {
     const meta = STATUS_META[status] || { label: status, severity: 'muted' };
+    // Bundle-missing amount-diff (e.g. 3 Skitto report ৳804 = SIM ৳12 +
+    // Bundle ৳792): name the cause on the badge, not a bare "Amount".
+    const label = row && row.bundleMissing > 0 && status === 'amount-diff' ? 'Bundle missing' : meta.label;
     const mark = meta.severity === 'ok' ? '✓ ' : meta.severity === 'bad' || meta.severity === 'warn' ? '⚠ ' : '';
-    return `<span class="eod-badge" style="color:${SEV_COLOR[meta.severity]}">${mark}${escapeHtml(meta.label)}</span>`;
+    return `<span class="eod-badge" style="color:${SEV_COLOR[meta.severity]}">${mark}${escapeHtml(label)}</span>`;
 }
 
 const ACTION_LABEL = { add: 'Add entry', modify: 'Modify', delete: 'Delete entry', accept: 'Accept' };
@@ -237,9 +240,9 @@ function rowHtml(r, rowIndex, actions, busy, accepted = false) {
     const buttons = (actions || []).length ? `<span class="eod-row-actions">${actions.map(a =>
         `<button type="button" class="eod-act${a === 'delete' ? ' danger' : ''}" data-eod-action="${a}" data-eod-row="${rowIndex}" ${busy ? 'disabled' : ''}>${ACTION_LABEL[a]}</button>`).join('')}</span>` : '';
     return `<div class="eod-row sev-${sev}">
-        <span class="item">${escapeHtml(r.item)}${accepted ? ' <span class="eod-accepted">✓ Accepted</span>' : ''}</span>${statusBadge(r.status)}
+        <span class="item">${escapeHtml(r.item)}${accepted ? ' <span class="eod-accepted">✓ Accepted</span>' : ''}</span>${statusBadge(r.status, r)}
         <span class="eod-nums">Report <b>${fmt(r.reportQty)}</b> · ৳${fmt(r.reportAmount)} &nbsp;|&nbsp; App <b>${fmt(r.appQty)}</b> · ৳${fmt(r.appAmount)}</span>${delta}
-        ${r.note ? `<details class="eod-note"><summary>Details</summary>${escapeHtml(r.note)}</details>` : ''}
+        ${r.note && r.bundleMissing > 0 ? `<span class="eod-note">${escapeHtml(r.note)}</span>` : r.note ? `<details class="eod-note"><summary>Details</summary>${escapeHtml(r.note)}</details>` : ''}
         ${buttons}
     </div>`;
 }

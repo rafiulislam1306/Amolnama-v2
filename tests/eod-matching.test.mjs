@@ -437,3 +437,50 @@ test('matching: GP Shield pair excess counts normally on either side', () => {
     assert.equal(row.gpShieldPairedQty, 1);
     assert.equal(row.status, 'matched');
 });
+
+test('matching: Asha 31/12 Skitto 3 report 804 = SIM 12 + Bundle 792, 1 bundle missing', () => {
+    // Real Dec 31 aggregates: 3x GP PREPAID 2 @4 + 2x Skitto_Bundle @396.
+    // Sales Automator shows the same 804 (bundle qty suppressed, amount
+    // kept); app entry is 3 x 400. Row stays amount-diff with breakdown.
+    const csv = [
+        'TRANSACTION_DATE,EMP_ID,ITEM_DESCRIPTION,QUANTITY,UNIT_PRICE,DISCOUNT,GROSS_AMOUNT,FOC_REASON,ITEM_CATEGORY_CODE,PRODUCT_GROUP,TRANSACTION_TYPE,MSISDN_IMEI',
+        '31/12/2026,gpcf7329.asha,GP PREPAID 2,1,4,0,4,,NewSimSale,TINTIN,,r1',
+        '31/12/2026,gpcf7329.asha,GP PREPAID 2,1,4,0,4,,NewSimSale,TINTIN,,r2',
+        '31/12/2026,gpcf7329.asha,GP PREPAID 2,1,4,0,4,,NewSimSale,TINTIN,,r3',
+        '31/12/2026,gpcf7329.asha,Skitto_Bundle,1,396,0,396,,NewSimSale,Bundle item,,r1',
+        '31/12/2026,gpcf7329.asha,Skitto_Bundle,1,396,0,396,,NewSimSale,Bundle item,,r2'
+    ].join('\n');
+    const rows = parseCSV(csv);
+    const header = findHeaderAndIndices(rows);
+    const { globalSummary } = aggregateFiles([
+        { records: rows.slice(header.dataStartIndex), indices: header.indices }
+    ]);
+    assert.equal(globalSummary.asha.Skitto.qty, 3);
+    assert.equal(globalSummary.asha.Skitto.amount, 804);
+    assert.equal(globalSummary.asha.Skitto.bundleQty, 2);
+    assert.equal(globalSummary.asha.Skitto.bundleAmount, 792);
+
+    const result = matchDay({
+        agentWiseSummary: globalSummary,
+        transactions: [tx('Asha', 'Skitto', 3, 1200, { dateStr: '31/12/2026' })],
+        dateStr: '31/12/2026'
+    });
+    const row = findRow(result, 'Asha', 'Skitto');
+    assert.equal(row.status, 'amount-diff');
+    assert.equal(row.bundleMissing, 1);
+    assert.equal(row.amountDelta, 396);
+    assert.match(row.note, /Report ৳804 = SIM ৳12 \+ Bundle ৳792 \(2\/3 bundle\)/);
+    assert.match(row.note, /Accept if ৳1,200 cash taken; Modify if ৳804/);
+});
+
+test('matching: full bundle pair matches, no bundle-missing note', () => {
+    const result = matchDay({
+        agentWiseSummary: { rakiba: { Skitto: { ...bucket(1, 400), bundleQty: 1, bundleAmount: 396 } } },
+        transactions: [tx('Rakiba', 'Skitto', 1, 400)],
+        dateStr: DATE
+    });
+    const row = findRow(result, 'Rakiba', 'Skitto');
+    assert.equal(row.status, 'matched');
+    assert.equal(row.bundleMissing, 0);
+    assert.doesNotMatch(row.note, /bundle missing/);
+});

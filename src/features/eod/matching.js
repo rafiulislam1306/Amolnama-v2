@@ -21,6 +21,14 @@
 // amount differs by more than AMOUNT_TOLERANCE the row is 'amount-diff'
 // (with a known-price-delta note where one is known). ERS is the exception:
 // it matches on amount, qty is only an entry count.
+//
+// Bundle SIMs (Eric, 2027-01-02, Asha 31/12 Skitto): AgentWise splits one
+// ৳400 sale into SIM ৳4 + Bundle ৳396 rows; Sales Automator suppresses
+// bundle qty and keeps bundle amount, so 3 SIM + 2 bundle = Report 3 ·
+// ৳804 vs App 3 · ৳1,200. That 804 is the source truth (Sales Automator
+// shows the same) — never "correct" it to 1,200. The row stays an
+// amount-diff (396 cash variance is real) but carries bundleMissing and a
+// visible breakdown note so Accept-vs-Modify is an informed choice.
 
 import { compareAgents, compareItems, round2 } from './sales-core.js';
 
@@ -67,6 +75,11 @@ export function isDeviceItem(item) {
 // Known catalog-vs-Sheet unit-price deltas (design §5.3). An amount-diff on
 // one of these items is probably this delta, not a missing/extra entry;
 // quantity is the truth until Eric aligns prices.
+// New-SIM items whose ৳400 app price splits in AgentWise as SIM ৳4 +
+// Bundle ৳396 (verified Dec 2026 report: Prime/Djuice/Skitto/eSIM Prepaid/
+// eSIM Skitto all 4 + 396). A missing bundle row = exactly ৳396 short.
+export const BUNDLE_SIM_ITEMS = ['Prime', 'Djuice', 'Skitto', 'eSIM Prepaid', 'eSIM Skitto'];
+
 export const KNOWN_PRICE_DELTAS = {
     'Regular Kit': 'Known price difference: app Regular Replacement ৳400 vs Sheet Normal Kit ৳300. Qty matches — check price, not entry.',
     'eSIM Kit': 'Known price difference: app eSIM Replacement ৳349 vs Sheet eSIM Kit ৳249. Qty matches — check price, not entry.',
@@ -281,8 +294,16 @@ const DIFFERENCE_STATUSES = new Set([
     'missing-entry', 'extra-entry', 'qty-diff', 'amount-diff', 'unmapped-agent'
 ]);
 
+const fmtAmt = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+
 function rowNote(row) {
     const notes = [];
+    if (row.bundleMissing > 0 && row.status === 'amount-diff') {
+        const simAmount = round2(row.reportAmount - (row.reportBundleAmount || 0));
+        notes.push(`Report ৳${fmtAmt(row.reportAmount)} = SIM ৳${fmtAmt(simAmount)} + Bundle ৳${fmtAmt(row.reportBundleAmount)} (${row.reportBundleQty}/${row.reportQty} bundle). ${row.bundleMissing} bundle missing in report. Accept if ৳${fmtAmt(row.appAmount)} cash taken; Modify if ৳${fmtAmt(row.reportAmount)}.`);
+    } else if (row.reportBundleQty > row.reportQty && row.reportQty > 0 && BUNDLE_SIM_ITEMS.includes(row.item)) {
+        notes.push(`Report has ${row.reportBundleQty} bundle for ${row.reportQty} SIM — extra bundle row in report.`);
+    }
     if (row.pairSimQty) {
         notes.push(`Pair SIM 2:1: app qty includes 2 x ${row.pairSimQty} Pair SIM.`);
     }
@@ -350,6 +371,7 @@ export function matchDay({ agentWiseSummary, transactions, dateStr } = {}) {
             row = {
                 agent, slug, item,
                 reportQty: 0, reportAmount: 0, appQty: 0, appAmount: 0,
+                reportBundleQty: 0, reportBundleAmount: 0, reportBundleTracked: false,
                 pairSimQty: 0, gpShieldQty: 0, ers51Qty: 0, gpShieldPairedQty: 0,
                 unmappedSlug: Boolean(unmappedSlug)
             };
@@ -369,6 +391,11 @@ export function matchDay({ agentWiseSummary, transactions, dateStr } = {}) {
             row.slug = slug;
             row.reportQty += num(bucket && bucket.qty);
             row.reportAmount = round2(row.reportAmount + num(bucket && bucket.amount));
+            if (bucket && bucket.bundleQty !== undefined) {
+                row.reportBundleTracked = true;
+                row.reportBundleQty += num(bucket.bundleQty);
+                row.reportBundleAmount = round2(row.reportBundleAmount + num(bucket.bundleAmount));
+            }
         }
     }
 
@@ -448,10 +475,14 @@ export function matchDay({ agentWiseSummary, transactions, dateStr } = {}) {
 
         const rest = { ...row };
         delete rest.unmappedSlug;
+        const bundleMissing = row.reportBundleTracked && BUNDLE_SIM_ITEMS.includes(row.item)
+            ? Math.max(0, row.reportQty - row.reportBundleQty)
+            : 0;
         const finalRow = {
             ...rest,
             qtyDelta: row.appQty - row.reportQty,
             amountDelta: round2(row.appAmount - row.reportAmount),
+            bundleMissing,
             status,
             note: ''
         };
