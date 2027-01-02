@@ -613,11 +613,16 @@ service cloud.firestore {
     }
     function monthActorOk(d, field) {
       // Actor stamp must be the real uid AND the stored role
-      // (normalized), not a role the client claims.
-      return d.get(field, {}).get('uid', '') == uid()
-        && isStr(d.get(field, {}).get('name', ''), 120)
-        && normRole(d.get(field, {}).get('role', '')) == myRole()
-        && myRole() in ['admin', 'super_admin', 'manager', 'center_manager', 'owner'];
+      // (normalized), not a role the client claims. Bind actor +
+      // role once: repeated myRole()/get() expansions blow the
+      // 1000-expression limit on month create/update. The role
+      // list here is the manager+ gate; callers add isApproved().
+      let a = d.get(field, {});
+      let role = myRole();
+      return a.get('uid', '') == uid()
+        && isStr(a.get('name', ''), 120)
+        && normRole(a.get('role', '')) == role
+        && role in ['admin', 'super_admin', 'manager', 'center_manager', 'owner'];
     }
     function monthSetupOk(monthKey, d) {
       return monthKeyOk(monthKey)
@@ -643,10 +648,10 @@ service cloud.firestore {
     }
     match /month_setups/{monthKey} {
       allow read: if isManagerOrHigher() && monthKeyOk(monthKey);
-      allow create: if isManagerOrHigher()
+      allow create: if isApproved()
         && monthSetupOk(monthKey, request.resource.data)
         && monthActorOk(request.resource.data, 'createdBy');
-      allow update: if isManagerOrHigher()
+      allow update: if isApproved()
         && monthSetupOk(monthKey, request.resource.data)
         && unchanged(['v', 'monthKey', 'fromMonthKey', 'idempotencyKey',
                       'createdBy', 'createdAt']);
@@ -654,7 +659,7 @@ service cloud.firestore {
     }
     match /month_setups/{monthKey}/audit/{auditId} {
       allow read: if isManagerOrHigher() && monthKeyOk(monthKey);
-      allow create: if isManagerOrHigher() && monthKeyOk(monthKey)
+      allow create: if isApproved() && monthKeyOk(monthKey)
         && request.resource.data.get('v', 0) == 1
         && request.resource.data.get('monthKey', '') == monthKey
         && request.resource.data.get('act', '') in ['create', 'created',

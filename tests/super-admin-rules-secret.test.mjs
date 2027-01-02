@@ -181,7 +181,7 @@ test('rules + workflow contracts: private doc, system_status create, handover, m
     assert.match(rules, /docId == 'system_status'\s*\n\s*&& request\.resource\.data\.keys\(\)\.hasOnly/);
     assert.match(rules, /oldStatus in \['', 'declared'\]/);
     assert.match(rules, /d\.get\('approvedByUid', ''\) == uid\(\)/);
-    assert.match(rules, /normRole\(d\.get\(field, \{\}\)\.get\('role', ''\)\) == myRole\(\)/);
+    assert.match(rules, /normRole\(a\.get\('role', ''\)\) == role/);
 });
 
 // TODO(workflow-scope): the firestore-rules.yml hunk from fe75d75 is
