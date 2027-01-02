@@ -878,7 +878,7 @@ export async function renderPersonalReport() {
         const low = num(d.rem) <= lowThreshold;
         if (low) lowStockCount += 1;
         liveStockHTML += `
-            <tr class="report-stock-row tabular-nums" data-stock-item="${escapeHtml(item)}" data-stock-start="${fmt(d.open)}" data-stock-inout="${inOutStr}" data-stock-sold="${fmt(d.sold)}" data-stock-expected="${fmt(d.rem)}">
+            <tr class="report-stock-row tabular-nums${low ? ' low-row' : ''}" data-stock-item="${escapeHtml(item)}" data-stock-start="${fmt(d.open)}" data-stock-inout="${inOutStr}" data-stock-sold="${fmt(d.sold)}" data-stock-expected="${fmt(d.rem)}">
                 <td class="report-stock-name"><b onclick="showTooltip(this, '${escapeJsSingleQuote(item)}')">${escapeHtml(item)}</b></td>
                 <td${num(d.open) === 0 ? ' class="stock-zero"' : ''}>${fmt(d.open)}</td>
                 <td class="${inOutClass}">${inOutDisplay}</td>
@@ -891,7 +891,10 @@ export async function renderPersonalReport() {
     const floorStockListEl = document.getElementById('floor-stock-list');
     if (floorStockListEl) floorStockListEl.innerHTML = liveStockHTML;
     const stockLowEl = document.getElementById('stock-low-summary');
-    if (stockLowEl) stockLowEl.textContent = `${fmt(lowStockCount)} low`;
+    if (stockLowEl) {
+        stockLowEl.textContent = `${fmt(lowStockCount)} low`;
+        stockLowEl.classList.toggle('is-low', lowStockCount > 0);
+    }
     const stockMoreBtn = document.querySelector('[data-report-more="stock"]');
     if (stockMoreBtn) {
         stockMoreBtn.hidden = sortedFloorInv.length <= 4;

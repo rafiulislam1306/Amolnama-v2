@@ -454,19 +454,18 @@
 
         <!-- 4 · Stock: open manager-only table. In/Out is one
              signed column: +40 in, −5 out, 0 unchanged. -->
-        <section class="center-card center-open-card" id="floor-stock-section" style="display: none;">
+        <section class="center-card center-open-card center-stock-card" id="floor-stock-section" style="display: none;">
             <div class="center-card-head center-card-head-static">
-                <span class="center-card-text"><span class="center-card-title">Stock</span><small>Floor Stock · Expected</small></span>
-                <span class="center-card-sum" id="stock-low-summary">0 low</span>
+                <span class="center-card-text center-stock-head-text"><span class="center-card-title">Stock</span><small>Floor · Expected</small></span>
+                <span class="center-card-sum center-stock-low-sum" id="stock-low-summary">0 low</span>
             </div>
-            <div class="center-card-body">
-                <div class="stock-table-wrap">
-                    <table class="stock-table" aria-label="Floor stock">
-                        <thead><tr><th scope="col">Item</th><th scope="col">Start</th><th scope="col">In/Out</th><th scope="col">Sold</th><th scope="col">Left</th></tr></thead>
-                        <tbody id="floor-stock-list"></tbody>
-                    </table>
-                </div>
-                <button type="button" class="report-more" data-report-more="stock" aria-expanded="false" hidden>Show all stock</button>
+            <div class="center-card-body center-stock-body">
+                <table class="stock-table" aria-label="Floor stock">
+                    <colgroup><col style="width:37%"><col><col><col><col style="width:17%"></colgroup>
+                    <thead><tr><th scope="col">Item</th><th scope="col">Start</th><th scope="col">In/Out</th><th scope="col">Sold</th><th scope="col">Left</th></tr></thead>
+                    <tbody id="floor-stock-list"></tbody>
+                </table>
+                <button type="button" class="report-more stock-more" data-report-more="stock" aria-expanded="false" hidden>Show all stock</button>
             </div>
         </section>
 

@@ -77,7 +77,7 @@ test('center V9 layout: hero, handover, tools, open Items Stock Transactions', (
         'id="items-sold-summary"', 'id="items-services-section"',
         'id="inventory-list"', 'data-report-more="items"', 'Show all items',
         // 4 Stock open table, signed In/Out one column
-        'id="floor-stock-section"', '>Stock<', 'Floor Stock · Expected',
+        'id="floor-stock-section"', '>Stock<', 'Floor · Expected',
         'id="stock-low-summary"', 'class="stock-table"',
         '<th scope="col">Item</th>', '<th scope="col">Start</th>',
         '<th scope="col">In/Out</th>', '<th scope="col">Sold</th>',
@@ -178,7 +178,7 @@ test('center V9: Stock manager only, signed In/Out, hero + PDF preserved', () =>
     assert.match(reports, /#floor-stock-list > \.report-stock-row/);
     assert.match(reports, /#inventory-list > div/);
     const notices = fs.readFileSync('src/utils/update-notices.js', 'utf8');
-    assert.match(notices, /2027-01-02-center-v9/);
+    assert.match(notices, /2027-01-02-center-v10/);
 });
 
 test('center V9: date pill label', async () => {
@@ -220,4 +220,27 @@ test('center V9 polish: summary pills, even rows, clean Filter', () => {
     const menu = fs.readFileSync('src/features/center-menu.js', 'utf8');
     assert.match(menu, /\.cm-status\{[^}]*border-radius:999px/);
     assert.match(menu, /\.cm-status:empty\{display:none\}/);
+});
+
+
+test('center V10: Stock table flush, low row marked, rest unchanged', () => {
+    const html = fs.readFileSync('index.html', 'utf8');
+    const center = html.slice(html.indexOf('id="tab-report"'), html.indexOf('id="tab-floor"'));
+    assert.match(center, /center-stock-card" id="floor-stock-section"/);
+    assert.match(center, /center-stock-head-text.*>Stock<.*Floor · Expected/s);
+    assert.match(center, /center-stock-low-sum" id="stock-low-summary"/);
+    assert.match(center, /center-card-body center-stock-body/);
+    assert.ok(!center.includes('stock-table-wrap'));
+    assert.match(center, /<colgroup><col style="width:37%"><col><col><col><col style="width:17%"><\/colgroup>/);
+    assert.match(center, /class="report-more stock-more" data-report-more="stock"/);
+    const css = fs.readFileSync('src/style.css', 'utf8');
+    assert.match(css, /Center V10 Stock/);
+    assert.match(css, /#tab-report \.center-stock-body \{ padding: 0; \}/);
+    assert.match(css, /#tab-report \.center-stock-card \.stock-table td \{\s+height: 48px;/);
+    assert.match(css, /tr\.low-row td:first-child \{\s+box-shadow: inset 3px 0/);
+    assert.match(css, /\.center-stock-low-sum\.is-low/);
+    assert.match(css, /#tab-report \.stock-more::after/);
+    const reports = fs.readFileSync('src/features/reports.js', 'utf8');
+    assert.match(reports, /low \? ' low-row' : ''/);
+    assert.match(reports, /classList\.toggle\('is-low', lowStockCount > 0\)/);
 });
