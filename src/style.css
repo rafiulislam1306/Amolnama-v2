@@ -2706,7 +2706,6 @@ div:has(> .desk-filter-pill)::-webkit-scrollbar { display: none; }
    ========================================== */
 .tabular-nums,
 .store-item-price,
-#tot-cash-sales,
 #tot-mfs,
 #tot-ers,
 #center-tot-drops,
@@ -4313,7 +4312,7 @@ select.settings-input, textarea.settings-input, textarea.pos-input {
 /* Copyable money / receipt / ledger text */
 .tabular-nums, .history-item, .ers-display,
 [class*="ledger-"], [class*="receipt"],
-#tot-cash-sales, #tot-mfs, #tot-ers,
+#tot-mfs, #tot-ers,
 #center-tot-drops, #center-tot-expected,
 #desk-tot-cash-sales, #desk-tot-manager,
 #desk-tot-expected-cash, #desk-tot-mfs, #desk-tot-ers,
