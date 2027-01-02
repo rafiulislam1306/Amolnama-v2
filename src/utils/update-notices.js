@@ -8,8 +8,8 @@ export const UPDATE_NOTICES = [
         id: '2027-01-02-device-model-search',
         date: '2027-01-02',
         lines: [
-            'Device Sale and Stock In: search, then select the exact model.',
-            'New model? In Stock In, select + New model.'
+            'Item / Model: type to search, tap the exact model.',
+            'New model? Type it in Stock In — saving adds it.'
         ]
     },
     {

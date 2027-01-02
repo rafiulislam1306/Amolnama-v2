@@ -4544,3 +4544,22 @@ header { box-shadow: var(--shadow-sm); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* Item / Model combobox: search + select in one field */
+.model-combobox { position: relative; }
+.model-combobox-list {
+  position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0;
+  max-height: 240px; overflow-y: auto;
+  background: var(--surface-color); border: 1px solid var(--border-color);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-lg);
+}
+.model-combobox-option {
+  display: block; width: 100%; min-height: 48px; padding: 12px;
+  text-align: left; background: none; border: none;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-primary); font-size: 1rem; cursor: pointer;
+}
+.model-combobox-option:last-child { border-bottom: none; }
+.model-combobox-option:active { background: var(--bg-color); }
+.model-combobox-hint { font-size: 0.85rem; color: var(--text-secondary); margin-top: 6px; }
+.model-combobox-hint:empty { display: none; }

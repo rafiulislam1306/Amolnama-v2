@@ -9,7 +9,8 @@ import { showAppAlert, showFlashMessage, openModal, closeModal, setButtonLoading
 import { passStockFirewall, getPhysicalItems, getNormalizedTrackAs, getAvailableStock, getDrawerCash, getDrawerMfs, getInventoryChange } from './inventory.js';
 import { DEVICE_MODELS } from '../core/constants.js';
 import {
-    filterDeviceModelGroups, loadCustomDeviceModels, mergedDeviceModelGroups
+    attachModelCombobox, exactModelMatch, loadCustomDeviceModels,
+    mergedDeviceModelGroups, normalizeModelName
 } from './device-models.js';
 import { ensureFreshTodaySession } from './desk.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
@@ -108,24 +109,19 @@ export function deviceModelOptions(state = AppState, opts = {}) {
     return deviceModelGroups(state, opts).flatMap(g => g.models);
 }
 
-// Search filters the select; typing never selects. The select resets
-// on every search change, so saving still needs an exact model chosen
-// from the list.
-let deviceSaleGroups = [];
-function renderDeviceModelOptions(query = '') {
-    const modelSelect = document.getElementById('mgr-cash-handset-model');
-    if (!modelSelect) return;
-    const groups = filterDeviceModelGroups(deviceSaleGroups, query);
-    modelSelect.innerHTML = '<option value="" disabled selected>Select model</option>'
-        + (groups.length
-            ? groups.map(group =>
-                `<optgroup label="${escapeHtml(group.label)}">`
-                + group.models.map(model =>
-                    `<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>`).join('')
-                + '</optgroup>').join('')
-            : '<option value="" disabled>No model found</option>');
-    modelSelect.value = '';
-    refreshCustomDropdowns(modelSelect);
+// One Device Model field: type to search, tap the exact model.
+// Sale is existing models only — a new model enters through
+// Stock In (lifting), which auto-adds it.
+let deviceSaleOptions = [];
+
+function syncDeviceModelHint() {
+    const input = document.getElementById('mgr-cash-handset-model');
+    const hint = document.getElementById('mgr-cash-model-hint');
+    if (!input || !hint) return;
+    const typed = normalizeModelName(input.value);
+    hint.textContent = typed && !exactModelMatch(deviceSaleOptions, typed)
+        ? 'Select existing model. New model: Stock In first.'
+        : '';
 }
 
 function syncManagerCashFields(action) {
@@ -156,24 +152,21 @@ export function openManagerCashModal() {
     const notesInput = document.getElementById('mgr-cash-notes');
     if (notesInput) notesInput.value = '';
 
-    const modelSelect = document.getElementById('mgr-cash-handset-model');
-    const modelSearch = document.getElementById('mgr-cash-model-search');
-    if (modelSelect) {
-        deviceSaleGroups = deviceModelGroups();
-        if (modelSearch) {
-            modelSearch.value = '';
-            clearInputError(modelSearch);
-            if (!modelSearch.dataset.listenerBound) {
-                modelSearch.addEventListener('input', () => {
-                    clearInputError(modelSelect);
-                    renderDeviceModelOptions(modelSearch.value);
-                });
-                modelSearch.dataset.listenerBound = 'true';
-            }
-        }
-        renderDeviceModelOptions('');
-        clearInputError(modelSelect);
+    const modelInput = document.getElementById('mgr-cash-handset-model');
+    if (modelInput) {
+        deviceSaleOptions = deviceModelOptions();
+        modelInput.value = '';
+        clearInputError(modelInput);
+        attachModelCombobox(
+            modelInput, document.getElementById('mgr-cash-model-list'), {
+                getOptions: () => deviceSaleOptions,
+                onInput: () => {
+                    clearInputError(modelInput);
+                    syncDeviceModelHint();
+                }
+            });
     }
+    syncDeviceModelHint();
     const qtyInput = document.getElementById('mgr-cash-device-qty');
     if (qtyInput) { qtyInput.value = '1'; clearInputError(qtyInput); }
 
@@ -278,12 +271,14 @@ export async function saveManagerCash() {
             paymentLabel = 'Cash In';
             finalCash = amount;
         } else if (action === 'device_sale') {
-            const modelSelect = document.getElementById('mgr-cash-handset-model');
-            clearInputError(modelSelect);
-            deviceModel = modelSelect ? modelSelect.value.trim() : '';
-            if (!deviceModel || !deviceModelOptions().includes(deviceModel)) {
-                markInputError(modelSelect);
-                showAppAlert("Missing Input", "Select a device model.");
+            const modelInput = document.getElementById('mgr-cash-handset-model');
+            clearInputError(modelInput);
+            deviceModel = exactModelMatch(
+                deviceModelOptions(), modelInput?.value);
+            if (!deviceModel) {
+                markInputError(modelInput);
+                showAppAlert("Missing Input",
+                    "Select existing model. New model: Stock In first.");
                 return;
             }
             const qtyInput = document.getElementById('mgr-cash-device-qty');

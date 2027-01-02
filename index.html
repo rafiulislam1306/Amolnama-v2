@@ -664,10 +664,12 @@
                     <input type="number" id="mgr-cash-amount" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="0" min="1" inputmode="decimal" onkeydown="if(event.key==='Enter') saveManagerCash()" autocomplete="off" step="any" required aria-required="true">
                 </div>
                 <div id="handset-model-wrapper" style="display: none; margin-top: 14px;">
-                    <label class="admin-label" for="mgr-cash-model-search">Search Model</label>
-                    <input type="text" id="mgr-cash-model-search" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box; margin-bottom: 8px;" placeholder="Search model" autocomplete="off">
                     <label class="admin-label" for="mgr-cash-handset-model">Device Model *</label>
-                    <select id="mgr-cash-handset-model" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
+                    <div class="model-combobox">
+                        <input type="text" id="mgr-cash-handset-model" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="Search or select model" autocomplete="off" maxlength="80" role="combobox" aria-expanded="false" aria-controls="mgr-cash-model-list" required aria-required="true">
+                        <div id="mgr-cash-model-list" class="model-combobox-list" role="listbox" hidden></div>
+                    </div>
+                    <div id="mgr-cash-model-hint" class="model-combobox-hint"></div>
                 </div>
                 <div id="device-qty-wrapper" style="display: none; margin-top: 14px;">
                     <label class="admin-label" for="mgr-cash-device-qty">Qty *</label>
@@ -708,25 +710,12 @@
                     <input type="date" id="stock-in-date" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true">
                 </div>
                 <div style="margin-bottom: 14px;">
-                    <label class="admin-label" for="stock-in-search">Search Item / Model</label>
-                    <input type="text" id="stock-in-search" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box; margin-bottom: 8px;" placeholder="Search item or model" autocomplete="off">
                     <label class="admin-label" for="stock-in-item">Item / Model *</label>
-                    <select id="stock-in-item" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" required aria-required="true"></select>
-                </div>
-                <div id="stock-in-new-model" style="display: none; margin-bottom: 14px;">
-                    <div style="margin-bottom: 14px;">
-                        <label class="admin-label" for="stock-in-new-model-name">New Model Name *</label>
-                        <input type="text" id="stock-in-new-model-name" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="Model name" maxlength="80" autocomplete="off" aria-required="true">
+                    <div class="model-combobox">
+                        <input type="text" id="stock-in-item" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" placeholder="Search or type model" autocomplete="off" maxlength="80" role="combobox" aria-expanded="false" aria-controls="stock-in-item-list" required aria-required="true">
+                        <div id="stock-in-item-list" class="model-combobox-list" role="listbox" hidden></div>
                     </div>
-                    <div>
-                        <label class="admin-label" for="stock-in-new-model-category">Category *</label>
-                        <select id="stock-in-new-model-category" class="settings-input" style="padding: 12px; width: 100%; box-sizing: border-box;" aria-required="true">
-                            <option value="" disabled selected>Select category</option>
-                            <option value="Handset">Handset</option>
-                            <option value="Alo">Alo</option>
-                            <option value="Device">Device</option>
-                        </select>
-                    </div>
+                    <div id="stock-in-item-hint" class="model-combobox-hint"></div>
                 </div>
                 <div style="margin-bottom: 14px;">
                     <label class="admin-label" for="stock-in-qty">Qty *</label>

@@ -367,6 +367,23 @@ test('Alo and Router categories: next ALO/DEV codes; unknown known-model with ca
   assert.equal(countWhere(s.stockIn, 8, payload.stockInId), 2);
 });
 
+test('auto-add intent for existing registry model reuses it, no duplicate', () => {
+  const context = loadScript();
+  const s = stockEnv(context);
+  // Typed on a phone that did not know GDL G2 exists yet, with a
+  // wrong inferred category: Sheet reuses the registry/Master row.
+  const payload = appStockPayload(context, {
+    item: 'GDL G2', qty: 5, liftingPrice: 200, invoice: 'INV-AUTO',
+    total: 1000, isNewModel: true, modelCategory: 'Alo'
+  });
+  const result = s.execute(payload, s.env);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.rows[0].master.createdModel, false);
+  assert.equal(result.rows[0].master.received, 15);
+  assert.equal(countWhere(s.items, 1, 'GDL G2'), 1);
+  assert.equal(countWhere(s.master, 0, 'GDL G2'), 1);
+});
+
 test('hash covers isNewModel/category: tamper, missing category, bad category all reject with zero writes', () => {
   const context = loadScript();
   let s = stockEnv(context);

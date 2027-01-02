@@ -9,14 +9,14 @@ import { db } from '../config/firebase.js';
 import { AppState } from '../core/state.js';
 import { DEVICE_MODELS, STOCK_IN_ITEMS } from '../core/constants.js';
 import {
-    DEVICE_MODEL_CATEGORIES, filterModelNames,
-    loadCustomDeviceModels, modelKey, normalizeModelName,
-    rememberCustomDeviceModel
+    DEVICE_MODEL_CATEGORIES, attachModelCombobox, exactModelMatch,
+    inferModelCategory, loadCustomDeviceModels, modelKey,
+    normalizeModelName, rememberCustomDeviceModel
 } from './device-models.js';
-import { escapeHtml, getStrictDate, roundMoney } from '../utils/helpers.js';
+import { getStrictDate, roundMoney } from '../utils/helpers.js';
 import {
     clearInputError, closeModal, openModal,
-    refreshCustomDropdowns, setButtonLoading, showAppAlert, showFlashMessage
+    setButtonLoading, showAppAlert, showFlashMessage
 } from '../utils/ui-helpers.js';
 import { endpointConfig, hashString } from '../utils/sheet-endpoint.js';
 import { offlineBlock } from '../utils/online-guard.js';
@@ -24,7 +24,6 @@ import { offlineBlock } from '../utils/online-guard.js';
 import { MANAGER_ROLES, isManagerRole } from '../utils/roles.js';
 export const STOCK_IN_ROLES = MANAGER_ROLES;
 export const canStockIn = isManagerRole;
-export const NEW_MODEL_VALUE = '__new_model__';
 
 function clean(value) {
     return String(value === null || value === undefined ? '' : value)
@@ -58,13 +57,19 @@ function canonicalModelCategory(value) {
 export function validateStockIn(input = {}, { todayStr = '' } = {}) {
     const errors = [];
     const date = clean(input.date);
-    const isNewModel = input.isNewModel === true;
-    const modelCategory = isNewModel
-        ? canonicalModelCategory(input.modelCategory) : '';
     // A built-in model keeps its exact registry name (spelling and
     // spacing); anything else is whitespace-normalised as before.
     const item = BUILT_IN_MODEL_BY_KEY.get(modelKey(input.item))
         || normalizeModelName(input.item);
+    // Typed name with no existing item = new model, auto-added by
+    // the Sheet on save. An existing item is never "new", and the
+    // category is inferred when not given — no Add/category field.
+    const isNewModel = input.isNewModel === true
+        && !STOCK_ITEM_KEYS.has(modelKey(item));
+    const modelCategory = isNewModel
+        ? canonicalModelCategory(input.modelCategory)
+            || inferModelCategory(item)
+        : '';
     const qty = num(input.qty, NaN);
     const liftingPrice = roundMoney(num(input.liftingPrice, NaN));
     const invoice = clean(input.invoice).slice(0, 80);
@@ -78,12 +83,7 @@ export function validateStockIn(input = {}, { todayStr = '' } = {}) {
         }
     }
     if (!item || item.length > 80 || /^[=+\-@\t]/.test(item)) {
-        errors.push(isNewModel ? 'Enter new model name.' : 'Select item or model.');
-    } else if (isNewModel && STOCK_ITEM_KEYS.has(modelKey(item))) {
-        errors.push('Model already exists. Select it.');
-    }
-    if (isNewModel && !modelCategory) {
-        errors.push('Select model category.');
+        errors.push('Enter item or model.');
     }
     if (!Number.isInteger(qty) || qty < 1 || qty > 100000) {
         errors.push('Qty must be 1–100,000.');
@@ -263,40 +263,19 @@ function gbToIso(dateStr) {
     return stockInDateKey(dateStr);
 }
 
-// Search filters the select; typing never selects. The select resets
-// on every search change, so saving still needs an exact item chosen
-// from the list — or "+ New model" with a name and category.
+// One Item / Model field (Eric, 2027-01-02): type to search, tap a
+// suggestion for an existing item, or type a new exact model name —
+// saving the lifting auto-adds it to the Sheet. No Add option.
 let stockInOptions = [];
-// Hash of a new-model Stock In that reached the Sheet but whose audit
-// write failed: saving the same form again must retry that exact
-// payload, not be blocked as a duplicate model.
-let auditRetryHash = '';
 
-function syncNewModelFields() {
+function syncStockInHint() {
     const itemEl = document.getElementById('stock-in-item');
-    const wrapper = document.getElementById('stock-in-new-model');
-    const isNew = itemEl?.value === NEW_MODEL_VALUE;
-    if (wrapper) wrapper.style.display = isNew ? 'block' : 'none';
-    for (const id of ['stock-in-new-model-name', 'stock-in-new-model-category']) {
-        const el = document.getElementById(id);
-        if (el) el.required = isNew;
-    }
-    return isNew;
-}
-
-function renderStockInOptions(query = '') {
-    const itemEl = document.getElementById('stock-in-item');
-    if (!itemEl) return;
-    const filtered = filterModelNames(stockInOptions, query);
-    itemEl.innerHTML = '<option value="" disabled selected>Select item or model</option>'
-        + (filtered.length
-            ? filtered.map(item =>
-                `<option value="${escapeHtml(item)}">${escapeHtml(item)}</option>`).join('')
-            : '<option value="" disabled>No item found</option>')
-        + `<option value="${NEW_MODEL_VALUE}">+ New model</option>`;
-    itemEl.value = '';
-    syncNewModelFields();
-    refreshCustomDropdowns(itemEl);
+    const hint = document.getElementById('stock-in-item-hint');
+    if (!itemEl || !hint) return;
+    const typed = normalizeModelName(itemEl.value);
+    hint.textContent = typed && !exactModelMatch(stockInOptions, typed)
+        ? `New ${inferModelCategory(typed)} model — adds on save.`
+        : '';
 }
 
 export function openStockInModal() {
@@ -310,35 +289,25 @@ export function openStockInModal() {
     }
     stockInOptions = stockInItemOptions();
     const itemEl = document.getElementById('stock-in-item');
-    const searchEl = document.getElementById('stock-in-search');
-    if (searchEl) {
-        searchEl.value = '';
-        clearInputError(searchEl);
-        if (!searchEl.dataset.listenerBound) {
-            searchEl.addEventListener('input', () => {
-                clearInputError(itemEl);
-                renderStockInOptions(searchEl.value);
+    if (itemEl) {
+        itemEl.value = '';
+        clearInputError(itemEl);
+        attachModelCombobox(
+            itemEl, document.getElementById('stock-in-item-list'), {
+                getOptions: () => stockInOptions,
+                onInput: () => {
+                    clearInputError(itemEl);
+                    syncStockInHint();
+                }
             });
-            searchEl.dataset.listenerBound = 'true';
-        }
     }
-    if (itemEl && !itemEl.dataset.listenerBound) {
-        itemEl.addEventListener('change', () => {
-            clearInputError(itemEl);
-            syncNewModelFields();
-        });
-        itemEl.dataset.listenerBound = 'true';
-    }
-    renderStockInOptions('');
+    syncStockInHint();
     const dateEl = document.getElementById('stock-in-date');
     if (dateEl) dateEl.value = gbToIso(getStrictDate());
-    for (const id of ['stock-in-qty', 'stock-in-price', 'stock-in-invoice',
-        'stock-in-new-model-name', 'stock-in-new-model-category']) {
+    for (const id of ['stock-in-qty', 'stock-in-price', 'stock-in-invoice']) {
         const el = document.getElementById(id);
         if (el) { el.value = ''; clearInputError(el); }
     }
-    refreshCustomDropdowns(document.getElementById('stock-in-new-model-category'));
-    clearInputError(itemEl);
     clearInputError(dateEl);
     openModal('modal-stock-in');
 }
@@ -364,41 +333,30 @@ export async function saveStockIn() {
     };
     const fields = {
         date: document.getElementById('stock-in-date'),
-        search: document.getElementById('stock-in-search'),
         item: document.getElementById('stock-in-item'),
-        newModelName: document.getElementById('stock-in-new-model-name'),
-        newModelCategory: document.getElementById('stock-in-new-model-category'),
         qty: document.getElementById('stock-in-qty'),
         price: document.getElementById('stock-in-price'),
         invoice: document.getElementById('stock-in-invoice')
     };
     Object.values(fields).forEach(clearInputError);
-    const isNewModel = fields.item?.value === NEW_MODEL_VALUE;
     if (!stockInOptions.length) stockInOptions = stockInItemOptions();
-    // Exact select required: search text alone never saves.
-    if (!isNewModel && !stockInOptions.includes(fields.item?.value)) {
-        showAppAlert('Check Stock In', 'Select item or model.');
-        return;
-    }
+    // Existing exact name saves as that item; any other typed name
+    // is a new model the Sheet auto-adds with this lifting.
+    const typed = normalizeModelName(fields.item?.value);
+    const existing = exactModelMatch(stockInOptions, typed);
     const built = buildStockInPayload({
         date: isoToGb(fields.date?.value),
-        item: isNewModel ? fields.newModelName?.value : fields.item?.value,
+        item: existing || typed,
         qty: fields.qty?.value,
         liftingPrice: fields.price?.value,
         invoice: fields.invoice?.value,
-        ...(isNewModel ? {
+        ...(typed && !existing ? {
             isNewModel: true,
-            modelCategory: fields.newModelCategory?.value
+            modelCategory: inferModelCategory(typed)
         } : {})
     }, actor, { todayStr: getStrictDate() });
     if (!built.ok) {
         showAppAlert('Check Stock In', built.errors[0]);
-        return;
-    }
-    if (isNewModel
-        && stockInOptions.some(item => modelKey(item) === modelKey(built.payload.item))
-        && built.payload.hash !== auditRetryHash) {
-        showAppAlert('Check Stock In', 'Model already exists. Select it.');
         return;
     }
     const config = endpointConfig(AppState);
@@ -416,12 +374,10 @@ export async function saveStockIn() {
         try {
             await writeAuditOnce(payload, actor, 'verified');
         } catch (_) {
-            auditRetryHash = payload.hash;
             showAppAlert('Saved · Audit Pending',
                 'Saved to Sheet. Audit not recorded. Save again to retry audit — no duplicate.');
             return;
         }
-        auditRetryHash = '';
         let modelAdded = false;
         if (payload.isNewModel === true) {
             const stored = rememberCustomDeviceModel({

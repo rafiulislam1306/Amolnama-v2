@@ -1927,7 +1927,11 @@ function eodPlanStockEntries_(payload, env) {
     if (entry.isErs && (item.isNewModel === true || categoryInfo)) {
       errors.push('Model category is for device models only: ' + name + '.');
     }
-    if (hit.fromRegistry && categoryInfo && hit.category) {
+    // Auto-add intent (isNewModel) with a registry hit means the
+    // model already exists (e.g. lifted on another phone): reuse
+    // it, never error on the inferred category, never duplicate.
+    if (hit.fromRegistry && categoryInfo && hit.category
+        && item.isNewModel !== true) {
       var registryCategory = eodNormalizeModelCategory_(hit.category);
       if (!registryCategory
           || registryCategory.prefix !== categoryInfo.prefix) {

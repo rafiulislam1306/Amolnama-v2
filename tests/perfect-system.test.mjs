@@ -267,7 +267,7 @@ test('UI contracts: no Expense option, model select, Stock In, notice, flag OFF'
     assert.match(html, /value="cash_handover">Cash Handover/);
     assert.match(html, /value="mfs_handover">MFS Handover/);
     assert.match(html, /value="device_sale">Device Sale/);
-    assert.match(html, /<select id="mgr-cash-handset-model"/);
+    assert.match(html, /<input type="text" id="mgr-cash-handset-model"/);
     assert.match(html, /id="mgr-cash-device-qty"/);
     assert.match(html, /id="modal-stock-in"/);
     assert.match(html, /id="stock-in-bar"/);

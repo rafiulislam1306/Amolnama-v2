@@ -135,3 +135,88 @@ export function filterDeviceModelGroups(groups, query) {
 export function filterModelNames(names, query) {
     return (names || []).filter(m => matchesModelSearch(m, query));
 }
+
+// Exact existing name for typed text (case/space-insensitive), or ''.
+// The registry spelling wins, so "gdl  g2" saves as "GDL G2".
+export function exactModelMatch(names, value) {
+    const key = modelKey(value);
+    if (!key) return '';
+    return (names || []).find(name => modelKey(name) === key) || '';
+}
+
+// Category for a model first typed in Stock In (Eric, 2027-01-02:
+// no Add option, no category field — lifting auto-adds the model).
+// Alo-branded names are Alo, router/modem names are Device, every
+// other new model is a Handset.
+export function inferModelCategory(value) {
+    const name = normalizeModelName(value);
+    if (/^alo\b/i.test(name)) return 'Alo';
+    if (/\b(router|modem)\b/i.test(name)) return 'Device';
+    return 'Handset';
+}
+
+// One field for search + select (Eric, 2027-01-02): typing filters
+// the suggestion list under the same input, tapping a suggestion
+// fills the exact name. Free text stays in the field, so Stock In
+// can auto-add a new model on save.
+export function attachModelCombobox(input, list, {
+    getOptions = () => [],
+    onInput = () => {}
+} = {}) {
+    if (!input || !list) return;
+    input._modelOptions = getOptions;
+    input._modelOnInput = onInput;
+    if (input.dataset.comboboxBound) return;
+    input.dataset.comboboxBound = 'true';
+
+    const hide = () => {
+        list.hidden = true;
+        list.innerHTML = '';
+        input.setAttribute('aria-expanded', 'false');
+    };
+    const render = () => {
+        const options = input._modelOptions() || [];
+        const matches = filterModelNames(options, input.value).slice(0, 40);
+        if (!matches.length
+            || (matches.length === 1
+                && modelKey(matches[0]) === modelKey(input.value))) {
+            hide();
+            return;
+        }
+        list.innerHTML = '';
+        for (const name of matches) {
+            const option = document.createElement('button');
+            option.type = 'button';
+            option.className = 'model-combobox-option';
+            option.setAttribute('role', 'option');
+            option.textContent = name;
+            option.addEventListener('pointerdown', (event) => {
+                event.preventDefault();
+                input.value = name;
+                hide();
+                input._modelOnInput();
+            });
+            list.appendChild(option);
+        }
+        list.hidden = false;
+        input.setAttribute('aria-expanded', 'true');
+    };
+    input.addEventListener('focus', render);
+    input.addEventListener('input', () => {
+        render();
+        input._modelOnInput();
+    });
+    input.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') hide();
+        if (event.key === 'Enter' && !list.hidden) {
+            const first = list.querySelector('.model-combobox-option');
+            if (first) {
+                event.preventDefault();
+                input.value = first.textContent;
+                hide();
+                input._modelOnInput();
+            }
+        }
+    });
+    input.addEventListener('blur', () => setTimeout(hide, 150));
+}

@@ -166,55 +166,78 @@ test('Stock In payload: new model fields, hash, validation', () => {
     assert.equal(audit.details.isNewModel, true);
     assert.equal(audit.details.modelCategory, 'Handset');
 
+    // No category field in UI: category is inferred from the name.
     const noCategory = stockIn.buildStockInPayload(
         { ...input, modelCategory: '' }, actor, { todayStr: '31/12/2026' });
-    assert.equal(noCategory.ok, false);
-    assert.match(noCategory.errors.join(' '), /category/i);
+    assert.equal(noCategory.ok, true);
+    assert.equal(noCategory.payload.modelCategory, 'Handset');
+    assert.equal(noCategory.payload.hash, payload.hash);
+    const alo = stockIn.buildStockInPayload(
+        { ...input, item: 'Alo Camera X9', modelCategory: '' }, actor,
+        { todayStr: '31/12/2026' });
+    assert.equal(alo.payload.modelCategory, 'Alo');
+    const router = stockIn.buildStockInPayload(
+        { ...input, item: 'New Pocket Router 2', modelCategory: '' }, actor,
+        { todayStr: '31/12/2026' });
+    assert.equal(router.payload.modelCategory, 'Device');
     const noName = stockIn.buildStockInPayload(
         { ...input, item: '  ' }, actor, { todayStr: '31/12/2026' });
     assert.equal(noName.ok, false);
-    assert.match(noName.errors.join(' '), /new model name/i);
+    assert.match(noName.errors.join(' '), /Enter item or model/i);
+    // Typed existing name is never new: plain legacy payload.
     const duplicate = stockIn.buildStockInPayload(
         { ...input, item: 'gdl g2' }, actor, { todayStr: '31/12/2026' });
-    assert.equal(duplicate.ok, false);
-    assert.match(duplicate.errors.join(' '), /already exists/i);
+    assert.equal(duplicate.ok, true);
+    assert.equal(duplicate.payload.item, 'GDL G2');
+    assert.equal('isNewModel' in duplicate.payload, false);
 });
 
-test('UI: search inputs, exact select, + New model reveal, notice', () => {
+test('UI: one Item / Model field, no Add option, auto-add on save', () => {
     const html = fs.readFileSync('index.html', 'utf8');
-    for (const id of ['mgr-cash-model-search', 'mgr-cash-handset-model',
-        'stock-in-search', 'stock-in-item', 'stock-in-new-model',
-        'stock-in-new-model-name', 'stock-in-new-model-category']) {
+    for (const id of ['mgr-cash-handset-model', 'mgr-cash-model-list',
+        'mgr-cash-model-hint', 'stock-in-item', 'stock-in-item-list',
+        'stock-in-item-hint']) {
         assert.ok(html.includes(`id="${id}"`), id);
     }
-    assert.match(html, /id="stock-in-new-model" style="display: none;/);
-    const categoryBlock = html.slice(
-        html.indexOf('id="stock-in-new-model-category"'));
-    assert.ok(categoryBlock.indexOf('value="Handset"')
-        < categoryBlock.indexOf('value="Alo"'));
-    assert.ok(categoryBlock.indexOf('value="Alo"')
-        < categoryBlock.indexOf('value="Device"'));
+    // Separate search fields and the Add/new-model block are gone.
+    for (const gone of ['mgr-cash-model-search', 'stock-in-search',
+        'stock-in-new-model', '+ New model', 'Search Model',
+        'New Model Name']) {
+        assert.equal(html.includes(gone), false, gone);
+    }
+    assert.match(html, /<input type="text" id="stock-in-item"/);
+    assert.match(html, /<input type="text" id="mgr-cash-handset-model"/);
+    assert.match(html, /placeholder="Search or type model"/);
+    assert.match(html, /placeholder="Search or select model"/);
 
     const sale = fs.readFileSync('src/features/transfers.js', 'utf8');
-    assert.match(sale, /renderDeviceModelOptions\(modelSearch\.value\)/);
-    assert.match(sale, /modelSelect\.value = '';/);
-    assert.match(sale, /deviceModelOptions\(\)\.includes\(deviceModel\)/);
-    assert.match(sale, /No model found/);
+    assert.match(sale, /attachModelCombobox\(/);
+    assert.match(sale, /exactModelMatch\(\s*deviceModelOptions\(\), modelInput\?\.value\)/);
+    assert.match(sale, /Select existing model\. New model: Stock In first\./);
+    assert.equal(sale.includes('+ New model'), false);
 
     const stock = fs.readFileSync('src/features/stock-in.js', 'utf8');
-    assert.match(stock, /renderStockInOptions\(searchEl\.value\)/);
-    assert.match(stock, /itemEl\.value = '';/);
-    assert.match(stock, /\+ New model/);
-    assert.match(stock, /stockInOptions\.includes\(fields\.item\?\.value\)/);
+    assert.match(stock, /attachModelCombobox\(/);
+    assert.match(stock, /exactModelMatch\(stockInOptions, typed\)/);
+    assert.match(stock, /isNewModel: true,\s*modelCategory: inferModelCategory\(typed\)/);
+    assert.match(stock, /adds on save/);
     assert.match(stock, /rememberCustomDeviceModel\(\{/);
-    assert.match(stock, /No item found/);
+    assert.equal(stock.includes('+ New model'), false);
+    assert.equal(stock.includes('NEW_MODEL_VALUE'), false);
+
+    // Combobox helpers: exact match canonicalises, category infers.
+    assert.equal(deviceModels.exactModelMatch(DEVICE_MODELS, 'gdl  g2'), 'GDL G2');
+    assert.equal(deviceModels.exactModelMatch(DEVICE_MODELS, 'GDL'), '');
+    assert.equal(deviceModels.inferModelCategory('Alo Camera X9'), 'Alo');
+    assert.equal(deviceModels.inferModelCategory('Pocket Router 2'), 'Device');
+    assert.equal(deviceModels.inferModelCategory('Walton X1'), 'Handset');
 
     const notice = UPDATE_NOTICES.find(
         n => n.id === '2027-01-02-device-model-search');
     assert.ok(notice);
     assert.deepEqual(notice.lines, [
-        'Device Sale and Stock In: search, then select the exact model.',
-        'New model? In Stock In, select + New model.'
+        'Item / Model: type to search, tap the exact model.',
+        'New model? Type it in Stock In — saving adds it.'
     ]);
 });
 
