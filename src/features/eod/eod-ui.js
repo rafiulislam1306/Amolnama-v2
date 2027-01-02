@@ -28,6 +28,7 @@ import {
 import { escapeHtml, formatToGBDate, getBusinessISODate, num } from '../../utils/helpers.js';
 
 import { MANAGER_ROLES, isManagerRole } from '../../utils/roles.js';
+import { customDeviceModelNames } from '../device-models.js';
 export const EOD_ROLES = MANAGER_ROLES;
 
 export function isEodEnabled(state = AppState, loc = (typeof window !== 'undefined' ? window.location : null),
@@ -800,7 +801,10 @@ export function renderEodResult(container, { dateStr, aggregate, match, transact
         });
         const knownModels = [
             ...Object.values(AppState.globalCatalog || {}).map(i => i && i.name),
-            ...(AppState.globalInventoryGroups || [])
+            ...(AppState.globalInventoryGroups || []),
+            // Models created through Stock In on this device are known;
+            // any other unknown model still warns below.
+            ...customDeviceModelNames()
         ];
         const unknownDevices = submitModule.unknownDeviceModels(payload, knownModels);
         const unknownWarning = unknownDevices.length

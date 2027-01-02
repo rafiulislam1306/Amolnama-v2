@@ -7,7 +7,10 @@ import { txBelongsToDeskOnDate } from '../utils/session-guard.js';
 import { selectTodaysOpenSessions, shouldIncludeTransferDestination, resolveDrawerDisplay, isPersonalDrawerId, isAgentLessSession } from '../utils/desk-session.js';
 import { showAppAlert, showFlashMessage, openModal, closeModal, setButtonLoading, refreshCustomDropdowns, markInputError, clearInputError } from '../utils/ui-helpers.js';
 import { passStockFirewall, getPhysicalItems, getNormalizedTrackAs, getAvailableStock, getDrawerCash, getDrawerMfs, getInventoryChange } from './inventory.js';
-import { DEVICE_MODEL_GROUPS, DEVICE_MODELS } from '../core/constants.js';
+import { DEVICE_MODELS } from '../core/constants.js';
+import {
+    filterDeviceModelGroups, loadCustomDeviceModels, mergedDeviceModelGroups
+} from './device-models.js';
 import { ensureFreshTodaySession } from './desk.js';
 import { getImpersonationAuditMeta } from '../utils/impersonation.js';
 import { ReadCache, CACHE_TTL, invalidateDeskCaches } from '../utils/read-cache.js';
@@ -81,9 +84,13 @@ function parseQty(el) {
     return qty;
 }
 
-const DEVICE_NAME_RE = /^(gdl|benco|zte|alo|nokia|samsung|walton|symphony|itel|tecno|infinix|realme|xiaomi|oppo|vivo|redmi|handset|pocket router|modem)\b/i;
+const DEVICE_NAME_RE = /^(gdl|benco|zte|alo|nokia|samsung|walton|symphony|itel|tecno|infinix|infinx|realme|xiaomi|oppo|vivo|redmi|lava|honor|honer|proton|nubia|motorolla|motorola|handset|pocket router|modem)\b/i;
 
-export function deviceModelGroups(state = AppState) {
+// Exact 157 built-in models + models created through Stock In on this
+// device + any extra device names from Catalog / Inventory Groups.
+export function deviceModelGroups(state = AppState, {
+    customModels = loadCustomDeviceModels()
+} = {}) {
     const known = new Set(DEVICE_MODELS.map(m => m.toLowerCase()));
     const extra = [];
     const add = (name, cat) => {
@@ -95,12 +102,30 @@ export function deviceModelGroups(state = AppState) {
     };
     Object.values(state.globalCatalog || {}).forEach(item => add(item?.name, item?.cat));
     (state.globalInventoryGroups || []).forEach(name => add(name, ''));
-    const groups = DEVICE_MODEL_GROUPS.map(g => ({ label: g.label, models: [...g.models] }));
-    if (extra.length) groups.push({ label: 'Other Models', models: extra.sort() });
-    return groups;
+    return mergedDeviceModelGroups({ customModels, extraModels: extra });
 }
-export function deviceModelOptions(state = AppState) {
-    return deviceModelGroups(state).flatMap(g => g.models);
+export function deviceModelOptions(state = AppState, opts = {}) {
+    return deviceModelGroups(state, opts).flatMap(g => g.models);
+}
+
+// Search filters the select; typing never selects. The select resets
+// on every search change, so saving still needs an exact model chosen
+// from the list.
+let deviceSaleGroups = [];
+function renderDeviceModelOptions(query = '') {
+    const modelSelect = document.getElementById('mgr-cash-handset-model');
+    if (!modelSelect) return;
+    const groups = filterDeviceModelGroups(deviceSaleGroups, query);
+    modelSelect.innerHTML = '<option value="" disabled selected>Select model</option>'
+        + (groups.length
+            ? groups.map(group =>
+                `<optgroup label="${escapeHtml(group.label)}">`
+                + group.models.map(model =>
+                    `<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>`).join('')
+                + '</optgroup>').join('')
+            : '<option value="" disabled>No model found</option>');
+    modelSelect.value = '';
+    refreshCustomDropdowns(modelSelect);
 }
 
 function syncManagerCashFields(action) {
@@ -132,15 +157,22 @@ export function openManagerCashModal() {
     if (notesInput) notesInput.value = '';
 
     const modelSelect = document.getElementById('mgr-cash-handset-model');
+    const modelSearch = document.getElementById('mgr-cash-model-search');
     if (modelSelect) {
-        modelSelect.innerHTML = '<option value="" disabled selected>Select model</option>'
-            + deviceModelGroups().map(group =>
-                `<optgroup label="${escapeHtml(group.label)}">`
-                + group.models.map(model =>
-                    `<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>`).join('')
-                + '</optgroup>').join('');
+        deviceSaleGroups = deviceModelGroups();
+        if (modelSearch) {
+            modelSearch.value = '';
+            clearInputError(modelSearch);
+            if (!modelSearch.dataset.listenerBound) {
+                modelSearch.addEventListener('input', () => {
+                    clearInputError(modelSelect);
+                    renderDeviceModelOptions(modelSearch.value);
+                });
+                modelSearch.dataset.listenerBound = 'true';
+            }
+        }
+        renderDeviceModelOptions('');
         clearInputError(modelSelect);
-        refreshCustomDropdowns(modelSelect);
     }
     const qtyInput = document.getElementById('mgr-cash-device-qty');
     if (qtyInput) { qtyInput.value = '1'; clearInputError(qtyInput); }

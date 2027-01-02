@@ -38,14 +38,15 @@ const transfers = await import('../src/features/transfers.js');
 const stockIn = await import('../src/features/stock-in.js');
 const { UPDATE_NOTICES } = await import('../src/utils/update-notices.js');
 
-test('device models: Master seed + Pocket Router/Modem/Alo, dynamic catalog merge', () => {
-    for (const model of ['GDL G2', 'BENCO', 'Pocket Router', 'Modem',
-        'Alo CC Camera A3A', 'Alo CC Camera A4A']) {
+test('device models: exact Items registry, dynamic catalog merge', () => {
+    for (const model of ['GDL G2', 'Pocket Router', 'Modem',
+        'Alo CC Camera', 'Nokia 110 Power']) {
         assert.ok(DEVICE_MODELS.includes(model), model);
         assert.ok(STOCK_IN_ITEMS.includes(model), model);
     }
-    assert.deepEqual(DEVICE_MODEL_GROUPS.map(g => g.label),
-        ['Handsets', 'Router / Modem', 'Alo']);
+    assert.equal(DEVICE_MODELS.length, 157);
+    assert.deepEqual(DEVICE_MODEL_GROUPS.map(g => [g.label, g.models.length]),
+        [['Handset', 149], ['Device', 2], ['Alo', 6]]);
     const options = transfers.deviceModelOptions({
         globalCatalog: {
             a: { name: 'BENCO V91', cat: 'device' },
