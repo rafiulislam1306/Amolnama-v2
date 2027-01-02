@@ -385,7 +385,7 @@ test('UI/store contracts: Final Submit enabled path, double-confirm, lazy module
   assert.match(html, /admin-eod-endpoint-url/);
   assert.match(html, /script\.google\.com/);
   const state = fs.readFileSync('src/core/state.js', 'utf8');
-  assert.match(state, /eodReconciliation: false/);
+  assert.match(state, /eodReconciliation: true/);
   assert.match(state, /eodSheetSecret: ''/);
 });
 

@@ -34,20 +34,19 @@ export const monthStatusLabel = (status) =>
 // center_manager and label variants like 'Super Admin').
 export const canManageMonthSetup = isManagerRole;
 
-// Flag: ?month=1, or the existing EOD flag (?eod=1 /
-// global/settings.eodReconciliation / EOD preview). Default OFF =
-// staff see today's app exactly; the card renders nothing.
+// Setting: same Day Close setting (default ON; explicit Settings OFF
+// hides it), or preview override (?month=1 / ?eod=1). Agents never
+// see Manager Tools, so this only affects Admin/Manager/Owner.
 export function isMonthSetupEnabled(state = {},
     loc = (typeof window !== 'undefined' ? window.location : null),
     storage = (typeof window !== 'undefined' ? window.localStorage : null)) {
-    if (state && state.eodReconciliation === true) return true;
     try {
         const params = loc ? new URLSearchParams(loc.search || '') : null;
         if (params && (params.get('month') === '1' || params.get('eod') === '1')) return true;
         if (storage && (storage.getItem('amolnama_month_preview') === '1'
             || storage.getItem('amolnama_eod_preview') === '1')) return true;
-    } catch (_) { /* storage unavailable: flag stays off */ }
-    return false;
+    } catch (_) { /* storage unavailable: use the saved setting */ }
+    return !state || state.eodReconciliation !== false;
 }
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',

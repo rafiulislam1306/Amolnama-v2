@@ -20,7 +20,7 @@ test('manager tools V9: Day Close, Stock In, Month Setup rows with status', () =
 test('manager tools V9: agents see nothing, flags and approval preserved', () => {
     assert.deepEqual(managerToolTabs({ role: 'agent', eodEnabled: true, monthEnabled: true }), []);
     assert.deepEqual(managerToolTabs({ role: 'floor_agent', eodEnabled: true, monthEnabled: true }), []);
-    // EOD flag OFF: no Day Close. Month flag OFF: no Month Setup.
+    // Explicit Settings OFF: no Day Close / Month Setup rows.
     assert.deepEqual(managerToolTabs({ role: 'manager', eodEnabled: false, monthEnabled: false })
         .map(t => t.id), ['stock-in']);
     assert.deepEqual(managerToolTabs({ role: 'manager', eodEnabled: false, monthEnabled: true })

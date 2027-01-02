@@ -38,9 +38,10 @@ const INITIAL_STATE = {
 
     
     isMfs: false,
-    // EOD Reconciliation feature flag (Phase 1). Default OFF = app exactly
-    // as today; set from global/settings.eodReconciliation in app-init.
-    eodReconciliation: false,
+    // Day Close + Month Setup default ON for Admin/Manager/Owner.
+    // Settings can turn both off explicitly (global/settings.dayCloseEnabled);
+    // agents never see Manager Tools either way.
+    eodReconciliation: true,
     // EOD Final Submit endpoint (Phase 4). From global_private/eod
     // (manager+ only; legacy global/settings fallback) in app-init.
     // Never hardcoded, logged, displayed or cached to localStorage.

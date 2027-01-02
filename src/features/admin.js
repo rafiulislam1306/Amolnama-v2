@@ -664,6 +664,7 @@ export async function saveSettings() {
             transferAgentsCount: AppState.globalTransferAgentsCount,
             lowStockThreshold: AppState.globalLowStockThreshold,
             eodReconciliation: eodEnabled,
+            dayCloseEnabled: eodEnabled,
             lastModifiedByUid: realActor().uid,
             lastModifiedByName: realActor().name,
             updatedAt: serverTimestamp()

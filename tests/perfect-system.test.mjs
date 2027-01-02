@@ -262,7 +262,7 @@ test('Apps Script Stock In: appends once, idempotent, rejects bad role/month', (
     assert.match(wrong.error, /Wrong month/);
 });
 
-test('UI contracts: no Expense option, model select, Stock In, notice, flag OFF', () => {
+test('UI contracts: no Expense option, model select, Stock In, notice, Day Close default ON', () => {
     const html = fs.readFileSync('index.html', 'utf8');
     assert.doesNotMatch(html, /Expense \/ Donation|value="expense"/);
     // Cash Actions standard: big buttons, handover only Center link.
@@ -277,7 +277,7 @@ test('UI contracts: no Expense option, model select, Stock In, notice, flag OFF'
     assert.match(html, /id="stock-in-bar"/);
     assert.match(html, /onclick="openStockInModal\(\)"/);
     const state = fs.readFileSync('src/core/state.js', 'utf8');
-    assert.match(state, /eodReconciliation: false/);
+    assert.match(state, /eodReconciliation: true/);
     const notice = UPDATE_NOTICES.find(n => n.id === '2026-12-31-device-handover');
     assert.ok(notice);
     assert.deepEqual(notice.lines, [

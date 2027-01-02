@@ -5,6 +5,14 @@
 // No Firestore reads/writes (Spark free tier).
 export const UPDATE_NOTICES = [
     {
+        id: '2027-01-02-day-close-month-on',
+        date: '2027-01-02',
+        lines: [
+            'Manager Tools now shows Day Close, Stock In and Month Setup.',
+            'Agents do not see Manager Tools.'
+        ]
+    },
+    {
         id: '2027-01-02-roles-handover',
         date: '2027-01-02',
         lines: [

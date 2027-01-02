@@ -258,7 +258,7 @@ test('UI contract: English, reason required, delete confirm, Final Submit disabl
   for (const word of banglish) assert.ok(!ui.includes(word), `Banglish remains: ${word}`);
   // Flag OFF contract (Phase 1, unchanged)
   const state = fs.readFileSync('src/core/state.js', 'utf8');
-  assert.match(state, /eodReconciliation: false/);
+  assert.match(state, /eodReconciliation: true/);
   assert.match(ui, /if \(!isEodEnabled\(\) \|\| !canUseEod\(AppState\.currentUserRole\)\)/);
 });
 

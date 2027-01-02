@@ -40,13 +40,13 @@ test('roles: Admin/Manager/Owner incl. super_admin aliases, agents blocked', () 
     }
 });
 
-test('flag: ?month=1 or existing eod flag, default off', () => {
+test('setting: Month Setup default ON, explicit Settings OFF hides it', () => {
     const loc = (search) => ({ search });
-    assert.equal(isMonthSetupEnabled({}, loc('?month=1'), null), true);
-    assert.equal(isMonthSetupEnabled({}, loc('?eod=1'), null), true);
+    assert.equal(isMonthSetupEnabled({}, loc(''), null), true);
+    assert.equal(isMonthSetupEnabled({}, loc('?month=0'), null), true);
     assert.equal(isMonthSetupEnabled({ eodReconciliation: true }, loc(''), null), true);
-    assert.equal(isMonthSetupEnabled({}, loc(''), null), false);
-    assert.equal(isMonthSetupEnabled({}, loc('?month=0'), null), false);
+    assert.equal(isMonthSetupEnabled({ eodReconciliation: false }, loc(''), null), false);
+    assert.equal(isMonthSetupEnabled({ eodReconciliation: false }, loc('?month=1'), null), true);
 });
 
 test('last-day gate: blocked until Final Submitted + locked + verified', () => {

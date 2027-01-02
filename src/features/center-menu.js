@@ -2,8 +2,8 @@
 // Tools, then open Items, Stock and Transactions cards one after
 // another — no Report wrapper, no tabs. Manager Tools and Stock
 // are Admin/Manager/Owner only; agents never see either.
-// Day Close also needs the EOD flag; Month Setup its own flag
-// (?month=1 / EOD flag). Flag OFF = that row is not shown.
+// Day Close + Month Setup are ON by default for those roles; only an
+// explicit Settings OFF hides those rows.
 import { AppState } from '../core/state.js';
 import { getBusinessISODate } from '../utils/helpers.js';
 import { isManagerRole } from '../utils/roles.js';

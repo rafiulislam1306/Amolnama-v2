@@ -263,7 +263,11 @@ export async function initUserData(onComplete) {
                 AppState.globalInventoryGroups = gData.inventoryGroups || defaultInventoryGroups;
                 AppState.globalTransferAgentsCount = gData.transferAgentsCount || 6;
                 AppState.globalLowStockThreshold = normalizeThreshold(gData.lowStockThreshold, DEFAULT_LOW_STOCK_THRESHOLD);
-                AppState.eodReconciliation = gData.eodReconciliation === true;
+                // Default ON: only an explicit Settings save of
+                // dayCloseEnabled=false turns Day Close/Month Setup off.
+                // The legacy eodReconciliation=false was the old
+                // never-enabled default, so it must not keep them hidden.
+                AppState.eodReconciliation = gData.dayCloseEnabled !== false;
                 safeStorageSet('amolnama_cache_global', {
                     catalog: AppState.globalCatalog,
                     inventoryGroups: AppState.globalInventoryGroups,

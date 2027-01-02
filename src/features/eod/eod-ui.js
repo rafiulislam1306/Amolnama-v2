@@ -2,8 +2,8 @@
 // EOD Reconciliation card in the Center tab (Phase 1 read-only match +
 // Phase 2 modify/re-check).
 // Hard rules (Eric, 2026-12-31):
-// - Feature flag OFF = app exactly as today (renders nothing, no styles,
-//   no listeners; modify modules are lazy-loaded only on action tap).
+// - Default ON for Admin/Manager/Owner; explicit Settings OFF renders
+//   nothing. Modify modules are lazy-loaded only on action tap.
 // - Modify: Admin/Manager/Owner only, reason required, snapshot before
 //   first change, audit + undo per change, local re-check after each
 //   change (Spark: no day refetch, no listeners).
@@ -13,8 +13,8 @@
 //   submitted-day Reopen (Admin) reverses the Sheet first. Submit
 //   modules are lazy-loaded only on tap.
 // - Raw AgentWise file is parsed on-device and never stored/uploaded.
-// Flag: global/settings.eodReconciliation, or preview override (?eod=1 /
-// localStorage amolnama_eod_preview=1).
+// Setting: global/settings.dayCloseEnabled (default ON; explicit false
+// = OFF), or preview override (?eod=1 / localStorage preview).
 //
 // UI (eod-ui-professional): professional English only, visual-first —
 // numbers, badges and status colour carry the meaning; details on tap.
@@ -33,12 +33,11 @@ export const EOD_ROLES = MANAGER_ROLES;
 
 export function isEodEnabled(state = AppState, loc = (typeof window !== 'undefined' ? window.location : null),
     storage = (typeof window !== 'undefined' ? window.localStorage : null)) {
-    if (state && state.eodReconciliation === true) return true;
     try {
         if (loc && new URLSearchParams(loc.search || '').get('eod') === '1') return true;
         if (storage && storage.getItem('amolnama_eod_preview') === '1') return true;
-    } catch (_) { /* storage unavailable: flag stays off */ }
-    return false;
+    } catch (_) { /* storage unavailable: use the saved setting */ }
+    return !state || state.eodReconciliation !== false;
 }
 
 export const canUseEod = isManagerRole;
