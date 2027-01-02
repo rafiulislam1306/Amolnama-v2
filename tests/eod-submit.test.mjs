@@ -187,6 +187,7 @@ function mockSheet(initial = {}) {
   return {
     grid, writes,
     getValue: (a1) => (grid.has(a1) ? grid.get(a1) : ''),
+    getFormula: (a1) => grid.get(`formula:${a1}`) || '',
     setValue: (a1, value) => { writes.push(a1); grid.set(a1, value); },
     getValues: (range) => {
       const [from, to] = range.split(':').map(parse);
@@ -230,13 +231,14 @@ function loadScript() {
   return context;
 }
 
-function scriptEnv(context, { g70 = new Date(2026, 11, 30) } = {}) {
+function scriptEnv(context, { g70 = new Date(2026, 11, 30), g70Formula = '', workbookName = '' } = {}) {
   const day = mockSheet({
     A3: 'No. 1 Plan', B3: 99, A4: 'Prime', A5: 'Normal Kit', B5: 50,
     A25: 'Deactivation', B25: 100, A26: 'My SIM', A27: 'Death TOF',
     A28: 'MNP', A29: 'Ownership', A30: 'Recycle SIM Re-issue',
     A31: 'FOC Normal', A32: 'FOC eSIM', A33: 'FOC Govt.', A34: 'Itemized Bill (230/Month)',
     C24: 1111, A57: 'Old handover', D57: 777, G70: g70,
+    'formula:G70': g70Formula,
     C3: 'FORMULA', E70: 'FORMULA'
   });
   const log = mockSheet({
@@ -247,7 +249,9 @@ function scriptEnv(context, { g70 = new Date(2026, 11, 30) } = {}) {
   const env = {
     secret: 's'.repeat(20),
     nowIso: () => '2026-12-31T00:00:00.000Z',
-    getDaySheet: (tab) => (tab === '30' ? day : null),
+    getDaySheet: (tab) => (tab === '30' || tab === '1' ? day : null),
+    getSheet: (name) => (name === '1' ? day : null),
+    getWorkbookName: () => workbookName,
     getLogSheet: () => log,
     backupOnce: () => (state.backups++ === 0 ? 'Dec 2026 — backup before EOD 2026-12-30' : '')
   };
@@ -350,6 +354,22 @@ test('Apps Script: secret, hash, missing service row and wrong month all reject 
   const wrongMonth = s.execute(payload, s.env);
   assert.equal(wrongMonth.ok, false);
   assert.match(wrongMonth.error, /Wrong month/);
+  assert.equal(s.day.writes.length, 0);
+
+  // Real G70 is a numeric ERS balance; month comes from DATE().
+  s = scriptEnv(context, {
+    g70: 24905.2,
+    g70Formula: "=SUMIFS('Stock In'!D:D,'Stock In'!A:A,DATE(2027,1,30))"
+  });
+  const wrongFormulaMonth = s.execute(payload, s.env);
+  assert.equal(wrongFormulaMonth.ok, false);
+  assert.match(wrongFormulaMonth.error, /Wrong month/);
+  assert.equal(s.day.writes.length, 0);
+
+  s = scriptEnv(context, { g70: 24905.2, workbookName: 'Jan 2027 TEST' });
+  const wrongTitleMonth = s.execute(payload, s.env);
+  assert.equal(wrongTitleMonth.ok, false);
+  assert.match(wrongTitleMonth.error, /Wrong month/);
   assert.equal(s.day.writes.length, 0);
 
   // Reversal of a never-written pending submit is a safe no-op;

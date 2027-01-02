@@ -1345,13 +1345,52 @@ function eodExecute_(payload, env) {
   return { ok: false, error: 'Unknown mode.' };
 }
 
-function eodMonthCheck_(payload, sheet) {
-  var g70 = sheet.getValue('G70');
-  if (g70 && typeof g70.getTime === 'function' && !isNaN(g70.getTime())) {
-    var parts = payload.dateKey.split('-');
-    if (g70.getFullYear() !== Number(parts[0]) || g70.getMonth() + 1 !== Number(parts[1])) {
-      return 'Wrong month workbook for ' + payload.dateKey + '. Open the correct month Sheet.';
+function eodWorkbookMonthKey_(env, sheet) {
+  if (env && typeof env.getWorkbookMonthKey === 'function') {
+    var fromEnv = eodClean_(env.getWorkbookMonthKey());
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(fromEnv)) return fromEnv;
+  }
+  var dayOne = sheet || (env && typeof env.getSheet === 'function'
+    && env.getSheet('1')) || (env && typeof env.getDaySheet === 'function'
+    && env.getDaySheet('1'));
+  if (dayOne) {
+    var g70 = dayOne.getValue('G70');
+    if (g70 && typeof g70.getTime === 'function' && !isNaN(g70.getTime())) {
+      var month = g70.getMonth() + 1;
+      return g70.getFullYear() + '-' + (month < 10 ? '0' : '') + month;
     }
+    // Real G70 is a numeric ERS balance; its formula carries
+    // DATE(year,month,day). Parse that, never the balance value.
+    var formula = typeof dayOne.getFormula === 'function'
+      ? eodClean_(dayOne.getFormula('G70')) : '';
+    var dateMatch = /DATE\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,/i.exec(formula);
+    if (dateMatch) {
+      var formulaMonth = Number(dateMatch[2]);
+      if (formulaMonth >= 1 && formulaMonth <= 12) {
+        return dateMatch[1] + '-'
+          + (formulaMonth < 10 ? '0' : '') + formulaMonth;
+      }
+    }
+  }
+  var title = env && typeof env.getWorkbookName === 'function'
+    ? eodClean_(env.getWorkbookName()) : '';
+  var titleMatch = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{4})\b/i
+    .exec(title);
+  if (titleMatch) {
+    var names = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul',
+      'aug', 'sep', 'oct', 'nov', 'dec'];
+    var titleMonth = names.indexOf(titleMatch[1].slice(0, 3).toLowerCase()) + 1;
+    return titleMatch[2] + '-'
+      + (titleMonth < 10 ? '0' : '') + titleMonth;
+  }
+  return '';
+}
+
+function eodMonthCheck_(payload, sheet, env) {
+  var workbookMonth = eodWorkbookMonthKey_(env, sheet);
+  if (workbookMonth && payload.dateKey.slice(0, 7) !== workbookMonth) {
+    return 'Wrong month workbook for ' + payload.dateKey
+      + '. Open the correct month Sheet.';
   }
   return '';
 }
@@ -1361,7 +1400,7 @@ function eodSubmit_(payload, env) {
   if (errors.length) return { ok: false, error: errors[0] };
   var sheet = env.getDaySheet(payload.tab);
   if (!sheet) return { ok: false, error: 'Sheet tab "' + payload.tab + '" not found.' };
-  var monthError = eodMonthCheck_(payload, sheet);
+  var monthError = eodMonthCheck_(payload, sheet, env);
   if (monthError) return { ok: false, error: monthError };
 
   var registry = eodLoadRegistry_(env);
@@ -2112,24 +2151,9 @@ function eodStockIn_(payload, env) {
   if (errors.length) return { ok: false, error: errors[0] };
   var stockSheet = eodStockSheet_(env);
   if (!stockSheet) return { ok: false, error: 'Stock In tab not found.' };
-  // Wrong-month workbook guard (app dialect carried it; v2 did not).
-  if (typeof env.getWorkbookMonthKey === 'function') {
-    var monthKey = env.getWorkbookMonthKey();
-    if (monthKey && payload.dateKey.slice(0, 7) !== monthKey) {
-      return {
-        ok: false,
-        error: 'Wrong month workbook for ' + payload.dateKey
-          + '. Open the correct month Sheet.'
-      };
-    }
-  } else {
-    var firstDay = (typeof env.getSheet === 'function' && env.getSheet('1'))
-      || (typeof env.getDaySheet === 'function' && env.getDaySheet('1'));
-    if (firstDay) {
-      var monthError = eodMonthCheck_(payload, firstDay);
-      if (monthError) return { ok: false, error: monthError };
-    }
-  }
+  // Wrong-month workbook guard: G70 formula DATE + title fallback.
+  var monthError = eodMonthCheck_(payload, null, env);
+  if (monthError) return { ok: false, error: monthError };
   var logSheet = env.getLogSheet(true);
   var rows = eodLogRows_(logSheet);
   var hash = eodStockHash_(payload);
@@ -2467,6 +2491,7 @@ function eodGasSheet_(sheet) {
   return {
     getValues: function (a1) { return sheet.getRange(a1).getValues(); },
     getValue: function (a1) { return sheet.getRange(a1).getValue(); },
+    getFormula: function (a1) { return sheet.getRange(a1).getFormula(); },
     setValue: function (a1, value) {
       writeCell(a1, function (range) { range.setValue(value); });
     },
@@ -2523,14 +2548,16 @@ function eodGasEnv_() {
       var sheet = ss.getSheetByName('Stock In');
       return sheet ? eodGasSheet_(sheet) : null;
     },
+    getWorkbookName: function () { return ss.getName(); },
     getWorkbookMonthKey: function () {
       var sheet = ss.getSheetByName('1');
       if (!sheet) return '';
-      var value = sheet.getRange('G70').getValue();
-      if (!value || typeof value.getTime !== 'function'
-          || isNaN(value.getTime())) return '';
-      var month = value.getMonth() + 1;
-      return value.getFullYear() + '-' + (month < 10 ? '0' : '') + month;
+      var formula = sheet.getRange('G70').getFormula() || '';
+      var match = /DATE\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,/i.exec(formula);
+      if (!match) return '';
+      var month = Number(match[2]);
+      if (month < 1 || month > 12) return '';
+      return match[1] + '-' + (month < 10 ? '0' : '') + month;
     },
     getAllSheets: function () {
       return ss.getSheets().map(function (sheet) {
